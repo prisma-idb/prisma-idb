@@ -130,6 +130,16 @@ export const defaultGetKeyField: GetKeyField = (contract, modelName) => {
 };
 
 /**
+ * Whether a root key, in wire form, names the authenticated scope. The scope is
+ * always a string, while an `Int` or `Float` root key arrives as a JSON number,
+ * so a number matches the scope that spells it.
+ */
+export function sameScopeKey(key: unknown, scopeKey: string): boolean {
+  if (key === scopeKey) return true;
+  return typeof key === "number" && Number.isFinite(key) && String(key) === scopeKey;
+}
+
+/**
  * Builds a root decision or the relation paths needed to authorize a scoped row, with the
  * candidate parents derived from those paths.
  */
@@ -143,7 +153,7 @@ function buildOwnershipCheckWithParents(
   scopeKey: string
 ): { readonly check: OwnershipCheck; readonly parents: readonly ParentReferenceCheck[] } {
   if (modelName === dag.rootModel) {
-    return { check: { kind: "root", keyField, key, scopeKey, authorized: key === scopeKey }, parents: [] };
+    return { check: { kind: "root", keyField, key, scopeKey, authorized: sameScopeKey(key, scopeKey) }, parents: [] };
   }
   const paths = resolveAuthorizationPaths(contract, dag.rootModel, modelName);
   // The ownership walk reads each parent by its key. A join to any other column would
