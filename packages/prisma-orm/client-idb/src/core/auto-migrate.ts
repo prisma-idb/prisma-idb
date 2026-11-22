@@ -3,6 +3,7 @@ import type { Contract } from "@prisma/orm-framework/contract/types";
 import type { ContractSpace } from "@prisma/orm-framework/components/control";
 import { APP_SPACE_ID } from "@prisma/orm-framework/components/control";
 import type { IdbExtensionSpace } from "@prisma-idb/family-idb/control";
+import type { IdbMiddleware } from "@prisma-idb/runtime-idb/runtime";
 // Browser-safe (WebCrypto) hash — the framework's `@prisma/orm-toolchain/migration-tools/hash`
 // uses `node:crypto`, which is unavailable in the browser.
 import { EMPTY_CONTRACT_HASH } from "@prisma/orm-toolchain/migration-tools/constants";
@@ -50,6 +51,8 @@ export interface AutoMigrateClientOptions<TContract extends IdbContract> {
    * Pass a matching constructor if the global is missing or belongs to a different IndexedDB implementation.
    */
   readonly keyRange?: typeof IDBKeyRange;
+  /** Middleware for the client's runtime, as `createIdbClient` takes it. Migration runs without it. */
+  readonly middleware?: readonly IdbMiddleware[];
   /**
    * Additional contract spaces from IDB extensions.
    *
@@ -125,6 +128,7 @@ export async function createAutoMigratingIdbClient<TContract extends IdbContract
     dbName: options.dbName,
     factory,
     ...(options.keyRange !== undefined ? { keyRange: options.keyRange } : {}),
+    ...(options.middleware !== undefined ? { middleware: options.middleware } : {}),
   });
 }
 
