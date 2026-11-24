@@ -70,6 +70,8 @@ On the wire, `BigInt` is a decimal string, `Bytes` is base64 and `DateTime` is a
 - **`Json` columns.** They follow the same rules as client `Json` writes. A row whose `json` or `jsonb` value JSON can't represent, such as a number beyond the double range, fails every pull page that includes it until you fix the row.
 - **Range deletes.** The server refuses a delete whose key is a client range (`{ lower, upper, ... }`) with a non-retryable `KEYPATH_VALIDATION_FAILURE`.
 
+For a numeric root key, use its string representation as the scope key. For example, key `7` matches scope `"7"`. The adapter restores numeric keys from changelog text and returns them as numbers on pull.
+
 ## `buildPullQueries(logs, { scopeKey })`
 
 Takes changelog rows, each `{ changelogId, model, key }`, and returns one `{ changelogId, model, check }` per row, with `"unknown-model"`, `"root"` or `"scoped"` ownership checks. The SQL adapter validates each key when it resolves the record.

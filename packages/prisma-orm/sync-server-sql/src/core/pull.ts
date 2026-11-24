@@ -3,7 +3,7 @@ import type { LogWithRecordBody } from "@prisma-idb/sync-extension-idb/schemas";
 import type { ContractMismatchOutcome } from "./contract-check-gate";
 import { parseChangelogCursor, readChangelogPage } from "./changelog";
 import { resolvePullRecord } from "./resolve-pull-record";
-import { WireValidationError } from "./wire-values";
+import { decodeStoredNumericKey, WireValidationError } from "./wire-values";
 import { inReadSnapshot } from "./read-snapshot";
 
 export const DEFAULT_PULL_LIMIT = 50;
@@ -99,11 +99,17 @@ async function readPage(
   );
 
   const logs: SqlPullLog[] = [];
-  for (const { id: changelogId, keyPath, operation } of rows) {
+  for (const { id: changelogId, keyPath: storedKey, operation } of rows) {
     const { model, check } = checksById.get(changelogId)!;
     const op = operation as SqlPullLog["operation"];
+    let keyPath = storedKey;
     try {
-      const record = await resolvePullRecord(tx, syncServer, contract, getKeyField, model, check, keyPath, op);
+      let resolvedCheck = check;
+      if (check.kind !== "unknown-model") {
+        keyPath = decodeStoredNumericKey(contract, model, check.keyField, storedKey);
+        if (keyPath !== storedKey) resolvedCheck = { ...check, key: keyPath };
+      }
+      const record = await resolvePullRecord(tx, syncServer, contract, getKeyField, model, resolvedCheck, keyPath, op);
       logs.push({ changelogId, model, operation: op, keyPath, record });
     } catch (error) {
       if (!(error instanceof WireValidationError) || error.code !== "KEYPATH_VALIDATION_FAILURE") throw error;
