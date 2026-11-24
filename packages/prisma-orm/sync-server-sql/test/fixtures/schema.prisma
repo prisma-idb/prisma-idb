@@ -197,6 +197,19 @@ model FloatItem {
   readings Float[]
 }
 
+model NumericTenant {
+  id   Int @id
+  name String
+  items NumericItem[]
+}
+
+model NumericItem {
+  id      Int @id
+  ownerId Int
+  owner   NumericTenant @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name    String
+}
+
 model MappedNote {
   id      String @id @map("note_key")
   ownerId String @map("owner_id")

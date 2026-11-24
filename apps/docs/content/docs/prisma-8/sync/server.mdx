@@ -75,6 +75,8 @@ A finite `Float` travels as a JSON number. The exact strings `"Infinity"`, `"-In
 - **Refused input.** The server refuses numeric strings such as `"5"` and JSON number literals that overflow during parsing.
 - **Upgrade order.** Deploy the Float-infinity wire support on the SQL server and upgrade every pulling client to a version that accepts Float infinities before you write them to synced fields. Older clients reject these rows and advance their pull cursor past them. The storage hash stays the same, so contract checking doesn't block them.
 
+For a numeric root key, use its string representation as the scope key. For example, key `7` matches scope `"7"`. The adapter restores numeric keys from changelog text and returns them as numbers on pull.
+
 ## `buildPullQueries(logs, { scopeKey })`
 
 Takes changelog rows, each `{ changelogId, model, key }`, and returns one `{ changelogId, model, check }` per row, with `"unknown-model"`, `"root"` or `"scoped"` ownership checks. The SQL adapter validates each key when it resolves the record.
