@@ -8,6 +8,7 @@ import { createTransactionScope, type IdbTransactionScope } from "./transaction-
 interface ConnectionState {
   /** The current connection, or `undefined` while a newer version has it closed and nothing has reopened it. */
   db: Promise<IDBDatabase> | undefined;
+  generation: number;
   closed: boolean;
   /**
    * The contract markers of the last verified connection, read when that connection opened.
@@ -50,6 +51,7 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
   constructor(dbName: string, version?: number, factory?: IDBFactory, keyRange?: typeof IDBKeyRange) {
     const state: ConnectionState = {
       db: undefined,
+      generation: 0,
       closed: false,
       markers: undefined,
       open: (reopening) => {
@@ -77,6 +79,7 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
             // An unverified connection keeps the markers of the last verified one.
             if (verified) state.markers = opening;
             state.db = undefined;
+            state.generation++;
           },
           (db) => {
             opening = readContractHashes(db);
@@ -135,6 +138,15 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
     if (state.closed) return Promise.reject(new Error("IDB: driver is closed"));
     state.db ??= state.open(true);
     return state.db;
+  }
+
+  /**
+   * Changes each time a newer version closes this driver's connection. The
+   * runtime compares it to decide when to check the contract marker again,
+   * since the upgrade may have moved the database to another contract.
+   */
+  get connectionGeneration(): number {
+    return connections.get(this)!.generation;
   }
 
   async close(): Promise<void> {
