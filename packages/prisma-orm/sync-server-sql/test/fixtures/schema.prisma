@@ -10,6 +10,7 @@ model User {
   floatItems       FloatItem[]
   privateNotes     PrivateNote[]
   boards           Board[]
+  float4Items      Float4Item[]
   mappedNotes      MappedNote[]
   mappedBoards     MappedBoard[]
   jsonItems        JsonItem[]
@@ -207,6 +208,13 @@ model NumericItem {
   id      Int @id
   ownerId Int
   owner   NumericTenant @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name    String
+}
+
+model Float4Item {
+  id      Float(storage: float4) @id
+  ownerId String
+  owner   User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   name    String
 }
 

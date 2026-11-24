@@ -75,7 +75,7 @@ A finite `Float` travels as a JSON number. The exact strings `"Infinity"`, `"-In
 - **Refused input.** The server refuses numeric strings such as `"5"` and JSON number literals that overflow during parsing.
 - **Upgrade order.** Deploy the Float-infinity wire support on the SQL server and upgrade every pulling client to a version that accepts Float infinities before you write them to synced fields. Older clients reject these rows and advance their pull cursor past them. The storage hash stays the same, so contract checking doesn't block them.
 
-For a numeric root key, use its string representation as the scope key. For example, key `7` matches scope `"7"`. The adapter restores numeric keys from changelog text and returns them as numbers on pull.
+For a numeric root key, use its string representation as the scope key. For example, key `7` matches scope `"7"`. The adapter restores numeric keys from changelog text and returns them as numbers on pull. A push with a PostgreSQL `float4` primary key must supply a number exactly representable at that precision. When deriving a scope key from a `float4` database value, use `String(Math.fround(value))`.
 
 ## `buildPullQueries(logs, { scopeKey })`
 
