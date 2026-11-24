@@ -93,6 +93,10 @@ The framework already uses arktype for codec schemas. Runtime derivation avoids 
 - Record validation checks shape, not relational integrity or permission. Ownership checks and database constraints remain necessary after validation.
 - Adding codecs with a new native application representation requires extending the scalar mapping. Built-in mapping coverage and push/pull integration are tested.
 
+## Notes
+
+- **2026-11-24:** "Numbers finite" above no longer applies to `Float`: it holds `Infinity` and `-Infinity` and refuses `NaN` ([ADR 029](ADR%20029%20-%20Float%20Holds%20Infinity%20but%20Not%20NaN.md)).
+
 ## Related
 
 - [ADR 014](ADR%20014%20-%20Sync%20Ownership%20DAG.md): push authorization follows shape validation.
