@@ -77,6 +77,8 @@ For a `1:1` declaration, the client checks reciprocal relations before comparing
 - **Reciprocal `N:1`.** The `1:1` identifies the parent side.
 - **Reciprocal `1:N`.** The `1:1` holds the foreign key.
 - **Primary-key fallback.** A `1:1` on its own model's primary key identifies the parent side. Otherwise, it holds the foreign key if it points at the other model's primary key. Field order does not affect these primary-key comparisons.
+- **Unique tuples.** Both tuples of a one-to-one foreign key must be unique.
+- **No identifiable owner.** Authoring refuses referential actions on a `1:1` with no identifiable owner.
 
 The same happens on `update()`, including a nested update, using `onUpdate`, when the update changes a value that children refer to. The client compares the old and new values, so including an unchanged field in the patch doesn't trigger anything. The default `onUpdate` is `restrict`. Declare `onUpdate: Cascade` to copy the new value to the children instead.
 
@@ -108,6 +110,12 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 - **`setDefault` checks the default too.** Before writing it, the client checks that a parent with that value exists, matching every field of a compound relation. Without this, `setDefault` could itself create a dangling reference, for example setting `authorId` to `"system"` when no `"system"` user exists. A real database gets this for free, because its foreign-key constraint re-checks the new value.
 - **`upsert()` needs a transaction-capable executor**, like `update()`, `updateAll()` and `deleteAll()`. `create()` and `delete()` only need one when the write actually involves relations or foreign keys.
 - **`createAll()` with foreign keys runs in one transaction**, checking and inserting each row in turn. If one row fails, none are written.
+
+## Note, 2026-11-24: Contradicting relation declarations are refused
+
+The side holding a foreign key declares its to-one relation optional exactly when one or more foreign-key fields are optional. Both authoring paths report `IDB_INVALID_RELATION` when the declaration disagrees with the fields. Prisma 8 checks both directions and reports `PSL_RELATION_NULLABILITY_MISMATCH` in PSL. Any other to-one side, such as the referenced side of a one-to-one, is always optional, because a parent can have no child even when its key is required. TypeScript defaults it to optional and refuses a required declaration, as Prisma 8 does. [Prisma relation nullability](https://github.com/prisma/orm/blob/17385f2d86eefa3783e86d94534168a224806c0a/packages/1-framework/2-authoring/contract/src/relation-nullability.ts#L16)
+
+Authoring also refuses `SetNull` on a foreign key with a required field because the action writes `null` into every field of that key. The client keeps the runtime check for older emitted contracts.
 
 ## Related
 
