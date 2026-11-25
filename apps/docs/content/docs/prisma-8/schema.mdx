@@ -40,7 +40,7 @@ The scalar type determines the JavaScript value and eligibility for keys and ind
 - **Dates and bytes.** The client compares and sorts `DateTime` by timestamp and `Bytes` byte by byte.
 - **Decimals.** The client stores the supplied text and compares by numeric value. See [Decimal values](#decimal-values).
 
-A `Json` value must be something JSON can represent: `null`, strings, booleans, finite numbers, and arrays and plain objects of those. Writes reject a `Map`, a `Date`, a `bigint` or a class instance anywhere inside it, since sync and SQL would lose it. As in Prisma, an object property set to `undefined` is allowed, because JSON leaves the key out when the value is synced or sent to a SQL server. An `undefined` array element is rejected, since JSON would turn it into `null`. A value nested more than 1000 levels deep is rejected, because sync could not serialize it reliably.
+A `Json` value can contain `null`, strings, booleans, finite numbers, dense arrays, and plain objects of those values. The list declaration controls whether a `Json[]` element itself can be `null`. Omit object properties you would otherwise set to `undefined`. Writes reject undefined properties and array elements so IndexedDB and sync see the same members. Arrays must have an element at every index and cannot carry a `toJSON` property. Convert values such as `Date`, `BigInt`, and bytes to your application’s JSON representation before writing them. The nesting limit is 1000 arrays or objects.
 
 ## Models and stores
 
