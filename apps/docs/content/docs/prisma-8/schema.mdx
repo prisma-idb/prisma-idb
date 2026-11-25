@@ -242,19 +242,18 @@ These checks apply to excluded fields and models too. They cover PSL attributes 
 
 ### Ignored fields, relations and models
 
-Use `@ignore` on a field or `@@ignore` on a model to omit it from every IndexedDB contract projection, including `"full"`. In TypeScript, omit the field or model from `defineContract`.
+`@ignore` and `@@ignore` hide what they mark from the client, as in Prisma. IndexedDB still stores the data and enforces its foreign keys:
 
-| If you ignore      | What stays in the IndexedDB contract                 |
-| ------------------ | ---------------------------------------------------- |
-| A model            | Foreign-key scalars on other models that refer to it |
-| An owning relation | Its foreign-key scalars as plain fields              |
-| A backrelation     | The owning relation and its foreign-key checks       |
+- An `@ignore` scalar field is left out of the contract in every projection.
+- An `@@ignore` model keeps its object store, indexes and records, so adding `@@ignore` plans no migration. The client has no accessor for it, and its relations and the relations that point to it are hidden.
+- An `@ignore` relation field is hidden from the client. Ignoring the owning relation also hides its backrelation; ignoring only a backrelation hides only that field.
+- A hidden relation still enforces its foreign key and its `onDelete` and `onUpdate` actions. Deleting a `User` still cascades into, or is restricted by, rows that point to it through a hidden relation, including rows of an `@@ignore` model.
+- `include()` and nested writes refuse a hidden relation with an error that names it, and the generated types leave it out.
+- A primary key, an index or a relation can't use an `@ignore` scalar field, and neither can `@id` or `@unique` on the field itself. A hidden relation counts too, because it still needs its foreign-key fields. The schema fails with `IDB_IGNORED_FIELD_REFERENCED`.
+- A TypeScript model or relation takes the same behavior with `ignored: true`. To leave a scalar field out, leave it out of `fields`.
+- Sync never sends an `@@ignore` model's rows, and the sync server reads `@ignore` differently, as [Client Contracts](/docs/prisma-8/sync/client-contracts) explains.
 
-A key, index or retained relation that uses an `@ignore` field fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored field.
-
-IndexedDB checks literal defaults on ignored and excluded declarations. It rejects invalid integer literals, non-finite floats, and quoted decimal literals with `IDB_INVALID_DEFAULT_VALUE`.
-
-Use `@idb.exclude` or `@@idb.exclude` for [server-only data](#server-only-fields-and-models). For a shared SQL schema, see [Client Contracts](/docs/prisma-8/sync/client-contracts).
+To keep data on the server and out of the browser, use `@idb.exclude` instead, as [Server-only fields and models](#server-only-fields-and-models) explains.
 
 ## Config
 
