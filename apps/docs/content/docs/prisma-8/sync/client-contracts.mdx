@@ -39,6 +39,9 @@ In every IndexedDB projection, an `@ignore` scalar leaves the contract. An `@@ig
 | `@ignore` on an owning relation                | Keeps the relation                        |
 | `@ignore` on a list backrelation               | Reports `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` |
 
+- **Browser.** Rows from an `@@ignore` model stay local, even when `trackedModels` lists the model or a cascade changes its rows.
+- **Server.** The server rejects pushes for ignored models as unknown and requires no ownership path for those models. An ignored root fails at startup.
+- **Ownership.** The server contract supplies ownership relations. The browser contract selects which models sync. The SQL contract keeps ignored owning relations, so those relations can still provide ownership paths.
 - **Creates.** Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.
 - **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server.
 
