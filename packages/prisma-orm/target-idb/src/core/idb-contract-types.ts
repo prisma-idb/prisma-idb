@@ -154,9 +154,8 @@ export type IdbRelationStorage = {
   readonly onDelete?: IdbReferentialAction; // default: 'restrict'
   readonly onUpdate?: IdbReferentialAction; // default: 'restrict'
   /**
-   * `true` when the client hides the relation: PSL `@ignore` on either side, or
-   * a relation of or to an `@@ignore` model. The relation still enforces its
-   * foreign key and referential actions.
+   * `true` when the client hides this relation. Writes still enforce its foreign key
+   * and referential actions.
    */
   readonly ignored?: true;
 };
@@ -180,8 +179,7 @@ export type IdbModelStorage = {
   readonly fieldDefaults?: Record<string, string | number | boolean>;
   /**
    * `true` for a PSL `@@ignore` model. Its store, records, foreign keys and
-   * referential actions stay, but the client has no accessor for it and sync
-   * never sends its rows.
+   * referential actions stay, but the client has no accessor for it.
    */
   readonly ignored?: true;
 };

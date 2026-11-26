@@ -307,10 +307,7 @@ export type CreateInput<TContract, ModelName extends string> = Omit<
 
 // ── Relations ─────────────────────────────────────────────────────────────────
 
-/**
- * Names of the relations a model's storage marks `ignored`. The client hides
- * them: PSL `@ignore` on either side, or a relation of or to an `@@ignore` model.
- */
+/** Names of relations the model's storage marks as hidden from the client. */
 type IgnoredRelationKeys<Model> = Model extends { readonly storage: { readonly relations: infer SR } }
   ? { [K in keyof SR]: SR[K] extends { readonly ignored: true } ? K : never }[keyof SR]
   : never;

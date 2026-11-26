@@ -2,13 +2,11 @@
 "@prisma-idb/family-idb": minor
 ---
 
-PSL `@ignore` and `@@ignore` now work as in Prisma. Before this release, a schema using them failed with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` or `PSL_UNSUPPORTED_MODEL_ATTRIBUTE`.
+PSL `@ignore` and `@@ignore` hide declarations from the IndexedDB client in every projection.
 
-- An `@ignore` scalar field is left out of the contract in every projection, `projection: "full"` included.
-- An `@@ignore` model keeps its store, records, foreign keys and referential actions, but the client has no accessor for it. Its relations, and relations to it, are hidden from the client. Because its store stays, it still needs `@id` or `@@id` (`IDB_MISSING_ID`).
-- An `@ignore` relation field is hidden from the client but still enforces its foreign key and `onDelete`/`onUpdate` actions. Ignoring an owning relation also hides its backrelation; ignoring only a backrelation hides only that field. Named relations between the same models are handled individually.
-- The contract marks these with `ignored: true` in the model's `storage` and in `storage.relations`, and `contract.d.ts` carries the flags. Adding or removing `@ignore`/`@@ignore` changes no store and plans no migration.
-- A primary key, an index or a relation can't use an `@ignore` scalar field, and neither can `@id` or `@unique` on the field itself: the schema fails with `IDB_IGNORED_FIELD_REFERENCED`. This includes an `@ignore` relation, which still needs its foreign-key fields.
-- TypeScript models and relations take `ignored: true`. A TypeScript relation flag hides only that relation, so set it on both sides to hide both.
-
-They don't mark data as server-only; `@idb.exclude` and `@@idb.exclude` still do. `stripIdbExcludeAttributes` leaves `@ignore` and `@@ignore` in the schema the sync server hands to the SQL family, which keeps ignored scalars, models and owning relations in the server contract and refuses `@ignore` on a list backrelation. In a synced model, an `@ignore` scalar field must be optional or have a default.
+- **Scalars.** An `@ignore` scalar leaves the contract. A key, index, or relation that needs it fails with `IDB_IGNORED_FIELD_REFERENCED`, including a hidden relation.
+- **Models.** An `@@ignore` model has no client accessor. Its store and indexes stay, and it still needs `@id` or `@@id` (`IDB_MISSING_ID`).
+- **Relations.** Hidden relations still enforce their foreign keys and referential actions. Ignoring an owner also hides its matching backrelation. Ignoring only a backrelation leaves the owner accessible.
+- **Migration.** Changing only the visibility of a stored model or relation leaves its store unchanged and plans no migration operation.
+- **TypeScript.** Use `ignored: true` on a model or relation. Set it on both directions of a relation when you want both hidden.
+- **Shared SQL schemas.** SQL keeps ignored scalars, models and owning relations and rejects `@ignore` on list backrelations. Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.
