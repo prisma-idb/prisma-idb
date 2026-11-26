@@ -16,7 +16,7 @@ export type SyncServerContract = Contract;
 export interface OwnershipDag {
   readonly rootModel: string;
   readonly edges: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Model names present in the client-projected contract (ADR 012), without `@@ignore` models, which never sync. */
+  /** Models from the browser contract that participate in sync. */
   readonly clientModels: ReadonlySet<string>;
 }
 
@@ -32,11 +32,9 @@ export interface OwnershipDag {
  * still count as graph nodes, since a client model's authorization chain
  * may legitimately pass through one (see ADR 014's "why the full graph").
  *
- * `@@ignore` models, as `clientContract` marks them, are left out of the
- * synced models too: their rows stay in the browser and never reach the
- * outbox. The edges come from `contract`, the server's own contract (the SQL
- * contract for a SQL server). The SQL family keeps an `@ignore` owning
- * relation there, so it stays an edge.
+ * The browser contract excludes `@@ignore` models from sync. The server
+ * contract supplies the edges, including any owning relations it retains
+ * with an `@ignore` marker in the source schema.
  */
 export function buildOwnershipDag(
   contract: SyncServerContract,

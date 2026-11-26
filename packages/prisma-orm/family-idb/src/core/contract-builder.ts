@@ -133,9 +133,8 @@ export type ModelDef<EnumName extends string = never> = {
   /** Server-only fields on an otherwise-synced model — dropped in client projection. See ADR 012. */
   readonly excludeFields?: readonly string[];
   /**
-   * Hides the model from the client, like PSL `@@ignore`. Its store, records,
-   * foreign keys and referential actions stay, but the client has no accessor
-   * for it and its relations are hidden.
+   * Hides the model and its relations from the client. Its store, rows and
+   * referential actions stay in IndexedDB, and its rows stay local.
    */
   readonly ignored?: boolean;
 };
