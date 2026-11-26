@@ -33,7 +33,7 @@ function storeOfModel(
 
 /** `true` when `field` is, or is the root of, part of the store's primary key. */
 function isKeyField(store: IdbStoreDefinition, field: string): boolean {
-  return keyPathFields(store.keyPath).some((key) => key === field || key.startsWith(`${field}.`));
+  return keyPathFields(store.keyPath ?? []).some((key) => key === field || key.startsWith(`${field}.`));
 }
 
 /** A conflict that refuses `statement` for `why`. */
