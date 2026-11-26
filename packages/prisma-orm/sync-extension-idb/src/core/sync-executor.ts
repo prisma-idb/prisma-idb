@@ -296,9 +296,8 @@ export interface SyncInterceptorConfig {
 }
 
 /**
- * Matches the configured model names or store names against a mutation’s
- * model. An `@@ignore` model is never tracked, even when listed: its rows are
- * local-only, including rows a cascade changes.
+ * Checks the tracking list by model or store name. Rows from `@@ignore`
+ * models stay local, including rows a cascade changes.
  */
 function isTrackedModel(config: SyncInterceptorConfig, modelName: string): boolean {
   if (isIgnoredModel(config.contract, modelName)) return false;

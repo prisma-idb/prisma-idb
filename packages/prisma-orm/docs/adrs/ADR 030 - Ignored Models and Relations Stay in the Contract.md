@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-25
-- **Area:** Contract, client
+- **Area:** Contract, client, sync
 
 Keep stored models and foreign keys when PSL `@@ignore` or relation `@ignore` hides them from the client. An ignored scalar leaves the contract in both projections.
 
@@ -18,6 +18,13 @@ Prisma's SQL compatibility source keeps foreign keys and their actions when it h
 - **Generated client.** The emitted types carry both flags. `include()` and nested writes exclude hidden relations from their relation types and reject them at runtime. Writes through visible models still apply foreign-key checks and referential actions.
 - **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation.
 - **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
+
+## Sync
+
+Rows from `@@ignore` models stay local. The browser queues no outbox event for them, even when `trackedModels` lists the model or a cascade changes its rows.
+
+- **Synced models.** The server selects them from the browser contract. It rejects ignored models as unknown on push, requires no ownership path for them, and rejects an ignored root at startup.
+- **Ownership edges.** The server reads its own contract for relations. The pinned SQL family keeps ignored models and owning relations, so an `@ignore` owning relation can still provide an ownership path.
 
 ## Restrictions
 
