@@ -28,9 +28,11 @@ Rows from `@@ignore` models stay local. The browser queues no outbox event for t
 
 ## Restrictions
 
+Field type and index checks still apply to ignored models.
+
 - **Ignored scalars.** A relation needs its join fields, even if the relation is hidden. An ignored join field fails with `IDB_IGNORED_FIELD_REFERENCED`. The SQL compatibility source can keep an ignored relation's foreign key because it preserves the underlying column.
 - **Singular backrelations.** The contract omits a singular backrelation when that field or its owner is ignored. It continues to enforce the owning foreign key.
-- **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key. Field type and index checks still apply to ignored models.
+- **Ignored models without a key.** Upstream accepts an `@@ignore` model with no `@id` or `@@id` and keeps its table without a primary key ([ignore-keeps-storage.test.ts](https://github.com/prisma/prisma/blob/e74c6c64c7f70c29d59cca3c7e5ae4b3f6e568af/packages/2-sql-family/2-authoring/contract-prisma7/test/ignore-keeps-storage.test.ts)). IDB does the same: the model's store has no key path and `autoIncrement: true`, so IndexedDB generates each row's key out of line, and the model's `storage` has no `keyPath`. The driver attaches the generated key to every row it reads from such a store, so referential actions reach the rows through their foreign-key indexes and update or delete each one by that key. A model that is not `@@ignore` still fails with `IDB_MISSING_ID` without a key, as upstream refuses it too. Adding or removing `@id` on a keyless `@@ignore` model changes its store's key, which IndexedDB can't alter, so the planner refuses it with a `storeKeyChange` conflict, and removing `@@ignore` from a keyless model fails with `IDB_MISSING_ID`.
 
 ## Alternatives considered
 
