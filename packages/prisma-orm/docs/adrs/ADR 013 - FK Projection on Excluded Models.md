@@ -55,7 +55,11 @@ Removing it would silently change the shape of records the client has already sy
 
 ## Ignored relations
 
-`@@ignore` and `@ignore` relations differ from exclusion: they don't drop relations. As in Prisma, a relation to an `@@ignore` model is hidden too, and an ignored owning relation hides its backrelation, but every one of them stays in the contract and keeps enforcing its foreign key and referential actions ([ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md)). Relations pair by name, so ignoring one relation leaves other relations between the same models visible. A primary key, an index or a relation may not use an `@ignore` scalar field, and neither may `@id` or `@unique` on the field itself (`IDB_IGNORED_FIELD_REFERENCED`). This does not change the decision above.
+IndexedDB preserves foreign-key enforcement and referential actions when the client hides a relation. [ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md)
+
+- **Ignored models and owners.** An `@@ignore` model hides every relation of or to it. An ignored owning relation also hides its matching backrelation.
+- **Named relations.** Backrelations look for an owner by relation name before falling back to the target model.
+- **References to ignored scalars.** A key, index or relation that uses an ignored scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored scalar.
 
 ## Related
 

@@ -272,8 +272,7 @@ const excludeModelSpec = modelAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreModelSpec = modelAttribute(IGNORE_ATTR, {
-  documentation:
-    "Hides this model from the client, as Prisma's `@@ignore` does. Its store, records and foreign keys stay.",
+  documentation: "Hides this model from the client. IndexedDB keeps its store, records and foreign keys.",
 });
 
 const idFieldSpec = fieldAttribute("id", {
@@ -319,7 +318,7 @@ const excludeFieldSpec = fieldAttribute(IDB_EXCLUDE_ATTR, {
 
 const ignoreFieldSpec = fieldAttribute(IGNORE_ATTR, {
   documentation:
-    "Leaves this scalar field out of the contract, or hides this relation from the client while it still enforces its foreign key, as Prisma's `@ignore` does.",
+    "Omits this scalar from the contract. On a relation, hides it from the client and keeps foreign-key enforcement.",
 });
 
 /**

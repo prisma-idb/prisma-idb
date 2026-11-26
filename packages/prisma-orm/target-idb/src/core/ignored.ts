@@ -9,18 +9,15 @@ function modelStorage(contract: ContractWithDomain, modelName: string): IdbModel
 
 /**
  * `true` for an `@@ignore` model. The model keeps its store, records, foreign
- * keys and referential actions, but the client has no accessor for it and sync
- * never sends its rows.
+ * keys and referential actions, but the client has no accessor for it.
  */
 export function isIgnoredModel(contract: ContractWithDomain, modelName: string): boolean {
   return modelStorage(contract, modelName)?.ignored === true;
 }
 
 /**
- * `true` for a relation the client hides: `@ignore` on either side, or a
- * relation of or to an `@@ignore` model. The relation still enforces its
- * foreign key and referential actions; only `include()` and nested writes
- * refuse it.
+ * Reads the relation's client visibility flag. A hidden relation still enforces
+ * its foreign key and referential actions.
  */
 export function isIgnoredRelation(contract: ContractWithDomain, modelName: string, relationName: string): boolean {
   return modelStorage(contract, modelName)?.relations?.[relationName]?.ignored === true;
