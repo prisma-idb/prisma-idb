@@ -122,6 +122,7 @@ TypeScript helpers come from `@prisma-idb/family-idb/contract-ts` and appear in 
 | --------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `@default("Untitled")`                                                | `title: "Untitled"`                                            | Fills an omitted field on create. Numeric and Boolean literals are also supported for matching scalar types. |
 | `@default(USER)` on a `Role` field                                    | `role: "USER"`                                                 | Fills an omitted enum field with a declared stored value.                                                    |
+| `@default([USER])` on a `Role[]` field                                | `roles: ["USER"]`                                              | Fills an omitted enum list. Each element must be a declared enum value.                                      |
 | `@default(now())`                                                     | `createdAt: now()`                                             | Supplies the current time on create. Requires `DateTime`.                                                    |
 | `@default(autoincrement())`                                           | `id: autoincrement()`                                          | Enables IndexedDB's key generator. Requires a single-field `Int` primary key.                                |
 | `@onCreate(uuid())`, `@onCreate(uuid(7))`                             | `id: { onCreate: gen.uuid() }`, `{ onCreate: gen.uuid(7) }`    | Supplies a UUID v4 or v7 on create. Requires `String`.                                                       |
@@ -129,7 +130,7 @@ TypeScript helpers come from `@prisma-idb/family-idb/contract-ts` and appear in 
 | `@onCreate(ulid())`, `@onCreate(ksuid())`, `@onCreate(nanoid(size?))` | `{ onCreate: gen.ulid() }`, `gen.ksuid()`, `gen.nanoid(size?)` | Supplies a ULID, a KSUID or a Nano ID on create. Requires `String`.                                          |
 | `@onCreate(now()) @onUpdate(now())`                                   | `updatedAt: { onCreate: gen.now(), onUpdate: gen.now() }`      | Supplies the current time on create and on updates that write a value. Cannot be a primary-key field.        |
 
-When a PSL field has both `@default(...)` and `@onCreate(...)`, the generator supplies the create value. List fields can't have a generator, and enum-list defaults are unsupported.
+When a PSL field has both `@default(...)` and `@onCreate(...)`, the generator supplies the create value. List fields can't have a generator.
 
 Create defaults apply when the field is omitted. An explicitly supplied value takes precedence. An `onUpdate` generator also supplies an omitted value during updates. A defaulted foreign key still undergoes referential-integrity checks.
 
