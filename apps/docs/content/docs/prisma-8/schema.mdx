@@ -1,65 +1,50 @@
 ---
 title: Schema & Config
-description: Which Prisma schema features IndexedDB supports, and what prisma.config.ts contains
+description: Supported Prisma schema features and configuration fields for IndexedDB
 icon: FileCode
 seoTitle: "Prisma schema support in IndexedDB"
-seoDescription: "Which Prisma schema features Prisma 8 IDB supports in IndexedDB, and what goes in prisma.config.ts."
+seoDescription: "Look up supported Prisma 8 schema types, keys, indexes, defaults, relations, and configuration fields for IndexedDB."
 ---
 
-This page lists what a Prisma schema can contain when it targets IndexedDB, and what each field in `prisma.config.ts` does. For a first setup, follow the [Quick Start](/docs/prisma-8/getting-started) instead.
-
-For PSL attributes alongside the TypeScript DSL, see [Contract Authoring](/docs/prisma-8/contract-authoring).
+This reference covers the Prisma Schema Language (PSL) features and `prisma.config.ts` fields that IndexedDB supports. For setup, see the [Quick Start](/docs/prisma-8/getting-started). For TypeScript equivalents of PSL attributes, see [Contract Authoring](/docs/prisma-8/contract-authoring).
 
 ## Editor support
 
-For Prisma VS Code extension hints, put `// use prisma-8` on the first line of each Prisma 8 schema, before other comments or declarations:
+With the [Prisma VS Code extension configured for Prisma 8](/docs/prisma-8/editor-setup#configure-the-editor), `// use prisma-8` on the first line selects the Prisma 8 language server. When your config uses the IndexedDB family, the server provides these schema hints.
 
-```prisma
-// use prisma-8
+- Scalar type completions and descriptions.
+- Attribute signatures and documentation, including `@idb.exclude` and `@@idb.exclude`.
+- Diagnostics from the IndexedDB schema validator.
 
-model Todo {
-  id    String @id
-  title String
-}
-```
-
-This directive selects the Prisma 8 language server. Without it, the extension uses the legacy language server, which does not read IDB's authoring metadata. With the IDB family configured, the Prisma 8 server provides scalar type completion and descriptions, attribute signatures and documentation (including `@idb.exclude` and `@@idb.exclude`), and schema diagnostics from the IDB validator.
-
-For installation, monorepo configuration, and missing hints, follow [Editor Setup](/docs/prisma-8/editor-setup).
+Without the directive, the extension selects the legacy language server. See [Editor Setup](/docs/prisma-8/editor-setup) for installation, monorepo setup, and troubleshooting.
 
 ## Scalar types
 
-| Prisma type | JavaScript value | Notes                                                |
-| ----------- | ---------------- | ---------------------------------------------------- |
-| `String`    | `string`         |                                                      |
-| `Int`       | `number`         |                                                      |
-| `Float`     | `number`         |                                                      |
-| `Boolean`   | `boolean`        | Can't be a key or indexed. See [Indexes](#indexes).  |
-| `DateTime`  | `Date`           | Compared and sorted by time, not by object identity. |
-| `BigInt`    | `bigint`         | Can't be a key or indexed.                           |
-| `Decimal`   | `string`         | Stored as text; compared and sorted numerically.     |
-| `Json`      | any JSON value   | Can't be a key or indexed.                           |
-| `Bytes`     | `Uint8Array`     | Compared and sorted byte by byte.                    |
+The scalar type determines the JavaScript value and eligibility for keys and indexes.
 
-Add `?` to make a field optional. Its value is then `null` when it isn't set.
+| Prisma type | JavaScript value | Key or index field |
+| ----------- | ---------------- | ------------------ |
+| `String`    | `string`         | Yes                |
+| `Int`       | `number`         | Yes                |
+| `Float`     | `number`         | Yes                |
+| `Boolean`   | `boolean`        | No                 |
+| `DateTime`  | `Date`           | Yes                |
+| `BigInt`    | `bigint`         | No                 |
+| `Decimal`   | `string`         | Yes                |
+| `Json`      | A JSON value     | No                 |
+| `Bytes`     | `Uint8Array`     | Yes                |
+| Enum        | `string`         | Yes                |
 
-Decimal values stay as the strings you supply. Accepted forms include `"-12.50"`, `".5"` and `"1.25e3"`. Empty strings, whitespace, hexadecimal values, `NaN` and infinities are invalid. Creates and updates reject invalid Decimal values. Numeric filter operands must also be valid decimal text, even when the query would return no rows. A numeric comparison that encounters invalid text in existing records throws; repair those records before filtering or sorting them.
-
-Decimal equality, membership, range filters and `orderBy` compare exact numeric values without converting them to JavaScript numbers. For example, `"10"`, `"10.00"` and `"1e1"` compare equal. Primary-key lookups, unique constraints, relation includes and `groupBy` use the same numeric equality, including in compound keys. A child whose foreign key is `"1.00"` is included with the parent whose key is `"1"`, and `groupBy` puts `"1"` and `"1.0"` in one group. Updating a Decimal field that foreign keys reference from `"5"` to `"5.0"` is not a change, so `onUpdate` restrict allows it and cascade leaves the children as they are.
-
-For a Decimal list, `groupBy` compares the elements by numeric value in list order. Lists of different lengths form separate groups. The group key keeps the first matching row's stored spellings.
-
-For a Decimal primary key stored as `"10"`, `findUnique("10.00")` returns that row. Creating another row with key `"1e1"` fails with a unique constraint error. Updates, deletes and upserts also resolve equivalent Decimal key spellings. Updating a primary key from `"10"` to `"10.00"` keeps the stored spelling `"10"`.
-
-Numeric key checks run inside the write transaction. Mutations on models with Decimal primary or unique keys require a transaction-capable executor, such as the standard IndexedDB runtime. Decimal primary-key lookups read the physical key first, then scan for numeric aliases. The scan also detects conflicting rows from older databases, even after an exact hit. Decimal unique checks scan rows too; native string indexes cannot enforce numeric equality. Keys without Decimal fields retain their native lookup and uniqueness paths.
-
-If older data contains several primary or unique keys for the same numeric value, identity operations throw `IdbDecimalIdentityConflictError` with code `DECIMAL_IDENTITY_CONFLICT`. Resolve those conflicting records before retrying. The client never selects or deletes a conflicting row automatically. Sync uses the same numeric identity for pending changes, staleness checks and rejected-write reconciliation. It preserves existing local key spellings and metadata references without changing the storage schema or wire format. This does not add compound-key support to the SQL sync server.
+- **Optional fields.** A `?` suffix makes a field optional. Its value is `null` when unset.
+- **Lists.** A list field cannot be part of a key or index. See the [scalar-list reference](/docs/prisma-8/scalar-list-reference) for list types and defaults.
+- **Dates and bytes.** The client compares and sorts `DateTime` by timestamp and `Bytes` byte by byte.
+- **Decimals.** The client stores the supplied text and compares by numeric value. See [Decimal values](#decimal-values).
 
 ## Models and stores
 
-Each model becomes an IndexedDB object store. The store is named after the model with its first letter lowercased, so `model TodoItem` is stored in `todoItem`. The same name is the model's key on the client: `db.orm.todoItem`. Two models can't share a store, so `model Todo` and `model todo` need `@@map` to tell them apart.
+Each model maps to one IndexedDB object store. By default, the store name is the model name with its first letter lowercased. The client uses the store name as the accessor under `db.orm`.
 
-Use `@@map` to choose a different name:
+`@@map` specifies a store name. The following model uses the `todos` store and the `db.orm.todos` accessor.
 
 ```prisma
 model Todo {
@@ -70,73 +55,101 @@ model Todo {
 }
 ```
 
-```ts
-const todos = await db.orm.todos.all();
-```
-
-Store and index names in `@@map`, `name:` and `map:` are ordinary Prisma strings, so escape sequences are decoded. `@@map("a\\b")` names the store `a\b`. An unknown escape, such as `\q`, stays as written.
-
-No name in a schema, such as a model, store, field, relation, index or enum, can be `__proto__` or `_generated`, and no model can be stored in `_prisma_next_marker`. See [reserved names](/docs/prisma-8/contract-authoring#reserved-names).
+- **Unique store names.** Two models can't share a store. If you declare both `Todo` and `todo`, give at least one a distinct name with `@@map`.
+- **Escapes.** `@@map`, `name:`, and `map:` decode Prisma string escapes. For example, `@@map("a\\b")` names the store `a\b`. An unknown escape such as `\q` stays as written.
+- **Reserved names.** The schema reserves `__proto__` and `_generated`. Store names also reserve `_prisma_next_marker`. See [Reserved names](/docs/prisma-8/contract-authoring#reserved-names) for the full rules.
 
 ## Primary keys
 
-Every model needs a primary key.
+Every model needs a primary key. Each key field must be required and use a [key type](#scalar-types).
 
-- `@id` on one field, or `@@id([a, b])` for a compound key.
-- Key fields must be `String`, `Int`, `Float`, `DateTime`, `Decimal` or `Bytes`, the types IndexedDB can use as keys.
-- In a compound key, order matters: `@@id([a, b])` and `@@id([b, a])` are different keys. `findUnique()` and `delete()` take the values in the order you declared them.
-- `@default(autoincrement())` is supported on a single-field `Int` key, not on a compound key.
+| Key declaration | Lookup argument for `findUnique()` and `delete()` |
+| --------------- | ------------------------------------------------- |
+| `@id` on `id`   | The value of `id`                                 |
+| `@@id([a, b])`  | An array with the value of `a` followed by `b`    |
+
+`@default(autoincrement())` requires a single-field `Int` primary key. A compound key stores values in declaration order.
 
 ## Indexes
 
-| Attribute          | Creates                      |
-| ------------------ | ---------------------------- |
-| `@unique`          | A unique index on one field. |
-| `@@unique([a, b])` | A unique compound index.     |
-| `@@index([a])`     | A non-unique index.          |
-| `@@index([a, b])`  | A non-unique compound index. |
+Indexes use the same [field types](#scalar-types) as primary keys.
 
-Pass `name:`, or `map:`, to choose an index's name, for example `@@index([userId], name: "byUser")`. If you pass both, `name:` wins. Without either, the name is the field names joined with `_`, plus `_unique` for a unique index. A field can't appear twice in one index. Two indexes can't share a name, unless they cover the same fields; then they merge into one index, which is unique if either declaration is.
+| Attribute          | Index                    |
+| ------------------ | ------------------------ |
+| `@unique`          | Unique, single field     |
+| `@@unique([a, b])` | Unique, compound         |
+| `@@index([a])`     | Non-unique, single field |
+| `@@index([a, b])`  | Non-unique, compound     |
 
-Like keys, indexed fields must be `String`, `Int`, `Float`, `DateTime`, `Decimal` or `Bytes`. IndexedDB silently leaves other values out of an index, so `contract emit` rejects an index on a `Boolean`, `BigInt` or `Json` field.
+- **Explicit name.** `@@index([userId], name: "byUser")` creates an index named `byUser`. If you supply both `name:` and `map:`, `name:` takes precedence.
+- **Generated name.** An unnamed `@@index` or `@@unique` uses the field names joined with `_`. `@@unique` adds the suffix `_unique`.
+- **Field-level uniqueness.** `@unique` can make an existing single-field index unique and keep its name. Otherwise, it usually creates `<field>_unique`. If the foreign-key field follows its relation declaration, `@unique` can use the field name as the [foreign-key index name](/docs/prisma-8/contract-authoring#foreign-key-indexes).
+- **Repeated field.** Each field can appear at most once per index.
+- **Repeated name.** Declarations with the same name and the same field list merge. The resulting index is unique if either declaration is unique. Declarations with the same name and different field lists cause an error.
 
-Queries use an index automatically for supported equality filters on an indexed field. Decimal predicates and sorting run in memory because their stored strings have a different order from their numeric values. A query can still use a separate index to narrow candidates safely.
+The planner uses indexes for supported equality, range, membership, and compound filters. Numeric Decimal filters and sorts run in memory because native indexes order Decimal values as text. An index on another field can narrow the candidates first.
 
 ## Defaults and generated values
 
-`@default(...)` takes a value. `@onCreate(...)` and `@onUpdate(...)` take a generator function, which the client runs when a record is created or updated.
+`@default(...)` supplies a value on create. `@onCreate(...)` declares a create generator, and `@onUpdate(...)` declares an update generator.
 
-| Attribute                                           | Sets the field to                                                    |
-| --------------------------------------------------- | -------------------------------------------------------------------- |
-| `@default("text")`, `@default(0)`, `@default(true)` | That literal value, on create.                                       |
-| `@default(now())`                                   | The current time, on create.                                         |
-| `@default(autoincrement())`                         | The next number, assigned by IndexedDB. Single `Int` keys only.      |
-| `@onCreate(now())`                                  | The current time, on create. Requires `DateTime`.                    |
-| `@onUpdate(now())`                                  | The current time, on every update. Requires `DateTime`.              |
-| `@onCreate(uuid())`                                 | A random UUID v4, on create. `uuid(7)` gives a UUID v7.              |
-| `@onCreate(cuid(2))`                                | A CUID2, on create.                                                  |
-| `@onCreate(ulid())`, `@onCreate(ksuid())`           | A ULID or a KSUID, on create.                                        |
-| `@onCreate(nanoid())`                               | A Nano ID of 21 characters, on create. `nanoid(10)` sets the length. |
+| Attribute                              | Field type       | Value                                                     |
+| -------------------------------------- | ---------------- | --------------------------------------------------------- |
+| `@default("text")`, `@default(true)`   | Matching type    | The literal value                                         |
+| `@default(now())`                      | `DateTime`       | Current time                                              |
+| `@default(autoincrement())`            | Single `Int` key | Next number assigned by IndexedDB                         |
+| `@onCreate(now())`, `@onUpdate(now())` | `DateTime`       | Current time                                              |
+| `@onCreate(uuid())`                    | `String`         | UUID v4 by default or UUID v7 with `uuid(7)`              |
+| `@onCreate(cuid(2))`                   | `String`         | CUID2                                                     |
+| `@onCreate(ulid())`                    | `String`         | ULID                                                      |
+| `@onCreate(ksuid())`                   | `String`         | KSUID                                                     |
+| `@onCreate(nanoid())`                  | `String`         | Nano ID of 21 characters or a length such as `nanoid(10)` |
 
-The identifier functions require a `String` field, and any of them also works in `@onUpdate(...)`. A field updated on every write takes both attributes: `updatedAt DateTime @onCreate(now()) @onUpdate(now())`.
+Each identifier generator also works in `@onUpdate(...)` on a `String` field outside the primary key. For a timestamp on both create and update, use `updatedAt DateTime @onCreate(now()) @onUpdate(now())`.
 
-A default or generated value only applies when the field is left out; an explicit value, including `null` on an optional field, takes precedence. It also counts as setting the field: a foreign key filled in by a default is checked like one you set yourself. When a field has both `@default(...)` and `@onCreate(...)`, the generator supplies the value. List fields can't have a generator.
+### Numeric literals
 
-Prisma 8 removed some Prisma 6 forms, and `contract emit` names the replacement:
+PSL numeric defaults use plain numerals. For example, write `@default(100000)` for one hundred thousand.
 
-| Prisma 6                                        | Prisma 8                                                               |
-| ----------------------------------------------- | ---------------------------------------------------------------------- |
-| `@default(uuid())`, `@default(uuid(7))`         | `@onCreate(uuid())`, `@onCreate(uuid(7))`                              |
-| `@default(cuid())`                              | `@onCreate(cuid(2))`                                                   |
-| `@updatedAt` or the `temporal.updatedAt()` type | `DateTime @onCreate(now()) @onUpdate(now())` on a non-key scalar field |
+| Field     | Accepted PSL default                                                                    | Example                             |
+| --------- | --------------------------------------------------------------------------------------- | ----------------------------------- |
+| `Int`     | Whole number from `-2147483648` through `2147483647`, with no decimal point or exponent | `@default(2147483647)`              |
+| `Decimal` | Unquoted decimal number with no exponent                                                | `@default(1234567890123456789.123)` |
 
-The contract these produce is unchanged, so an existing database needs no migration.
+The PSL example stores `"1234567890123456789.123"` with every digit intact. TypeScript accepts decimal text or a finite number. The contract uses JavaScript's string representation for numbers, so use text to preserve every digit.
+
+### Precedence and validation
+
+Defaults and generators apply when a write leaves a field unset.
+
+- **Explicit values.** A defined value takes precedence, including `null` on an optional field. The client treats `undefined` as an omitted value.
+- **Empty updates.** An empty patch or a patch containing only `undefined` values skips update generators.
+- **Create generators.** If a field has both `@default(...)` and `@onCreate(...)`, the generator supplies the value.
+- **Foreign keys.** The client checks a foreign key filled in by a default the same way it checks a supplied value.
+- **List fields.** Lists can't use generators.
+
+### Replacements for older syntax
+
+`prisma-idb contract emit` reports the Prisma 8 replacement for these older forms.
+
+| Older syntax                                    | Prisma 8                                                                               |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `@default(uuid())`, `@default(uuid(7))`         | `@onCreate(uuid())`, `@onCreate(uuid(7))`                                              |
+| `@default(cuid())`                              | `@onCreate(cuid(2))`                                                                   |
+| `@updatedAt` or the `temporal.updatedAt()` type | `DateTime @onCreate(now()) @onUpdate(now())` on a scalar field outside the primary key |
+
+Keep the field type and optionality when you replace these forms. For example, use `DateTime?` in the replacement for `temporal.updatedAt()?`. A replacement that preserves the storage definition requires no database migration.
 
 ## Relations
 
-Declare relations the usual way, with `@relation(fields: [...], references: [...])` on the side that holds the foreign key.
+The model that holds the foreign key declares `@relation(fields: [...], references: [...])`. In this example, `Todo.userId` is the foreign key.
 
 ```prisma
+model User {
+  id    String @id
+  todos Todo[]
+}
+
 model Todo {
   id     String @id
   userId String
@@ -144,21 +157,58 @@ model Todo {
 }
 ```
 
-- One-to-many, many-to-one and one-to-one relations are supported. Many-to-many relations aren't; use an explicit join model.
-- Compound foreign keys are supported: `@relation(fields: [orgId, userId], references: [orgId, id])`.
-- `onDelete` and `onUpdate` accept `Cascade`, `SetNull`, `SetDefault`, `Restrict` and `NoAction`. **Both default to `Restrict`.** `NoAction` behaves like `Restrict`.
+- **Cardinality.** One-to-one, many-to-one, and one-to-many relations are supported. A many-to-many relation requires an explicit join model.
+- **Compound foreign keys.** The `fields` and `references` lists pair the field names by position. For example, `@relation(fields: [orgId, userId], references: [orgId, id])`.
+- **Referential actions.** `onDelete` and `onUpdate` each default to `Restrict`. Both accept `Cascade`, `SetNull`, `SetDefault`, `Restrict`, and `NoAction`. `NoAction` behaves like `Restrict`.
 
-IndexedDB has no foreign keys of its own, so the client enforces them. See [Foreign keys and referential actions](/docs/prisma-8/api/writing#foreign-keys-and-referential-actions) for exactly what it checks.
+The client enforces foreign keys and referential actions. See [Foreign keys and referential actions](/docs/prisma-8/api/writing#foreign-keys-and-referential-actions) for the write rules.
 
 ## Server-only fields and models
 
-When you [sync](/docs/prisma-8/sync) with a server, mark fields and models that must never reach the browser with `@idb.exclude` (a field) or `@@idb.exclude` (a model). The browser's contract leaves them out when your config sets `projection: "client"`:
+The `projection: "client"` option in `prismaIdbContract(...)` enables client projection. The default projection retains annotated fields and models.
 
-```ts
-contract: prismaIdbContract("src/prisma/schema.prisma", { projection: "client" }),
-```
+| Attribute       | Omitted from the client contract   |
+| --------------- | ---------------------------------- |
+| `@idb.exclude`  | The annotated scalar or enum field |
+| `@@idb.exclude` | The annotated model                |
 
-[Client Contracts](/docs/prisma-8/sync/client-contracts) explains the rules, including what happens to a relation that points at an excluded model.
+For a model in the client contract, exclusion of a primary-key field, an indexed field, or a field needed by a retained relation fails validation. A relation field cannot carry `@idb.exclude` directly. See the [client projection rules](/docs/prisma-8/sync/client-contracts#rules).
+
+## Decimal values
+
+### Stored text and valid inputs
+
+Decimal fields preserve the supplied text. Accepted strings include `"-12.50"`, `".5"`, and `"1.25e3"`. For schema literals, see [Numeric literals](#numeric-literals).
+
+- **Invalid text.** Empty strings, whitespace, hexadecimal values, `NaN`, and infinities are invalid.
+- **Writes.** Creates and updates reject invalid Decimal values.
+- **Filters.** Numeric filter operands must be valid even if the query matches no rows.
+- **Existing records.** A numeric comparison throws if it encounters invalid stored text. Repair the affected records before filtering or sorting them.
+
+### Comparisons and grouping
+
+Decimal comparisons use exact numeric values without converting to JavaScript numbers. For example, `"10"`, `"10.00"`, and `"1e1"` compare equal.
+
+| Operation                                          | Numeric behavior                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------ |
+| Equality, membership, range filters, and `orderBy` | Filter and sort by numeric value                                   |
+| Primary keys and unique indexes                    | Compare Decimal components numerically, including in compound keys |
+| Relation includes                                  | Match numerically equal foreign and referenced keys                |
+| `groupBy` on a scalar                              | Put numerically equal values in the same group                     |
+| `groupBy` on a list                                | Compare elements in order and group only lists of the same length  |
+
+A Decimal list group keeps the first matching row's stored spellings. Changing a referenced key from `"5"` to `"5.0"` keeps its numeric value. `Restrict` allows the update, and `Cascade` skips the child rows.
+
+### Primary keys and uniqueness
+
+If the stored Decimal primary key is `"10"`, `findUnique("10.00")` returns that row. The same numeric match applies to updates, deletes, and upserts.
+
+- **Duplicate keys.** Creating another row with key `"1e1"` fails the uniqueness check. An update that supplies an equivalent spelling for the same primary key keeps the stored spelling.
+- **Lookup cost.** A Decimal primary-key lookup tries an exact match first, then scans for equivalent values even after an exact hit. Decimal unique checks also scan rows. Keys without Decimal fields use native IndexedDB lookups and uniqueness checks.
+- **Transactions.** Numeric key checks run inside the write transaction. Writes to models with Decimal primary or unique keys require a transaction-capable executor, such as the standard IndexedDB runtime.
+- **Conflicting stored keys.** If existing rows share a numeric primary or unique key, a lookup or write that encounters the conflict throws `IdbDecimalIdentityConflictError` with code `DECIMAL_IDENTITY_CONFLICT`. A keyed lookup or delete throws before choosing or removing a row with a conflicting primary key. Resolve the conflict manually before retrying.
+
+Sync also compares Decimal keys numerically for pending changes, staleness checks, and rejected-write reconciliation. Numeric matching preserves the storage schema, wire format, stored key spellings, and metadata references. The SQL sync server supports single-field primary keys.
 
 ## Attributes in a schema shared with a SQL server
 
@@ -180,16 +230,18 @@ These checks apply to excluded fields and models too. They cover PSL attributes 
 
 ## Config
 
-`prisma.config.ts` wraps an `orm` section built with `defineConfig` from `@prisma-idb/family-idb/config-types`. The [Quick Start](/docs/prisma-8/getting-started#3-configure-the-clis) shows a complete file.
+Both `prisma` and `prisma-idb` read `prisma.config.ts`. The `orm` section uses `defineConfig` from `@prisma-idb/family-idb/config-types`. For a complete file, see the [Quick Start configuration](/docs/prisma-8/getting-started#3-configure-the-clis).
 
-| Field            | Value for IndexedDB                                          | What it does                                                                                                                  |
-| ---------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `family`         | `@prisma-idb/family-idb/control`                             | The database family.                                                                                                          |
-| `target`         | `@prisma-idb/target-idb/control`                             | The target within the family. Carries the migration planner.                                                                  |
-| `adapter`        | `@prisma-idb/adapter-idb/control`                            | Maps Prisma types to how IndexedDB stores them.                                                                               |
-| `driver`         | `@prisma-idb/driver-idb/control`                             | Required by the framework. No CLI command can reach a browser database, so this is a stub.                                    |
-| `db.connection`  | Any string, such as `":memory:"`                             | Required by the framework, unused. The database name is chosen in the browser, with `dbName`.                                 |
-| `contract`       | `prismaIdbContract("path/to/schema.prisma", { projection })` | The schema to read. `prisma-idb contract emit` writes `contract.json`, `contract.d.ts`, and `contract.runtime.ts` next to it. |
-| `migrations.dir` | `"migrations"`                                               | Where `prisma-idb migration plan` writes migration packages.                                                                  |
+| Field            | IndexedDB value                                 | Purpose                                                |
+| ---------------- | ----------------------------------------------- | ------------------------------------------------------ |
+| `family`         | `@prisma-idb/family-idb/control`                | Loads IndexedDB schema support                         |
+| `target`         | `@prisma-idb/target-idb/control`                | Supplies the migration planner                         |
+| `adapter`        | `@prisma-idb/adapter-idb/control`               | Maps Prisma types to IndexedDB storage                 |
+| `driver`         | `@prisma-idb/driver-idb/control`                | Provides the required CLI driver stub                  |
+| `db.connection`  | Any string, such as `":memory:"`                | Satisfies the CLI config requirement                   |
+| `contract`       | `prismaIdbContract("src/prisma/schema.prisma")` | Selects the schema and contract options                |
+| `migrations.dir` | A directory path, such as `"migrations"`        | Sets where `prisma-idb migration plan` writes packages |
 
-Both `prisma` and `prisma-idb` read this file, so neither needs `--contract` or `--migrations-dir` flags. Pass `--config <path>` if the file isn't in the project root.
+- **Database name.** CLI commands can't open the browser database. The browser client takes its database name from `dbName`.
+- **Contract output.** By default, `prisma-idb contract emit` writes the `.json`, `.d.ts`, and `.runtime.ts` files next to the schema. The filenames use the schema basename, except that `schema.prisma` uses `contract`.
+- **Config path.** Pass `--config <path>` to select another config file. The CLIs read contract and migration paths from the config.
