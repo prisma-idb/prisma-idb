@@ -129,18 +129,26 @@ describe("non-finite Float defaults", () => {
     }
   });
 
-  it("ignores a default on a relation field of an excluded PSL model, as the full contract does", () => {
-    const schema = `model User {\n  id String @id\n}\nmodel Hidden {\n  id String @id\n  userId String\n  user User @relation(fields: [userId], references: [id]) @default(${overflow})\n  @@idb.exclude\n}`;
-    for (const projection of ["client", "full"] as const) {
-      expect(interpret(schema, projection).ok).toBe(true);
-    }
-  });
-
-  it("checks only the first PSL default of an excluded field, as binding does", () => {
-    const schema = `model Item {\n  id String @id\n  f Float @idb.exclude @default(1) @default(${overflow})\n}`;
-    for (const projection of ["client", "full"] as const) {
-      expect(interpret(schema, projection).ok).toBe(true);
-    }
+  // The shared attribute scan refuses these in both projections. The finite-number check must neither
+  // add a second diagnostic nor differ between projections.
+  it.each([
+    [
+      "a default on a relation field of an excluded model",
+      `model User {\n  id String @id\n}\nmodel Hidden {\n  id String @id\n  userId String\n  user User @relation(fields: [userId], references: [id]) @default(${overflow})\n  @@idb.exclude\n}`,
+      "PSL_UNSUPPORTED_FIELD_ATTRIBUTE",
+    ],
+    [
+      "a repeated default on an excluded field",
+      `model Item {\n  id String @id\n  f Float @idb.exclude @default(1) @default(${overflow})\n}`,
+      "PSL_DUPLICATE_ATTRIBUTE",
+    ],
+  ])("reports %s once, as the full contract does", (_, schema, code) => {
+    const codes = (projection: "client" | "full") => {
+      const result = interpret(schema, projection);
+      return result.ok ? [] : result.failure.diagnostics.map((diagnostic) => diagnostic.code);
+    };
+    expect(codes("client")).toEqual([code]);
+    expect(codes("full")).toEqual([code]);
   });
 
   it("ignores an overflowing number on an excluded enum field, which the full contract stores as text", () => {
@@ -213,6 +221,64 @@ describe("non-finite Float defaults", () => {
     const schema = `model Item {\n  id String @id\n  f ${type} @idb.exclude @default(${overflow})\n}`;
     expect(interpret(schema, "client").ok).toBe(interpret(schema, "full").ok);
   });
+
+  it.each([
+    ["Int", "a 400-digit number", overflow, /default 9{400} is not an Int/],
+    ["Int", "2147483648", "2147483648", /default 2147483648 is not an Int/],
+    ["Decimal", "a quoted number", '"12.50"', /has a quoted Decimal default/],
+  ])(
+    "rejects an out-of-range or quoted %s default of %s on an excluded PSL field in both projections",
+    (type, _label, value, pattern) => {
+      for (const schema of [
+        `model Item {\n  id String @id\n  f ${type} @idb.exclude @default(${value})\n}`,
+        `model Item {\n  id String @id\n  f ${type} @default(${value})\n  @@idb.exclude\n}`,
+      ]) {
+        for (const projection of ["client", "full"] as const) {
+          const result = interpret(schema, projection);
+          expect(result.ok).toBe(false);
+          if (!result.ok) {
+            expect(result.failure.diagnostics).toEqual([
+              expect.objectContaining({ code: "IDB_INVALID_DEFAULT_VALUE", message: expect.stringMatching(pattern) }),
+            ]);
+          }
+        }
+      }
+    }
+  );
+
+  it.each([
+    ["Int", 2147483648, /is not an Int/],
+    ["Int", Infinity, /is not an Int/],
+    ["Decimal", Infinity, /is not a Decimal/],
+  ])(
+    "rejects a TypeScript %s default of %s on an excluded field or model in both projections",
+    (type, value, pattern) => {
+      for (const key of ["defaults", "fieldDefaults"] as const) {
+        for (const exclusion of [{ excludeFields: ["f"] }, { exclude: true }]) {
+          for (const projection of ["client", "full"] as const) {
+            expect(() =>
+              buildIdbContractDefinition(
+                {
+                  family: idbFamilyPack,
+                  target: idbTargetPack,
+                  models: {
+                    Row: {
+                      store: "rows",
+                      key: "id",
+                      fields: { id: "String", f: type },
+                      ...exclusion,
+                      [key]: { f: value },
+                    },
+                  },
+                },
+                { projection }
+              )
+            ).toThrow(pattern);
+          }
+        }
+      }
+    }
+  );
 
   it("accepts a finite Float default", () => {
     expect(interpret(`model Item {\n  id String @id\n  f Float @default(1.5)\n}`).ok).toBe(true);

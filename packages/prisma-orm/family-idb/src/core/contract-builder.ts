@@ -15,7 +15,12 @@ import { warnDroppedRelation } from "./psl-interpreter";
 import { IdbContractError } from "./contract-error";
 import type { FieldDefault, GeneratedDefault } from "./field-defaults";
 import { idbGeneratorFunctionRegistry, idbGeneratorNode } from "./generator-functions";
-import { validateIdbContractDefinition } from "./validate-definition";
+import {
+  decimalDefaultMessage,
+  intDefaultMessage,
+  literalValueMatchesCodec,
+  validateIdbContractDefinition,
+} from "./validate-definition";
 
 // ── Field type system ─────────────────────────────────────────────────────────
 
@@ -491,20 +496,34 @@ function failDefault(modelName: string, name: string, message: string): never {
 }
 
 /**
- * A client projection drops an excluded field or model before the shared validator reads it, so a
- * `Float` default is checked here and a client build refuses what a full build refuses. Reading each
- * entry by name finds a non-enumerable one too, as lowering does. Other types are not checked here, as in the shared validator.
+ * A client projection drops an excluded field or model before the shared validator reads it, so
+ * the defaults of `Float`, `Int` and `Decimal` fields are checked here and a client build refuses
+ * what a full build refuses. Reading each entry by name finds a non-enumerable one too, as lowering
+ * does. Other types are not checked here, as in the shared validator.
  */
 function checkExcludedDefaults(modelName: string, def: ModelDef<string>, names: Iterable<string>): void {
   for (const name of names) {
     const spec = ownEntry(def.fields, name);
     if (spec === undefined) continue;
     const type = parseFieldSpec(spec);
-    if (type.typeName !== "Float" || type.many) continue;
+    if (type.many) continue;
     for (const map of [def.defaults, def.fieldDefaults]) {
-      checkFiniteDefault(modelName, name, ownEntry(map, name), (field, message) =>
-        failDefault(modelName, field, message)
-      );
+      const value = ownEntry(map, name);
+      const label = `Field "${modelName}.${name}"`;
+      if (type.typeName === "Float") {
+        checkFiniteDefault(modelName, name, value, (field, message) => failDefault(modelName, field, message));
+      } else if (type.typeName === "Int" && typeof value === "number") {
+        if (!literalValueMatchesCodec(value, "idb/int32@1")) {
+          failDefault(modelName, name, intDefaultMessage(label, String(value)));
+        }
+      } else if (
+        type.typeName === "Decimal" &&
+        (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+      ) {
+        if (!literalValueMatchesCodec(value, "idb/decimal@1")) {
+          failDefault(modelName, name, decimalDefaultMessage(label, value));
+        }
+      }
     }
   }
 }
