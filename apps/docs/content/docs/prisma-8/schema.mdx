@@ -162,7 +162,21 @@ contract: prismaIdbContract("src/prisma/schema.prisma", { projection: "client" }
 
 ## Attributes in a schema shared with a SQL server
 
-IDB reads the attributes it has a use for and refuses the rest, rather than dropping them and changing what the schema means. IndexedDB accepts `@map` for schemas shared with SQL. It also ignores the legacy `@db.*` and `@@schema` spellings. Prisma 8 SQL uses its own native type and schema syntax. Any other attribute, such as `@@fulltext`, fails to compile with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` or `PSL_UNSUPPORTED_MODEL_ATTRIBUTE`. Repeating a single-use IndexedDB attribute, such as `@default`, `@onCreate` or `@@map`, fails with `PSL_DUPLICATE_ATTRIBUTE`. A relation field stores no value, so `@id`, `@unique`, `@default`, `@onCreate` and `@onUpdate` on it fail with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE`; put them on the foreign-key field. `@relation` on a field whose type isn't a model fails with `IDB_INVALID_RELATION`. These checks apply to excluded fields and models too. They concern PSL attributes only: a TypeScript model has no attribute syntax, so it has nothing to refuse here.
+IDB refuses an attribute it has no use for. Silently dropping it would change what the schema means.
+
+| Attribute                       | What IDB does                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `@map`                          | Accepts it, so one schema can serve IndexedDB and SQL.                                                        |
+| `@db.*`, `@@schema`             | Ignores these legacy spellings. Prisma 8 SQL uses its own native type and schema syntax.                      |
+| Any other, such as `@@fulltext` | Fails to compile with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` (field) or `PSL_UNSUPPORTED_MODEL_ATTRIBUTE` (model). |
+
+These mistakes also fail to compile:
+
+- **A repeated single-use attribute.** Repeating an IndexedDB attribute that takes one value, such as `@default`, `@onCreate` or `@@map`, fails with `PSL_DUPLICATE_ATTRIBUTE`.
+- **A value attribute on a relation field.** A relation field stores no value, so `@id`, `@unique`, `@default`, `@onCreate` and `@onUpdate` on it fail with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE`. Put them on the foreign-key field.
+- **`@relation` on a non-model field.** A field whose type isn't a model fails with `IDB_INVALID_RELATION`.
+
+These checks apply to excluded fields and models too. They cover PSL attributes only. A TypeScript model has no attribute syntax, so there is nothing to refuse.
 
 ## Config
 
