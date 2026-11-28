@@ -606,6 +606,14 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
             "PSL_UNSUPPORTED_FIELD_ATTRIBUTE",
             `${label} is a relation field and stores no value, so it can't take "@${name}". Put it on the foreign-key field instead.`
           );
+        } else if ((name === "default" || name === "onCreate" || name === "onUpdate") && !attribute.node.argList()) {
+          // Bind bare attributes here so exclusion cannot hide a missing argument.
+          const ctx: FieldAttributeCtx = { ...base, selfModel: model, field };
+          const value =
+            name === "default"
+              ? interpret(defaultFieldSpec, attribute, ctx)
+              : interpret(typeGeneratorAttributeSpec(name, generatorSpecContext(model, field)), attribute, ctx);
+          if (value === undefined) refused.add(attribute);
         }
       }
     }
