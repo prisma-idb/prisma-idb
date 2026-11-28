@@ -229,6 +229,24 @@ function interpret(schema: string, projection?: ContractProjection) {
 }
 
 describe("excluded scalar attribute binding", () => {
+  it.each(["default", "onCreate", "onUpdate"])(
+    "reports a missing argument for bare @%s in both projections",
+    (name) => {
+      const schema = `model Item {\n  id String @id\n  value String @idb.exclude @${name}\n}`;
+      const full = interpret(schema, "full");
+      const client = interpret(schema, "client");
+      const fullDiagnostics = full.ok ? [] : full.failure.diagnostics;
+
+      expect(fullDiagnostics).toEqual([
+        expect.objectContaining({
+          code: "PSL_INVALID_ATTRIBUTE_SYNTAX",
+          message: `Attribute "${name}" is missing required argument "value"`,
+        }),
+      ]);
+      expect(client.ok ? [] : client.failure.diagnostics).toEqual(fullDiagnostics);
+    }
+  );
+
   it("rejects a recovered list default with a missing bracket on an excluded field", () => {
     const result = interpret("model Item {\n  id String @id\n  tags Int[] @idb.exclude @default([1)\n}", "client");
     expect(result.ok ? [] : result.failure.diagnostics).toContainEqual(

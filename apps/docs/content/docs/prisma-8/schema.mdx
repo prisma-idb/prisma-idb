@@ -124,11 +124,11 @@ A default or generated value only applies when the field is left out; an explici
 
 Prisma 8 removed some Prisma 6 forms, and `contract emit` names the replacement:
 
-| Prisma 6                                        | Prisma 8                                     |
-| ----------------------------------------------- | -------------------------------------------- |
-| `@default(uuid())`, `@default(uuid(7))`         | `@onCreate(uuid())`, `@onCreate(uuid(7))`    |
-| `@default(cuid())`                              | `@onCreate(cuid(2))`                         |
-| `@updatedAt` or the `temporal.updatedAt()` type | `DateTime @onCreate(now()) @onUpdate(now())` |
+| Prisma 6                                        | Prisma 8                                                               |
+| ----------------------------------------------- | ---------------------------------------------------------------------- |
+| `@default(uuid())`, `@default(uuid(7))`         | `@onCreate(uuid())`, `@onCreate(uuid(7))`                              |
+| `@default(cuid())`                              | `@onCreate(cuid(2))`                                                   |
+| `@updatedAt` or the `temporal.updatedAt()` type | `DateTime @onCreate(now()) @onUpdate(now())` on a non-key scalar field |
 
 The contract these produce is unchanged, so an existing database needs no migration.
 
@@ -159,6 +159,24 @@ contract: prismaIdbContract("src/prisma/schema.prisma", { projection: "client" }
 ```
 
 [Client Contracts](/docs/prisma-8/sync/client-contracts) explains the rules, including what happens to a relation that points at an excluded model.
+
+## Attributes in a schema shared with a SQL server
+
+IDB refuses an attribute it has no use for. Silently dropping it would change what the schema means.
+
+| Attribute                       | What IDB does                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `@map`                          | Accepts it, so one schema can serve IndexedDB and SQL.                                                        |
+| `@db.*`, `@@schema`             | Ignores these legacy spellings. Prisma 8 SQL uses its own native type and schema syntax.                      |
+| Any other, such as `@@fulltext` | Fails to compile with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` (field) or `PSL_UNSUPPORTED_MODEL_ATTRIBUTE` (model). |
+
+These mistakes also fail to compile:
+
+- **A repeated single-use attribute.** Repeating an IndexedDB attribute that takes one value, such as `@default`, `@onCreate` or `@@map`, fails with `PSL_DUPLICATE_ATTRIBUTE`.
+- **A value attribute on a relation field.** A relation field stores no value, so `@id`, `@unique`, `@default`, `@onCreate` and `@onUpdate` on it fail with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE`. Put them on the foreign-key field.
+- **`@relation` on a non-model field.** A field whose type isn't a model fails with `IDB_INVALID_RELATION`.
+
+These checks apply to excluded fields and models too. They cover PSL attributes only. A TypeScript model has no attribute syntax, so there is nothing to refuse.
 
 ## Config
 
