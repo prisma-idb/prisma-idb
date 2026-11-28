@@ -704,6 +704,34 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
   }
 
   /**
+   * Checks the defaults of an excluded field, which the client contract drops. A default's
+   * type belongs to the server projection, but syntax errors and a number the contract can't
+   * store fail both projections alike.
+   */
+  function checkExcludedFieldDefaults(model: ModelSymbol, field: FieldSymbol): void {
+    // Only a Float default is checked, as in the shared validator. The full contract ignores a relation
+    // field's default and stores an enum default as text.
+    const skipped = field.typeName !== "Float" || field.list;
+    // Binding keeps the first default it can read, so a later one is never stored.
+    let bound = false;
+    for (const attribute of field.attributes) {
+      if (!hasCompleteDefaultArgs(attribute) || attribute.name !== "default" || skipped || bound) continue;
+      // A default the spec can't read is another projection's concern, so a failure is not reported here.
+      const read = interpretAttribute(attribute.node, defaultFieldSpec, { ...base, selfModel: model, field });
+      if (!read.ok) continue;
+      bound = true;
+      const form = read.value.value.form;
+      if (form.kind !== "number" || Number.isFinite(form.value)) continue;
+      diagnostics.push({
+        code: "IDB_INVALID_DEFAULT_VALUE",
+        message: `Field "${model.name}.${field.name}" has the default ${form.value}, which a contract can't store. Use a finite number.`,
+        sourceId,
+        span: attribute.span,
+      });
+    }
+  }
+
+  /**
    * What `@onCreate` and `@onUpdate` are checked against. The binder this file
    * creates doesn't resolve field types, so the field's contributed type is read
    * from the scalar it names; an enum or a model has none, and no generator
@@ -801,6 +829,7 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
 
   function excludedField(model: ModelSymbol, field: FieldSymbol): ReturnType<IdbAttributeBinder["excludedField"]> {
     refusedFieldAttributes(model, field);
+    checkExcludedFieldDefaults(model, field);
     return {
       id: field.attributes.find(({ name }) => name === "id")?.span,
       unique: field.attributes.find(({ name }) => name === "unique")?.span,
@@ -821,6 +850,7 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       for (const marker of markers) {
         if (!refused.has(marker)) interpret(excludeModelSpec, marker, { ...base, selfModel: model });
       }
+      for (const field of Object.values(model.fields)) checkExcludedFieldDefaults(model, field);
       return true;
     },
     isFieldExcluded: (field) => field.attributes.some((attribute) => attribute.name === IDB_EXCLUDE_ATTR),
