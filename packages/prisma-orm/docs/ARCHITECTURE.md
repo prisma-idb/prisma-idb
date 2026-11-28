@@ -152,6 +152,8 @@ developer edits schema.prisma
 
 Each migration package records the contract hash it starts `from` and the hash it ends `to`. Packages form a single chain from an empty database to the current contract. The contract snapshots are stored once per hash, and the next `migration plan` diffs from the newest one.
 
+When a new required field declares a supported literal default, the planner uses it to backfill existing rows. This includes scalar and enum list defaults. A `defaultIfMissing` transform stores the default in the field's storage format. See [ADR 016](adrs/ADR%20016%20-%20Declarative%20Record%20Transforms%20in%20IDB%20Migrations.md) and [ADR 025](adrs/ADR%20025%20-%20Scalar%20Lists.md).
+
 ### In the browser
 
 ```

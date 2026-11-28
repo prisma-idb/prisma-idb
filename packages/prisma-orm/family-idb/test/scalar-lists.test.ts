@@ -148,6 +148,16 @@ describe("scalar lists", () => {
     ]);
   });
 
+  it.each(["1.50", "1.25e3"])("rejects the quoted PSL Decimal[] default element %s", (element) => {
+    const result = psl("Decimal[]", `@default([2, "${element}"])`);
+    expect(result.ok ? [] : result.failure.diagnostics.map((d) => [d.code, d.message])).toEqual([
+      [
+        "IDB_INVALID_DEFAULT_VALUE",
+        'Field "Sample.values" default element 1 is a quoted Decimal. Write an unquoted decimal number, such as 12.50.',
+      ],
+    ]);
+  });
+
   it.each([
     ["Int[]", "[null]", "IDB_INVALID_DEFAULT_VALUE"],
     ["String[]", '["a", null]', "IDB_INVALID_DEFAULT_VALUE"],
@@ -291,7 +301,7 @@ describe("scalar lists", () => {
     ]);
   });
 
-  it("requires an explicit transform unless the added list declares []", () => {
+  it("backfills an empty list default and requires a transform when the list has no default", () => {
     const from = contract();
     expect(operations(from, contract("String[]"))).toMatchObject([
       { kind: "transformRecords", fields: { values: { kind: "placeholder", slot: "Sample.values" } } },

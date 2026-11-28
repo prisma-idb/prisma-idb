@@ -95,7 +95,7 @@ transformRecordsOp("Todo", {
 
 Keep the generated transform if the value is right for old records. It fills an absent field and preserves existing values, including `null`. It also rewrites queued full sync records; queued update patches keep absent fields absent.
 
-The planner supports literal defaults it can represent in the field's stored codec. The transform DSL accepts only string, number, boolean, and `null` literals. It cannot backfill `Date`, `BigInt`, `Bytes`, list, or object values. It also cannot generate a value per record for defaults such as `now()` or `uuid()`. These cases produce placeholders that the current DSL cannot fill.
+The planner backfills literal defaults it can represent in the field's stored codec, including supported [scalar-list defaults](/docs/prisma-8/scalar-list-reference). For example, adding `tags String[] @default(["new"])` generates `defaultIfMissing(["new"])`. A default that calls a generator such as `now()` or `uuid()` produces a placeholder.
 
 Add the field as nullable instead. For example, use `createdAt DateTime? @default(now())` instead of `createdAt DateTime @default(now())`. A new nullable field needs no backfill. Follow [Add a nullable field](#add-a-nullable-field) to plan and ship its migration. Old records read as `null`; the default applies to new records.
 
@@ -121,11 +121,11 @@ transformRecordsOp("Todo", {
 });
 ```
 
-For a supported type conversion, use `coerce(...)`. Its targets are `int`, `string`, `boolean`, and `isoDateString`. `int` accepts a number, a boolean, or decimal text such as `"42"` or `" -7 "`, and only if it converts to a whole number that fits an `Int`, from -2147483648 to 2147483647. A fraction must be all zeros, so `"1.5"` and `"1.00000000000000001"` abort the upgrade, as do `""`, `"0x10"` and `"1e3"`. Use `setLiteral(...)` only when you intend to overwrite every old value with a supported primitive literal. Neither transform can write `Date`, `BigInt`, `Bytes`, list, or object values, or generate a value per record.
+For a supported type conversion, use `coerce(...)`. Its targets are `int`, `string`, `boolean`, and `isoDateString`. `int` accepts a number, a boolean, or decimal text such as `"42"` or `" -7 "`, and only if it converts to a whole number that fits an `Int`, from -2147483648 to 2147483647. A fraction must be all zeros, so `"1.5"` and `"1.00000000000000001"` abort the upgrade, as do `""`, `"0x10"` and `"1e3"`.
+
+Use `setLiteral(...)` when you intend to overwrite every old value with the same constant. Both `setLiteral(...)` and `defaultIfMissing(...)` take strings, finite numbers, booleans, `null`, or arrays of strings, finite numbers, and booleans. Use the field's stored representation, such as decimal text for a `Decimal` field.
 
 The DSL also has no transform that fills only `null`. `defaultIfMissing(...)` preserves `null`. Changing a nullable field to required therefore has no supported transform that fills null values while preserving other values. Keep the field nullable when existing records can contain `null`. For an unsupported required-field addition, add the field as nullable so it needs no backfill, as shown above.
-
-Numbers passed to `setLiteral(...)` and `defaultIfMissing(...)` must be finite.
 
 Add the needed imports to the generated file and remove unused ones. Keep its `describe()` hashes and unrelated operations. Regenerate the package, then bundle and check it:
 

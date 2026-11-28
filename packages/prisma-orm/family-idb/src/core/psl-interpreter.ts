@@ -565,7 +565,7 @@ function interpretModel(
         // The shared definition check then refuses elements the type can't hold.
         const values: (string | number | boolean)[] = [];
         let invalidElement: string | undefined;
-        let invalidInt: { readonly index: number; readonly text: string } | undefined;
+        let invalidScalarDefault: string | undefined;
         for (const [index, element] of form.elements.entries()) {
           if (enumType !== undefined) {
             // A member named `true` or `false` is written like a boolean, as in a scalar enum default.
@@ -591,20 +591,23 @@ function interpretModel(
             break;
           } else if (element.kind === "number" && codecId === INT_CODEC_ID && !isIntNumeralText(element.text)) {
             // Read the digits as written: converting first would round 2147483647.00000001 to a valid Int.
-            invalidInt = { index, text: element.text };
+            invalidScalarDefault = intDefaultMessage(
+              `Field "${model.name}.${field.name}"`,
+              `element ${index} (${element.text})`
+            );
+            break;
+          } else if (element.kind === "string" && codecId === DECIMAL_CODEC_ID) {
+            invalidScalarDefault = `Field "${model.name}.${field.name}" default element ${index} is a quoted Decimal. Write an unquoted decimal number, such as 12.50.`;
             break;
           } else {
             // A Decimal keeps the digits as written; a JS number would round them.
             values.push(element.kind === "number" && codecId === DECIMAL_CODEC_ID ? element.text : element.value);
           }
         }
-        if (invalidInt !== undefined) {
+        if (invalidScalarDefault !== undefined) {
           diagnostics.push({
             code: "IDB_INVALID_DEFAULT_VALUE",
-            message: intDefaultMessage(
-              `Field "${model.name}.${field.name}"`,
-              `element ${invalidInt.index} (${invalidInt.text})`
-            ),
+            message: invalidScalarDefault,
             sourceId,
             span: defaultAttr.span,
           });
