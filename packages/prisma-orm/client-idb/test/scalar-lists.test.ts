@@ -326,6 +326,7 @@ describe("nonempty list defaults on every create path", () => {
         { id: "n2", authorId: "a1" },
       ])
       .toArray();
+    expect(rows).toHaveLength(2);
     const single = await orm.note.create({ id: "n3", authorId: "a1" });
     expectOwnArrays([...rows, single]);
   });

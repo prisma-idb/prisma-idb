@@ -76,7 +76,8 @@ describe("scalar lists", () => {
   });
 
   it.each(scalars)("rejects optional %s lists", (scalar) => {
-    expect(psl(`${scalar}[]?`).ok).toBe(false);
+    const result = psl(`${scalar}[]?`);
+    expect(result.ok ? [] : result.failure.diagnostics.map((d) => d.code)).toEqual(["IDB_OPTIONAL_LIST"]);
   });
 
   // PSL source, and the value both front ends store for it.
@@ -148,11 +149,12 @@ describe("scalar lists", () => {
   });
 
   it.each([
-    ["Int[]", "[null]"],
-    ["String[]", '["a", null]'],
-    ["Role[]", "[null]"],
-  ])("rejects the %s default %s in PSL", (spec, source) => {
-    expect(psl(spec, `@default(${source})`).ok).toBe(false);
+    ["Int[]", "[null]", "IDB_INVALID_DEFAULT_VALUE"],
+    ["String[]", '["a", null]', "IDB_INVALID_DEFAULT_VALUE"],
+    ["Role[]", "[null]", "IDB_INVALID_ENUM_DEFAULT"],
+  ])("rejects the %s default %s in PSL", (spec, source, code) => {
+    const result = psl(spec, `@default(${source})`);
+    expect(result.ok ? [] : result.failure.diagnostics.map((d) => d.code)).toEqual([code]);
   });
 
   it.each([NaN, Infinity, -Infinity])("rejects the TypeScript Float[] default element %s and names it", (element) => {
