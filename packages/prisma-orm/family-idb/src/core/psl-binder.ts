@@ -57,6 +57,7 @@ import type {
 import { notOk, ok } from "@prisma/orm-framework/utils/result";
 import { idbGeneratorFunctionRegistry } from "./generator-functions";
 import { idbScalarTypes } from "./psl-scalars";
+import { intDefaultMessage, isIntNumeralText } from "./validate-definition";
 
 /*
  * The only module that imports the PSL binder and attribute-spec APIs. They are
@@ -704,6 +705,42 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
   }
 
   /**
+   * Checks the defaults of an excluded field, which the client contract drops. A default's
+   * type belongs to the server projection, but syntax errors and a `Float`, `Int` or `Decimal`
+   * default the contract can't store fail both projections alike.
+   */
+  function checkExcludedFieldDefaults(model: ModelSymbol, field: FieldSymbol): void {
+    // Only these scalars are checked, as in the full build. It ignores a relation field's default
+    // and stores an enum default as text.
+    const checked =
+      !field.list && (field.typeName === "Float" || field.typeName === "Int" || field.typeName === "Decimal");
+    if (!checked) return;
+    const label = `Field "${model.name}.${field.name}"`;
+    // Attributes the shared scan refused, such as an incomplete argument list, are already reported.
+    const refused = refusedFieldAttributes(model, field);
+    // Binding keeps the first default it can read, so a later one is never stored.
+    for (const attribute of field.attributes) {
+      if (attribute.name !== "default" || refused.has(attribute)) continue;
+      // A default the spec can't read is another projection's concern, so a failure is not reported here.
+      const read = interpretAttribute(attribute.node, defaultFieldSpec, { ...base, selfModel: model, field });
+      if (!read.ok) continue;
+      const form = read.value.value.form;
+      let message: string | undefined;
+      if (field.typeName === "Float" && form.kind === "number" && !Number.isFinite(form.value)) {
+        message = `${label} has the default ${form.value}, which a contract can't store. Use a finite number.`;
+      } else if (field.typeName === "Int" && form.kind === "number" && !isIntNumeralText(form.text)) {
+        message = intDefaultMessage(label, form.text);
+      } else if (field.typeName === "Decimal" && form.kind === "string") {
+        message = `${label} has a quoted Decimal default. Write an unquoted decimal number, such as 12.50.`;
+      }
+      if (message !== undefined) {
+        diagnostics.push({ code: "IDB_INVALID_DEFAULT_VALUE", message, sourceId, span: attribute.span });
+      }
+      return;
+    }
+  }
+
+  /**
    * What `@onCreate` and `@onUpdate` are checked against. The binder this file
    * creates doesn't resolve field types, so the field's contributed type is read
    * from the scalar it names; an enum or a model has none, and no generator
@@ -801,6 +838,7 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
 
   function excludedField(model: ModelSymbol, field: FieldSymbol): ReturnType<IdbAttributeBinder["excludedField"]> {
     refusedFieldAttributes(model, field);
+    checkExcludedFieldDefaults(model, field);
     return {
       id: field.attributes.find(({ name }) => name === "id")?.span,
       unique: field.attributes.find(({ name }) => name === "unique")?.span,
@@ -821,6 +859,7 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       for (const marker of markers) {
         if (!refused.has(marker)) interpret(excludeModelSpec, marker, { ...base, selfModel: model });
       }
+      for (const field of Object.values(model.fields)) checkExcludedFieldDefaults(model, field);
       return true;
     },
     isFieldExcluded: (field) => field.attributes.some((attribute) => attribute.name === IDB_EXCLUDE_ATTR),
