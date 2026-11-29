@@ -24,11 +24,18 @@ Each field derives its native application type from codec metadata. All `idb/*` 
 
 Union fields are unsupported and fail closed. Contract validation rejects model and value-object union fields. Runtime validator construction and JSON decoding reject them too. Upstream [ADR 179](https://github.com/prisma/prisma/blob/5ce30c940ba2767d9845a5a2c01ca7a75916eb63/docs/architecture%20docs/adrs/ADR%20179%20-%20Union%20field%20types.md) defines undiscriminated unions resolved by runtime type inspection. The framework retains that contract type, but the IDB authoring surfaces expose no union fields and the IDB decoder has no member codec dispatch. Revisit this decision when upstream union authoring can be used by the IDB family.
 
-**Extra fields are rejected**, including in nested value objects and partial patches. Nothing is stripped silently. Full records require every declared field, including nullable fields: nullability permits `null`, not a missing field. List and dictionary containers are built from the scalar validator, then nullability is applied to the container; their elements do not become nullable. This follows the contract's field-level nullability.
-
-A required JSON scalar (`idb/json@1`, `pg/json@1` or `pg/jsonb@1`) accepts JSON `null`, while still requiring the field and rejecting `undefined`. JSON null is a value, independent of database NULL; this corresponds to [Prisma's `JsonNull` distinction](https://www.prisma.io/docs/orm/v7/prisma-client/special-fields-and-types/working-with-json-fields#using-null-values). Sync carries the JSON value itself, not Prisma Client's null sentinel objects. Non-nullable list/dictionary containers still reject `null`.
+The validator rejects extra fields, including in nested value objects and partial patches. Full records require every declared field, including fields that accept `null`. Field nullability applies to the list or dictionary container. The list declaration controls element nullability separately.
 
 Local ORM writes reuse these validators after applying defaults and resolving relation fields. Creates validate complete native records, except that an auto-increment key may be omitted when IndexedDB generates it. A create input may omit a nullable field that has no default, as upstream SQL create inputs can. IndexedDB has no column defaults, so the ORM fills the omitted field with `null` in the same step that applies defaults and resolves relation fields. Validation then sees a complete record, and the stored row stays complete. An explicit `undefined` counts as omitted. Required fields must still be supplied. Updates validate only supplied fields and require complete value-object replacements.
+
+### JSON values
+
+Local writes, sync pushes, and sync pulls use one JSON validator for `idb/json@1`, `pg/json@1`, and `pg/jsonb@1`. It accepts strings, booleans, finite numbers, `null`, and arrays and plain objects of those values. Rejecting values such as `undefined` and array holes ensures IndexedDB and sync see the same members.
+
+- **Nullability.** A required JSON scalar accepts JSON `null` and still requires the field. Sync carries the JSON value itself. See [Prisma's JSON null semantics](https://www.prisma.io/docs/orm/v7/prisma-client/special-fields-and-types/working-with-json-fields#using-null-values) for the distinction between JSON null and database NULL.
+- **Property descriptors.** The validator inspects descriptors before traversing list elements or dictionary entries. It rejects accessors and non-enumerable entries, and it accepts plain objects from other JavaScript realms.
+- **Nesting and shared references.** The validator walks containers without recursion. It rejects cycles and limits the longest path to 1,000 containers, including paths through shared objects. Repeated subtrees share a budget of 1,000,000 units, counting values, object properties, and UTF-16 code units in strings and property names.
+- **Copies.** Local ORM writes and sync pulls capture JSON data before validating the record. They persist the captured value so later changes to the input object cannot change the stored data.
 
 ### Shared implementation, server contract
 
@@ -85,10 +92,6 @@ The framework already uses arktype for codec schemas. Runtime derivation avoids 
 - Native values are validated after decoding. Raw ISO strings, bigint strings and base64 strings are not valid native records.
 - Record validation checks shape, not relational integrity or permission. Ownership checks and database constraints remain necessary after validation.
 - Adding codecs with a new native application representation requires extending the scalar mapping. Built-in mapping coverage and push/pull integration are tested.
-
-## Dated note (2026-11-24): Json values
-
-A `Json` value can contain `null`, strings, booleans, finite numbers, dense arrays, and plain objects of those values. The list declaration controls whether a `Json[]` element itself can be `null`. Omit object properties you would otherwise set to `undefined`. Writes reject undefined properties and array elements so IndexedDB and sync see the same members. Arrays must have an element at every index and cannot carry a `toJSON` property. Convert values such as `Date`, `BigInt`, and bytes to your application’s JSON representation before writing them. The nesting limit is 1000 arrays or objects. Shared references are allowed. Their repeated expansion may account for up to one million values, object properties and UTF-16 code units in strings and property names. Plain objects from other realms are accepted. Validation tracks each container and checks the longest path without recursing on the JavaScript stack. Local writes and pulled records persist a copy of the JSON data they validate. Validation checks list and dictionary descriptors before reading their elements.
 
 ## Related
 

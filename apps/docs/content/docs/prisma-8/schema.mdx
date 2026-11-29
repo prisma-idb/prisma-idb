@@ -40,7 +40,17 @@ The scalar type determines the JavaScript value and eligibility for keys and ind
 - **Dates and bytes.** The client compares and sorts `DateTime` by timestamp and `Bytes` byte by byte.
 - **Decimals.** The client stores the supplied text and compares by numeric value. See [Decimal values](#decimal-values).
 
-A `Json` value can contain `null`, strings, booleans, finite numbers, dense arrays, and plain objects of those values. The list declaration controls whether a `Json[]` element itself can be `null`. Omit object properties you would otherwise set to `undefined`. Writes reject undefined properties and array elements so IndexedDB and sync see the same members. Arrays must have an element at every index and cannot carry a `toJSON` property. Convert values such as `Date`, `BigInt`, and bytes to your application’s JSON representation before writing them. The nesting limit is 1000 arrays or objects. Shared references are allowed. Their repeated expansion may account for up to one million values, object properties and UTF-16 code units in strings and property names. The ORM captures JSON inputs when it prepares a write. Changing an input object after calling a write method leaves the captured value intact.
+### JSON values
+
+A `Json` field accepts `null`, strings, booleans, finite numbers, and arrays or plain objects of those values. For example, `{"tags": ["work"], "archivedAt": null}` is a valid value.
+
+- **Objects.** Use enumerable string-keyed data properties. Omit properties with `undefined` values.
+- **Arrays.** Supply an enumerable data element at every index. Array holes, `undefined`, extra own properties, and any `toJSON` property are invalid.
+- **Other JavaScript types.** Convert values such as `Date`, `bigint`, and `Uint8Array` before writing them. For example, store a date as an ISO string.
+- **List elements.** A `Json[]` field declared in a Prisma schema requires non-null elements. A list element can be an array or object that contains `null`.
+- **Nesting.** Each path through a value can contain up to 1,000 arrays or objects. Cycles are invalid.
+- **Shared references.** Multiple properties or elements can reference the same array or object. Repeated copies share a budget of 1,000,000 units, counting each value, object property, and UTF-16 code unit in strings and property names.
+- **Pending writes.** The ORM captures JSON input when it prepares the write. Later edits to your input object leave the captured value intact.
 
 ## Models and stores
 

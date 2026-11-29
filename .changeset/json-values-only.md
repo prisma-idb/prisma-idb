@@ -4,4 +4,11 @@
 "@prisma-idb/sync-extension-idb": patch
 ---
 
-A `Json` value can contain `null`, strings, booleans, finite numbers, dense arrays, and plain objects of those values. The list declaration controls whether a `Json[]` element itself can be `null`. Omit object properties you would otherwise set to `undefined`. Writes reject undefined properties and array elements so IndexedDB and sync see the same members. Arrays must have an element at every index and cannot carry a `toJSON` property. Convert values such as `Date`, `BigInt`, and bytes to your application’s JSON representation before writing them. The nesting limit is 1000 arrays or objects. Shared references are allowed. Their repeated expansion may account for up to one million values, object properties and UTF-16 code units in strings and property names. A `Json[]` row with legacy non-JSON elements fails `$push`, `$addToSet` and `$pull`. Replace the list with valid JSON values before appending or comparing elements. The ORM captures JSON inputs when it prepares a write, so later changes to the caller’s objects cannot change what it stores.
+IndexedDB writes and sync now reject non-JSON values in `Json` fields, including `Json[]` elements.
+
+- **Object properties.** Omit properties with `undefined` values. Use plain objects with enumerable string-keyed data properties.
+- **Arrays.** Supply a JSON value at every index. Remove extra properties, including `toJSON`.
+- **Other JavaScript types.** Convert values such as `Date`, `bigint`, and `Uint8Array` to your application's JSON representation before writing them.
+- **Depth and shared references.** Keep nesting within 1,000 arrays or objects. Shared references can add up to 1,000,000 units of repeated JSON data, counting values, object properties, and UTF-16 code units in strings and property names.
+- **Existing `Json[]` data.** If a stored list has invalid elements, replace the whole list with valid JSON values before calling `push()`, `addToSet()`, or `pull()`.
+- **Pending writes.** The ORM captures JSON input when it prepares the write. Later edits to your input object leave the captured value intact.
