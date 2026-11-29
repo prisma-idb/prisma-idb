@@ -48,7 +48,7 @@ IndexedDB has no equivalent language to lower a function into. SQL has `UPDATE â
 ### A new operation kind: `transformRecords`
 
 ```ts
-export type IdbJsonLiteral = string | number | boolean | null;
+export type IdbJsonLiteral = string | number | boolean | null | readonly (string | number | boolean)[];
 
 export type IdbValueTransform =
   | { readonly kind: "placeholder"; readonly slot: string }
@@ -156,7 +156,7 @@ transformRecordsOp("posts", { fields: { commentCountCache: setLiteral(0) } });
 
 ### Authoring steps
 
-The planner compares record shapes for existing stores. It emits `defaultIfMissing` for supported literal defaults on new required scalar fields and `removeFields` for deleted fields. Nullable additions and compatible widening changes need no rewrite. Required additions without a supported literal default and incompatible field changes produce `placeholder("Model.field")` slots. Defaults such as `now()` and `uuid()` are not literal backfills.
+The planner compares record shapes for existing stores. It emits `defaultIfMissing` for supported literal defaults on new required fields, including lists, and `removeFields` for deleted fields. Nullable additions and compatible widening changes need no rewrite. Required additions without a supported literal default and incompatible field changes produce `placeholder("Model.field")` slots. Defaults such as `now()` and `uuid()` are not literal backfills.
 
 The planner writes `migration.ts`, `ops.json`, and `migration.json` with unresolved placeholders. Fill every slot before shipping. For the motivating `Boolean` to `Int` change:
 

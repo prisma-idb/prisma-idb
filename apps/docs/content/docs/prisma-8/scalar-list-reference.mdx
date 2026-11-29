@@ -5,11 +5,14 @@ seoTitle: "Scalar list reference for Prisma 8 IndexedDB"
 seoDescription: "Supported element types, defaults, operations, comparison rules and migrations for scalar lists in Prisma 8 IDB."
 ---
 
-Scalar lists are supported by the Prisma 8 client. The stable generator uses a separate API.
+This reference covers scalar lists in the Prisma 8 IndexedDB client. The stable generator uses a separate API. For Prisma 8 examples, see [Store and query scalar lists](/docs/prisma-8/scalar-lists).
+
+## Supported element types
 
 | Element type | Application value                     |
 | ------------ | ------------------------------------- |
-| String, enum | `string` or a declared enum value     |
+| String       | `string`                              |
+| Enum         | A declared enum value                 |
 | Int, Float   | `number`                              |
 | BigInt       | `bigint`                              |
 | Decimal      | Finite decimal text, such as `"1.25"` |
@@ -18,33 +21,97 @@ Scalar lists are supported by the Prisma 8 client. The stable generator uses a s
 | Bytes        | `Uint8Array`                          |
 | Json         | A JSON value                          |
 
-The list container and its elements cannot be null or undefined. Nullable lists are rejected with `IDB_OPTIONAL_LIST`. JSON objects may contain nested null values.
+The contract authoring API rejects nullable lists with `IDB_OPTIONAL_LIST`. Both `null` and `undefined` are invalid as list values or elements. A JSON object inside a list can contain nested `null` values.
 
-The only supported list default is `[]`: PSL `@default([])` or a TypeScript model's `defaults: { fieldName: [] }`. It makes that field optional on create. Lists without a default must be supplied. Nonempty defaults produce `IDB_LIST_DEFAULT_UNSUPPORTED`.
+## Defaults
 
-| Write                                                   | List input                                               |
-| ------------------------------------------------------- | -------------------------------------------------------- |
-| `create`, `createAll`, `createCount`, upsert create arm | A plain array                                            |
-| Plain update patch                                      | A replacement array                                      |
-| `u.field.set(array)`                                    | Replace the array                                        |
-| `u.field.push(element)`                                 | Append one element                                       |
-| `u.field.pull(element)`                                 | Remove all equal elements                                |
-| `u.field.addToSet(element)`                             | Append the element unless an equal element exists        |
-| `u.field.pop(1)` / `pop(-1)`                            | Remove the last / first element; empty arrays stay empty |
+A list default is an array literal. On create, the client gives each row its own copy of the default when you omit the field. If the field has no default, supply the array on create.
 
-Update callbacks work in `update`, `updateAll`, `updateCount`, and the update arm of `upsert`. Duplicate operations on one field are rejected. Required lists cannot be unset. `pull` matches a complete element; partial JSON-object patterns are unsupported.
+| Schema           | Empty `tags` default         | Nonempty `tags` default                         |
+| ---------------- | ---------------------------- | ----------------------------------------------- |
+| PSL              | `tags String[] @default([])` | `tags String[] @default(["new", "unverified"])` |
+| TypeScript model | `defaults: { tags: [] }`     | `defaults: { tags: ["new", "unverified"] }`     |
+
+### Nonempty default elements
+
+String, Int, Float, Decimal, Boolean, and enum lists accept nonempty defaults. Each element follows the default rules for its type.
+
+| Element type    | Default element rule                                                                                                                                  |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| String, Boolean | Use a literal of the matching type.                                                                                                                   |
+| Int             | Use a whole number from `-2147483648` to `2147483647`. In PSL, write the number without a fractional part.                                            |
+| Float           | Use a finite number. The contract stores defaults as JSON, which cannot represent `NaN` or infinities.                                                |
+| Decimal         | In PSL, use an unquoted number such as `1.25`. In TypeScript, use decimal text or a number.                                                           |
+| Enum            | In PSL, use a declared member, such as `@default([USER])` for `Role[]`. In TypeScript, use its stored value, such as `defaults: { roles: ["USER"] }`. |
+
+### Default validation
+
+- **Wrong element type.** An invalid scalar element produces `IDB_INVALID_DEFAULT_VALUE`. An invalid enum member produces `IDB_INVALID_ENUM_DEFAULT`.
+- **Empty defaults only.** BigInt, DateTime, Bytes, and Json lists accept only `[]` because these types lack plain-literal defaults. A nonempty literal default for these types produces `IDB_INVALID_DEFAULT_VALUE`.
+- **Tagged PSL elements.** A tagged element such as ``@default([date`2024-01-01T00:00:00Z`])`` produces `PSL_INVALID_ATTRIBUTE_SYNTAX`.
+- **Null elements.** A `null` element fails default validation. Upstream Prisma accepts both `null` and tagged list default elements.
+
+## Writes
+
+Pass a plain array in `create`, `createAll`, `createCount`, or the create arm of `upsert`. A plain update patch replaces the whole array. Update callbacks work in `update`, `updateAll`, `updateCount`, and the update arm of `upsert`.
+
+| Update callback method      | Behavior                                               |
+| --------------------------- | ------------------------------------------------------ |
+| `u.field.set(array)`        | Replaces the array.                                    |
+| `u.field.push(element)`     | Appends one element.                                   |
+| `u.field.pull(element)`     | Removes all equal elements.                            |
+| `u.field.addToSet(element)` | Appends the element if no equal element exists.        |
+| `u.field.pop(1)`            | Removes the last element. An empty array stays empty.  |
+| `u.field.pop(-1)`           | Removes the first element. An empty array stays empty. |
+
+- **Operations per field.** A callback accepts at most one operation per field. The client rejects conflicting operations on the same field.
+- **Required lists.** The client rejects attempts to unset a required list. Use `set([])` to clear its contents.
+- **JSON matching.** `pull` matches a JSON object only if all its properties and values match.
+
+## Queries
 
 | Filter                                | Operand                      |
 | ------------------------------------- | ---------------------------- |
 | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | A complete array             |
 | `in`, `notIn`                         | An array of candidate arrays |
 
-The pinned Prisma 8 surface does not define `has`, `hasEvery`, `hasSome`, or `isEmpty`. Use `eq([])` to match an explicitly empty list. Text predicates such as `contains` are rejected for lists. `select` includes only named fields. It never adds missing fields or replaces them with `[]`.
+- **Empty lists.** Use `eq([])` to match an explicitly empty list.
+- **Unsupported filters.** The Prisma 8 API omits `has`, `hasEvery`, `hasSome`, and `isEmpty`. The client rejects text predicates such as `contains` on lists.
+- **Field selection.** `select` includes only the named fields. Missing fields stay missing, even when selected.
 
-Equality preserves order and duplicates. DateTime and Bytes use value equality. Decimal elements compare numerically, so `"1.0"` equals `"1.00"`. JSON elements use structural equality with canonical object-key order. Ordering compares elements from left to right; if all shared elements tie, the shorter list comes first. List filters use scans. List fields cannot be primary-key fields (`IDB_LIST_ID`) or index fields (`IDB_LIST_INDEX`), including in compound keys and `multiEntry` indexes.
+### Equality and ordering
+
+List equality requires the same elements in the same order, including duplicates. Ordering compares elements from left to right. If all shared elements compare equal, the shorter list comes first.
+
+| Element type    | Equality rule                                           |
+| --------------- | ------------------------------------------------------- |
+| DateTime, Bytes | Compare by value.                                       |
+| Decimal         | Compare numerically, so `"1.0"` equals `"1.00"`.        |
+| Json            | Compare structurally, using canonical object-key order. |
+
+### Keys and indexes
+
+List filters scan records.
+
+- **Primary keys.** Using a list field in a primary key, including a compound key, produces `IDB_LIST_ID`.
+- **Indexes.** Using a list field in an index, including a compound or `multiEntry` index, produces `IDB_LIST_INDEX`.
 
 ## Migration compatibility
 
-Adding, removing, or changing a list's element type changes `storageHash`. Changing only its default does not. When adding a required list to an existing store, the migration planner emits `defaultIfMissing([])` if that default is declared. Otherwise it emits a placeholder that the author must resolve. An incompatible element-type change also needs an explicit transform.
+### Changes to fields
 
-Run the planned migration before using the new contract. The transform backfills stored rows and queued creates. Queued update patches retain only fields they already contain. Reads of unmigrated rows can return undefined for a missing required list; such a field does not match `eq([])`. Element operations reject a missing stored list. Replacing it with an explicit array repairs that field. [Author a field change](/docs/prisma-8/field-changes) describes the migration workflow.
+Adding or removing a list changes `storageHash`. Changing its element type also changes `storageHash`. Changing only its default leaves `storageHash` unchanged.
+
+| Change                                                     | Migration behavior                                                                                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Add a required list with a default to an existing store    | The planner emits `defaultIfMissing` with the declared array. For example, `@default(["new"])` produces `defaultIfMissing(["new"])`. |
+| Add a required list without a default to an existing store | The planner emits a placeholder that you must resolve.                                                                               |
+| Change a list's element type to an incompatible type       | The migration requires an explicit transform.                                                                                        |
+
+### Backfill and missing fields
+
+Apply the planned migration before using the new contract. See [Author a field change](/docs/prisma-8/field-changes) for the migration workflow.
+
+- **Backfill.** The transform fills missing lists in stored rows and queued creates. Queued update patches retain only the fields they already contain.
+- **Reads before backfill.** A missing required list can read as `undefined`. `eq([])` matches only an explicitly empty list.
+- **Writes before backfill.** Element operations reject a missing stored list. Replacing the field with an explicit array repairs that field.
