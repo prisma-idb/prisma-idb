@@ -280,7 +280,7 @@ describe("non-finite Float defaults", () => {
     }
   );
 
-  describe("a default map whose values change on each read", () => {
+  describe.each(["full", "client"] as const)("default map access in %s projection", (projection) => {
     /** Builds `Row` whose map answers each read with the next value, and counts the reads. */
     function build(key: "defaults" | "fieldDefaults", answers: readonly number[], mapIsGetter: boolean) {
       let reads = 0;
@@ -296,7 +296,10 @@ describe("non-finite Float defaults", () => {
         });
       }
       const run = () =>
-        buildIdbContractDefinition({ family: idbFamilyPack, target: idbTargetPack, models: { Row: model } });
+        buildIdbContractDefinition(
+          { family: idbFamilyPack, target: idbTargetPack, models: { Row: model } },
+          { projection }
+        );
       return { run, reads: () => reads };
     }
 
@@ -322,17 +325,15 @@ describe("non-finite Float defaults", () => {
 
     it.each(["defaults", "fieldDefaults"] as const)("keeps a non-enumerable %s entry", (key) => {
       const map = Object.defineProperty({}, "f", { value: 1.5 });
-      for (const projection of ["client", "full"] as const) {
-        const definition = buildIdbContractDefinition(
-          {
-            family: idbFamilyPack,
-            target: idbTargetPack,
-            models: { Row: { store: "rows", key: "id", fields: { id: "String", f: "Float" }, [key]: map } },
-          },
-          { projection }
-        );
-        expect(definition.models[0]!.fields.find(({ name }) => name === "f")?.literalDefault).toBe(1.5);
-      }
+      const definition = buildIdbContractDefinition(
+        {
+          family: idbFamilyPack,
+          target: idbTargetPack,
+          models: { Row: { store: "rows", key: "id", fields: { id: "String", f: "Float" }, [key]: map } },
+        },
+        { projection }
+      );
+      expect(definition.models[0]!.fields.find(({ name }) => name === "f")?.literalDefault).toBe(1.5);
     });
   });
 

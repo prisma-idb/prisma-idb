@@ -222,14 +222,15 @@ function projectModelsForClient(
   const result: Record<string, ProjectedModelDef> = Object.create(null);
 
   for (const [modelName, def] of Object.entries(models)) {
+    const modelDefaults = captured.get(modelName)!;
     if (excludedModelNames.has(modelName)) {
       // The projection drops this model before any other check reads it.
-      checkExcludedDefaults(modelName, def, Object.keys(def.fields), captured.get(modelName)!);
+      checkExcludedDefaults(modelName, def, Object.keys(def.fields), modelDefaults);
       continue;
     }
 
     const excludedFields = new Set(def.excludeFields ?? []);
-    checkExcludedDefaults(modelName, def, excludedFields, captured.get(modelName)!);
+    checkExcludedDefaults(modelName, def, excludedFields, modelDefaults);
     const relations: Record<string, RelationDef> = Object.create(null);
     for (const [relName, rel] of Object.entries(def.relations ?? {})) {
       if (excludedModelNames.has(rel.to)) {
@@ -245,9 +246,12 @@ function projectModelsForClient(
       fields[fieldName] = spec;
     }
 
+    const { store, key, indexes } = def;
     result[modelName] = {
-      ...def,
-      // Carried explicitly because the spread above drops a getter that a model class defines on its prototype.
+      store,
+      key,
+      ...(indexes === undefined ? {} : { indexes }),
+      ...modelDefaults,
       excludeFields: [...excludedFields],
       fields,
       relations,
