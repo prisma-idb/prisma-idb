@@ -40,6 +40,18 @@ The scalar type determines the JavaScript value and eligibility for keys and ind
 - **Dates and bytes.** The client compares and sorts `DateTime` by timestamp and `Bytes` byte by byte.
 - **Decimals.** The client stores the supplied text and compares by numeric value. See [Decimal values](#decimal-values).
 
+### JSON values
+
+A `Json` field accepts `null`, strings, booleans, finite numbers, and arrays or plain objects of those values. For example, `{"tags": ["work"], "archivedAt": null}` is a valid value.
+
+- **Objects.** Use enumerable string-keyed data properties. Omit properties with `undefined` values.
+- **Arrays.** Supply an enumerable data element at every index. Array holes, `undefined`, extra own properties, and any `toJSON` property are invalid.
+- **Other JavaScript types.** Convert values such as `Date`, `bigint`, and `Uint8Array` before writing them. For example, store a date as an ISO string.
+- **List elements.** A `Json[]` field declared in a Prisma schema requires non-null elements. A list element can be an array or object that contains `null`.
+- **Nesting.** Each path through a value can contain up to 1,000 arrays or objects. Cycles are invalid.
+- **Shared references.** Multiple properties or elements can reference the same array or object. Repeated copies share a budget of 1,000,000 units, counting each value, object property, and UTF-16 code unit in strings and property names.
+- **Pending writes.** The ORM captures JSON input when it prepares the write. Later edits to your input object leave the captured value intact.
+
 ## Models and stores
 
 Each model maps to one IndexedDB object store. By default, the store name is the model name with its first letter lowercased. The client uses the store name as the accessor under `db.orm`.
