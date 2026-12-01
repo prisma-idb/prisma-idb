@@ -217,13 +217,25 @@ Without them, deleting a user who still has todos fails:
 Cannot delete User 'user_1': child records exist on relation 'todos'. Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation.
 ```
 
-The error names the parent's relation, here `User.todos`. If the parent doesn't declare one, it names the foreign key's relation instead, such as `'Todo.user'`. Actions apply to every many-to-one foreign key, whether or not the parent declares the inverse relation.
+The client applies referential actions to every many-to-one foreign key. In the example, the error shows `todos` if `User` declares that inverse relation. If only `Todo.user` is declared, the error shows `Todo.user`.
 
-When the parent doesn't declare the inverse relation, `Cascade`, `SetNull` and `SetDefault` need the referenced fields to be the parent's primary key or a unique index, so that each child belongs to one parent. If they aren't unique, the delete or update fails while any child exists. A relation whose parent declares the inverse doesn't get this check: if its referenced fields aren't unique, the action applies to every child whose foreign key matches the old value, including children of another parent with the same value. Reference unique fields to avoid this.
+Both actions default to `Restrict`. Postgres defaults to `NO ACTION`, which also rejects a change that would orphan a child. An `onUpdate` action runs only when a referenced value changes.
 
-The client uses the child’s foreign-key index when it can plan an indexed lookup. Numeric comparison of Decimal values may require a scan because IndexedDB indexes them as strings. A TypeScript relation with `index: false` also needs a scan when there is no other matching index.
+#### Referenced fields and uniqueness
 
-Both actions default to `Restrict`, matching Postgres, where an undeclared action is `NO ACTION`. So a synced app's client and server refuse the same changes. An update only triggers `onUpdate` when a referenced value actually changes.
+Reference the parent's primary-key fields or fields with a matching unique index. When the referenced fields are non-unique, the result for `Cascade`, `SetNull` and `SetDefault` depends on how you declare the relation.
+
+- **Only the child declares the relation.** The client rejects the delete or update if matching children exist.
+- **The parent declares the inverse.** The action affects every child that matches the old referenced value. That can include children of another parent with the same value.
+
+A unique index can hold legacy Decimal keys with spellings such as `1.0` and `1.00`. When only the child declares the relation, the client rejects the action if those keys compare equal and matching children exist.
+
+#### Finding child rows
+
+The client uses the child's foreign-key index when the lookup supports it. Two cases can require a scan.
+
+- **Decimal comparisons.** IndexedDB indexes Decimal values as strings. Comparing them as numbers may require a scan.
+- **`index: false` in a TypeScript contract.** With no usable index or primary-key lookup, the client scans the child store.
 
 <Cards>
   <Card title="Querying" href="/docs/prisma-8/api/querying" />
