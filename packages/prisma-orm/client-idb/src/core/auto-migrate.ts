@@ -6,7 +6,11 @@ import type { IdbExtensionSpace } from "@prisma-idb/family-idb/control";
 // Browser-safe (WebCrypto) hash — the framework's `@prisma/orm-toolchain/migration-tools/hash`
 // uses `node:crypto`, which is unavailable in the browser.
 import { EMPTY_CONTRACT_HASH } from "@prisma/orm-toolchain/migration-tools/constants";
-import { findPathWithDecision, reconstructGraph } from "@prisma/orm-toolchain/migration-tools/migration-graph";
+import {
+  detectCycles,
+  findPathWithDecision,
+  reconstructGraph,
+} from "@prisma/orm-toolchain/migration-tools/migration-graph";
 import { computeMigrationHash } from "./migration-hash";
 // Import from `./runtime` (not `./migration`) so `MigrationCLI` → `node:fs`
 // is not bundled into the browser client.
@@ -341,6 +345,21 @@ function resolveContractSpaces(
     }
   }
 
+  // Each edge on a path is applied from the package with its name, so a repeated name would make
+  // the path ambiguous. Check every space, including one already at its head.
+  for (const space of spaces) {
+    const dirNames = new Set<string>();
+    for (const pkg of space.contractSpace.migrations) {
+      if (dirNames.has(pkg.dirName)) {
+        throw new Error(
+          `Contract space "${space.spaceId}" has two migration packages named "${pkg.dirName}". ` +
+            "Re-run `prisma-idb migration contract-space` to rebuild the bundle."
+        );
+      }
+      dirNames.add(pkg.dirName);
+    }
+  }
+
   // Check declared stores even when no space has pending migrations.
   assertStoresBelongToOneSpace(spaces, []);
 
@@ -356,8 +375,9 @@ function resolveContractSpaces(
  * A space already at its head hash can still need a path, for example a data fix that provides a
  * new invariant. Each package on the path is checked against its stored hash before its ops are used.
  *
- * Throws before anything is applied when a bundle repeats a package name, no path reaches the head,
- * or no path to the head provides a required invariant.
+ * Throws before anything is applied when no path reaches the head or no path to the head provides a
+ * required invariant. The path search tracks which required invariants a path has covered, so its cost
+ * grows with the number of missing invariants. Real spaces require only a few.
  */
 async function planSpacePath(input: {
   readonly spaceId: string;
@@ -367,32 +387,28 @@ async function planSpacePath(input: {
   const { spaceId, marker, contractSpace } = input;
   const head = contractSpace.headRef;
   const required = new Set(head.invariants.filter((id) => !marker.invariants.includes(id)));
-  const dirNames = new Set<string>();
-  for (const pkg of contractSpace.migrations) {
-    if (dirNames.has(pkg.dirName)) {
-      throw new Error(
-        `Auto-migration for space "${spaceId}" found two migration packages named "${pkg.dirName}". ` +
-          "Re-run `prisma-idb migration contract-space` to rebuild the bundle."
-      );
-    }
-    dirNames.add(pkg.dirName);
-  }
   const graph = reconstructGraph(toGraphPackages(contractSpace.migrations));
   const outcome = findPathWithDecision(graph, marker.hash ?? EMPTY_CONTRACT_HASH, head.hash, { required });
   if (outcome.kind !== "ok" && marker.hash === head.hash) {
     throw new Error(
       `Contract space "${spaceId}" is at its head ${head.hash}, but its marker does not record the required ` +
-        `invariant(s) ${[...required].join(", ")}, and no migration from the head provides them. The contract space ` +
-        "needs a migration from the head to itself that provides them. `prisma-idb migration contract-space` " +
-        "accepts only a linear chain, so build that contract space in code. For a generated app space, " +
-        "delete the local database so it migrates from scratch, or re-plan so the head hash changes."
+        `invariant(s) ${[...required].join(", ")}, and no migration from the head provides them. To fix it without ` +
+        "deleting data, add a migration from the head to itself that provides them. A contract space built in code can " +
+        "have one; `prisma-idb migration contract-space` rejects a package from a hash to itself. For a generated app " +
+        "space, plan a new migration instead: the new head then requires only the invariants that migration provides, " +
+        "so the old requirement, and the fix behind it, no longer applies to this database. Deleting the local " +
+        "database also works, but it removes the user's data, so use it only as a last resort."
     );
   }
   if (outcome.kind === "unreachable") {
+    const cycle = describeCycle(graph);
     throw new Error(
       `Auto-migration for space "${spaceId}" found no migrations from ${JSON.stringify(marker.hash)} ` +
-        `to its head ${head.hash}. Verify that contract-space.generated.ts is up to date by re-running ` +
-        "`prisma-idb migration contract-space`."
+        `to its head ${head.hash}. ` +
+        (cycle === undefined ? "" : `The migrations contain a cycle through ${cycle}. `) +
+        "Verify that contract-space.generated.ts is up to date by re-running " +
+        "`prisma-idb migration contract-space`" +
+        (cycle === undefined ? "." : ", which rejects a cyclic chain.")
     );
   }
   if (outcome.kind === "unsatisfiable") {
@@ -430,6 +446,17 @@ async function planSpacePath(input: {
     for (const invariant of pkg.metadata.providedInvariants) invariants.add(invariant);
   }
   return { ops, invariants: [...invariants].sort() };
+}
+
+/** Names the packages of the first cycle in the graph, or `undefined` when the graph has none. */
+function describeCycle(graph: ReturnType<typeof reconstructGraph>): string | undefined {
+  const cycle = detectCycles(graph)[0];
+  if (cycle === undefined) return undefined;
+  const names = cycle.map((from, index) => {
+    const to = cycle[(index + 1) % cycle.length];
+    return graph.forwardChain.get(from)?.find((edge) => edge.to === to)?.dirName ?? from;
+  });
+  return names.map((name) => JSON.stringify(name)).join(", ");
 }
 
 /**

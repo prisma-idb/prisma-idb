@@ -24,8 +24,42 @@ const v2 = defineContract({
   },
 });
 
+const v3 = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    User: { store: "users", key: "id", fields: { id: "String" } },
+    Post: { store: "posts", key: "id", fields: { id: "String" } },
+    Tag: { store: "tags", key: "id", fields: { id: "String" } },
+  },
+});
+
 const chain = buildContractSpaceFixture([v1, v2]);
 const [baseline, plain] = chain.migrations as [MigrationPackage, MigrationPackage];
+
+/** A chain of three steps, for paths with an intermediate edge. */
+const longChain = buildContractSpaceFixture([v1, v2, v3]);
+const [step1, step2, step3] = longChain.migrations as [MigrationPackage, MigrationPackage, MigrationPackage];
+
+function longSpace(migrations: MigrationPackage[], invariants: string[]): ContractSpace<typeof v3> {
+  return { ...longChain, migrations, headRef: { hash: v3.storage.storageHash, invariants } };
+}
+
+/** Creates a database whose app marker already records `hash` and `invariants`, as an earlier build left it. */
+async function seedDatabase(
+  dbName: string,
+  ops: readonly unknown[],
+  hash: string,
+  invariants: readonly string[]
+): Promise<void> {
+  await openAndUpgrade({
+    factory: indexedDB,
+    dbName,
+    targetVersion: 1,
+    ops: ops as readonly IdbDdlOp[],
+    markers: [{ space: "app", storageHash: hash, invariants }],
+  });
+}
 
 /** `pkg` with other metadata, rehashed so it passes the integrity check. */
 function variant(
@@ -80,15 +114,28 @@ describe("auto-migrate invariants", () => {
     expect(await readMarker(dbName)).toMatchObject({ storageHash: v2.storage.storageHash, invariants: ["seeded"] });
   });
 
-  it("applies the package of the edge it selected, even when another package has the same stored hash", async () => {
-    const dbName = `auto-migrate-invariants-${++dbCounter}`;
-    // A copy of `seeding` whose stored hash was replaced with `plain`'s. The route takes it for
-    // `seeded`; applying `plain`, which a lookup by hash finds first, would skip the integrity check.
-    const forged = { ...seeding, metadata: { ...seeding.metadata, migrationHash: plain.metadata.migrationHash } };
-    await expect(
-      createAutoMigratingIdbClient({ contractSpace: space([baseline, plain, forged], ["seeded"]), dbName })
-    ).rejects.toThrow(/Migration package "0001_v2_seeded" failed integrity check/);
-  });
+  it.each([
+    {
+      order: "the forged copy last",
+      pick: (plainPkg: MigrationPackage, forged: MigrationPackage) => [plainPkg, forged],
+    },
+    {
+      order: "the forged copy first",
+      pick: (plainPkg: MigrationPackage, forged: MigrationPackage) => [forged, plainPkg],
+    },
+  ])(
+    "applies the package of the edge it selected, even when another package has the same stored hash ($order)",
+    async ({ pick }) => {
+      const dbName = `auto-migrate-invariants-${++dbCounter}`;
+      // A copy of `seeding` whose stored hash was replaced with `plain`'s. The route takes it for
+      // `seeded`, and its integrity check fails. Applying `plain` in its place, which a lookup by hash
+      // finds in one of the two orders, would pass that check and open the database.
+      const forged = { ...seeding, metadata: { ...seeding.metadata, migrationHash: plain.metadata.migrationHash } };
+      await expect(
+        createAutoMigratingIdbClient({ contractSpace: space([baseline, ...pick(plain, forged)], ["seeded"]), dbName })
+      ).rejects.toThrow(/Migration package "0001_v2_seeded" failed integrity check/);
+    }
+  );
 
   it("refuses a bundle with two packages of the same name", async () => {
     const dbName = `auto-migrate-invariants-${++dbCounter}`;
@@ -97,7 +144,19 @@ describe("auto-migrate invariants", () => {
         contractSpace: space([baseline, plain, { ...seeding, dirName: plain.dirName }], []),
         dbName,
       })
-    ).rejects.toThrow(new RegExp(`two migration packages named "${plain.dirName}"`));
+    ).rejects.toThrow(new RegExp(`space "app" has two migration packages named "${plain.dirName}"`));
+  });
+
+  it("refuses a bundle with two packages of the same name even when the space is already at its head", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    const first = await createAutoMigratingIdbClient({ contractSpace: space([baseline, plain], []), dbName });
+    await first.close();
+    await expect(
+      createAutoMigratingIdbClient({
+        contractSpace: space([baseline, plain, { ...seeding, dirName: plain.dirName }], []),
+        dbName,
+      })
+    ).rejects.toThrow(new RegExp(`space "app" has two migration packages named "${plain.dirName}"`));
   });
 
   it("refuses a head whose required invariant no migration provides, without applying anything", async () => {
@@ -120,7 +179,7 @@ describe("auto-migrate invariants", () => {
     await expect(
       createAutoMigratingIdbClient({ contractSpace: space([baseline, plain], ["fixed"]), dbName })
     ).rejects.toThrow(
-      /is at its head .* does not record the required invariant\(s\) fixed.*delete the local database/s
+      /is at its head .* does not record the required invariant\(s\) fixed.*migration from the head to itself.*plan a new migration.*last resort/s
     );
   });
 
@@ -165,6 +224,94 @@ describe("auto-migrate invariants", () => {
       storageHash: v2.storage.storageHash,
       invariants: ["fixed", "seeded"],
     });
+  });
+
+  it("takes an invariant recorded on the marker out of what the path must provide", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    // An older build left the marker at v1 with `recorded`. The head requires it, and `plain` does not provide it.
+    await seedDatabase(dbName, baseline.ops, v1.storage.storageHash, ["recorded"]);
+    const client = await createAutoMigratingIdbClient({
+      contractSpace: space([baseline, plain], ["recorded"]),
+      dbName,
+    });
+    await client.close();
+    expect(await readMarker(dbName)).toMatchObject({ storageHash: v2.storage.storageHash, invariants: ["recorded"] });
+  });
+
+  it("provides only the missing invariant when the head also requires one the marker records", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    await seedDatabase(dbName, [...baseline.ops, ...plain.ops], v2.storage.storageHash, ["recorded"]);
+    // The fix provides `added` and not `recorded`, which the marker already has.
+    const fix = variant({ ...plain, ops: [] }, "0002_fix", {
+      from: v2.storage.storageHash,
+      providedInvariants: ["added"],
+      createdAt: new Date(2026, 0, 3).toISOString(),
+    });
+    const client = await createAutoMigratingIdbClient({
+      contractSpace: space([baseline, plain, fix], ["recorded", "added"]),
+      dbName,
+    });
+    await client.close();
+    expect(await readMarker(dbName)).toMatchObject({
+      storageHash: v2.storage.storageHash,
+      invariants: ["added", "recorded"],
+    });
+  });
+
+  it("counts an invariant that an intermediate edge provides", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    // `mid` comes from the second step of three, not the last.
+    const providing = variant(step2, step2.dirName, { providedInvariants: ["mid"] });
+    const client = await createAutoMigratingIdbClient({
+      contractSpace: longSpace([step1, providing, step3], ["mid"]),
+      dbName,
+    });
+    await client.close();
+    expect(await readMarker(dbName)).toMatchObject({ storageHash: v3.storage.storageHash, invariants: ["mid"] });
+  });
+
+  it("records the invariants the first migration provides on a fresh database", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    const providing = variant(baseline, baseline.dirName, { providedInvariants: ["initial"] });
+    const client = await createAutoMigratingIdbClient({
+      contractSpace: space([providing, plain], ["initial"]),
+      dbName,
+    });
+    await client.close();
+    expect(await readMarker(dbName)).toMatchObject({ storageHash: v2.storage.storageHash, invariants: ["initial"] });
+  });
+
+  it("takes the shorter of two paths that both provide the required invariant", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    // Long path: step1, step2, step3, where step3 provides `x`. Short path: step1 and a bridge from v1 to v3
+    // that also provides `x`. The bridge adds `viaBridge`, which only the short path records.
+    const long = variant(step3, step3.dirName, { providedInvariants: ["x"] });
+    const bridge = variant({ ...step3, ops: [...step2.ops, ...step3.ops] }, "0003_bridge", {
+      from: v1.storage.storageHash,
+      providedInvariants: ["viaBridge", "x"],
+      createdAt: new Date(2026, 0, 3).toISOString(),
+    });
+    for (const migrations of [
+      [step1, step2, long, bridge],
+      [bridge, long, step2, step1],
+    ]) {
+      const name = `${dbName}-${migrations.length}-${migrations[0]!.dirName}`;
+      const client = await createAutoMigratingIdbClient({ contractSpace: longSpace(migrations, ["x"]), dbName: name });
+      await client.close();
+      expect(await readMarker(name)).toMatchObject({
+        storageHash: v3.storage.storageHash,
+        invariants: ["viaBridge", "x"],
+      });
+    }
+  });
+
+  it("refuses a missing invariant for a space whose marker is behind the head, and leaves the database alone", async () => {
+    const dbName = `auto-migrate-invariants-${++dbCounter}`;
+    await seedDatabase(dbName, baseline.ops, v1.storage.storageHash, []);
+    await expect(
+      createAutoMigratingIdbClient({ contractSpace: space([baseline, plain], ["fixed"]), dbName })
+    ).rejects.toThrow(/space "app" found no migrations to its head .* provide the required invariant\(s\) fixed/);
+    expect(await readMarker(dbName)).toMatchObject({ storageHash: v1.storage.storageHash, invariants: [] });
   });
 
   it("records each space's own invariants when an extension space migrates with the app space", async () => {
@@ -247,16 +394,6 @@ describe("auto-migrate invariants", () => {
 
   it("reports a missing invariant, not contention, when the last attempt finds no migration that provides it", async () => {
     const dbName = `auto-migrate-invariants-${++dbCounter}`;
-    const v3 = defineContract({
-      family: idbFamilyPack,
-      target: idbTargetPack,
-      models: {
-        User: { store: "users", key: "id", fields: { id: "String" } },
-        Post: { store: "posts", key: "id", fields: { id: "String" } },
-        Tag: { store: "tags", key: "id", fields: { id: "String" } },
-      },
-    });
-    const longChain = buildContractSpaceFixture([v1, v2, v3]);
     const [first, second, third] = longChain.migrations as [MigrationPackage, MigrationPackage, MigrationPackage];
     // Only the last step provides `fixed`, so a database at the head hash has no way to get it.
     const fixing = variant(third, third.dirName, { providedInvariants: ["fixed"] });
