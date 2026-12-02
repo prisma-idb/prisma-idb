@@ -74,9 +74,8 @@ export function planReconciliation<TContract extends IdbContract>(
 }
 
 /**
- * The wire key of `record`, read from its own key fields. The key cannot come
- * from `versionMetaId`: that id is JSON, which flattens native keys such as
- * `Uint8Array` into something the wire decoder rejects.
+ * Read the wire key from the record's key fields. Older metadata IDs can
+ * contain flattened byte arrays that the wire decoder rejects.
  */
 function wireKeyOf(keyPath: string | readonly string[], record: Record<string, unknown>): unknown {
   return typeof keyPath === "string" ? record[keyPath] : keyPath.map((field) => record[field]);
