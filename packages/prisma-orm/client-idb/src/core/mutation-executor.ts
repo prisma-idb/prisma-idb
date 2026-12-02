@@ -528,7 +528,7 @@ async function applyChildOwnedMutation(
     return;
   }
 
-  // An incomplete parent key has no children to disconnect.
+  // A null parent key component leaves no children to disconnect.
   if ([...parentValues.values()].some((value) => value === null)) return;
   const setValues = Object.fromEntries(Array.from(parentValues.keys(), (field) => [field, null] as const));
   const parentJoinWhere = buildParentJoinWhere(parentValues);
@@ -903,7 +903,7 @@ function isDeclaredChildRelation(contract: IdbContract, modelName: string, def: 
 
 // ── Existence lookups ─────────────────────────────────────────────────────────
 
-/** A parent tuple with a null or missing value has no referencing children. */
+/** Returns the parent's join values when every component is present and non-null. */
 function childJoinValues(def: RelationDefinition, row: Record<string, unknown>): unknown[] | undefined {
   const values = def.localFields.map((field) => row[field]);
   return values.some((value) => value === null || value === undefined) ? undefined : values;
