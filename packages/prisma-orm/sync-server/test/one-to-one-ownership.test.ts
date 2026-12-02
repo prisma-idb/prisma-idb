@@ -27,6 +27,7 @@ function contract(withForeignKey: boolean, targetNamespace: string | null = "pub
           store: "profiles",
           key: "id",
           fields: { id: "String", userId: "String" },
+          indexes: { byUser: { keyPath: "userId", unique: true } },
           relations: { user: { to: "User", cardinality: "1:1", on: { local: ["userId"], target: ["id"] } } },
         },
       },
@@ -132,11 +133,17 @@ function contractJoiningOn(cardinality: "1:1" | "N:1", targetField: "id" | "emai
       family: idbFamilyPack,
       target: idbTargetPack,
       models: {
-        User: { store: "users", key: "id", fields: { id: "String", email: "String" } },
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", email: "String" },
+          indexes: { byEmail: { keyPath: "email", unique: true } },
+        },
         Profile: {
           store: "profiles",
           key: "id",
           fields: { id: "String", userId: "String", userEmail: "String" },
+          indexes: { byUser: { keyPath: "userId", unique: true } },
           relations: { user: { to: "User", cardinality, on: { local: [local], target: [targetField] } } },
         },
       },
