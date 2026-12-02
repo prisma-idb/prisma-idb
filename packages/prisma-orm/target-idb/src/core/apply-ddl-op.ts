@@ -282,6 +282,7 @@ export function openAndUpgrade(input: {
     let blockedTimer: ReturnType<typeof setTimeout> | undefined;
     const clearBlocked = () => {
       if (blockedTimer !== undefined) clearTimeout(blockedTimer);
+      blockedTimer = undefined;
     };
 
     // An error inside `upgradeneeded` aborts the upgrade, but the open request
@@ -393,6 +394,8 @@ export function openAndUpgrade(input: {
         `[prisma-idb] Migration of "${input.dbName}" is waiting for another connection to close. ` +
           "If you have the app open in another tab, close it to proceed."
       );
+      // The event can fire again; keep one timer so an earlier one can't outlive clearBlocked().
+      clearBlocked();
       blockedTimer = setTimeout(() => {
         abandoned = true;
         reject(
