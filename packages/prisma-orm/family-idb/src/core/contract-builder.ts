@@ -258,11 +258,12 @@ function projectModelsForClient(
       fields[fieldName] = spec;
     }
 
-    const { store, key, indexes } = def;
+    const { store, key, indexes, ignored } = def;
     result[modelName] = {
       store,
       key,
       ...(indexes === undefined ? {} : { indexes }),
+      ...(ignored === undefined ? {} : { ignored }),
       ...modelDefaults,
       excludeFields: [...excludedFields],
       fields,

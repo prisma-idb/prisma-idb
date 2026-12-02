@@ -228,12 +228,25 @@ it("emits the ignored flags of models and relations in the model storage type, a
     string,
     Parameters<typeof idbEmission.generateModelStorageType>[1]
   >;
-  expect(idbEmission.generateModelStorageType("User", models["User"]!)).toBe(
-    "{ readonly storeName: 'users'; readonly keyPath: 'id'; readonly relations: { readonly legacy: { readonly ignored: true } } }"
-  );
-  expect(idbEmission.generateModelStorageType("Legacy", models["Legacy"]!)).toBe(
-    "{ readonly storeName: 'legacy'; readonly keyPath: 'id'; readonly ignored: true; readonly relations: { readonly user: { readonly ignored: true } } }"
-  );
+  expectTypechecks({
+    "ignored-model-storage.ts": `
+ type Equal<A,B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+ type Expect<T extends true> = T;
+ type UserStorage = ${idbEmission.generateModelStorageType("User", models["User"]!)};
+ type LegacyStorage = ${idbEmission.generateModelStorageType("Legacy", models["Legacy"]!)};
+ type User = Expect<Equal<UserStorage, {
+   readonly storeName: "users";
+   readonly keyPath: "id";
+   readonly relations: { readonly legacy: { readonly ignored: true } };
+ }>>;
+ type Legacy = Expect<Equal<LegacyStorage, {
+   readonly storeName: "legacy";
+   readonly keyPath: "id";
+   readonly ignored: true;
+   readonly relations: { readonly user: { readonly ignored: true } };
+ }>>;
+ `,
+  });
 });
 
 // ── validateContract ──────────────────────────────────────────────────────────

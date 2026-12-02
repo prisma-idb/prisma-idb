@@ -255,6 +255,7 @@ Use `@ignore` or `@@ignore` to hide a declaration from the client in either proj
 - **Migrations.** Adding `@@ignore` to a keyed model leaves its store in place and plans no migration operation.
 - **Client access.** Generated types omit hidden relations from `include()` and nested-write callbacks. Both operations reject a hidden relation at runtime and name it in the error. Deleting a visible `User` still cascades or restricts through a hidden foreign key.
 - **References.** A key, index or relation that uses an `@ignore` scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The diagnostic also applies to `@id` and `@unique` on the ignored scalar.
+- **Literal defaults.** IndexedDB checks literal defaults on ignored and excluded declarations. It rejects invalid integer literals, non-finite floats, and quoted decimal literals with `IDB_INVALID_DEFAULT_VALUE`.
 - **TypeScript.** Set `ignored: true` on a model or relation. Set it on both directions of a relation when you want both hidden. To omit a scalar, leave it out of `fields`.
 
 Use `@idb.exclude` or `@@idb.exclude` for [server-only data](#server-only-fields-and-models). For a shared SQL schema, see [Client Contracts](/docs/prisma-8/sync/client-contracts).
