@@ -2342,19 +2342,33 @@ describe("@ignore and @@ignore", () => {
       expect(models["Post"]!.relations).toEqual({});
     });
 
-    it("pairs a named owning relation with an unnamed backrelation, as without @ignore", () => {
+    it.each(["", " @ignore"])("pairs a named owner with an unnamed backrelation (owner suffix: %j)", (ignore) => {
       const result = interpret(
-        'model User {\n  id String @id\n  posts Post[]\n}\nmodel Post {\n  id String @id\n  authorId String\n  author User @relation("Authored", fields: [authorId], references: [id])\n}',
+        `model User {
+  id String @id
+  posts Post[]
+}
+model Post {
+  id String @id
+  authorId String
+  author User @relation("Authored", fields: [authorId], references: [id])${ignore}
+}`,
         projection
       );
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const models = result.value.domain.namespaces[NS]!.models as unknown as Record<string, TestContractModel>;
-      expect(models["User"]!.relations["posts"]).toMatchObject({
-        cardinality: "1:N",
-        on: { targetFields: ["authorId"] },
-      });
-      expect(Object.keys(models["Post"]!.relations)).toEqual(["author"]);
+      if (ignore) {
+        expect(models["User"]!.relations).toEqual({});
+        expect(models["Post"]!.relations).toEqual({});
+        expect(Object.keys(models["Post"]!.fields)).toContain("authorId");
+      } else {
+        expect(models["User"]!.relations["posts"]).toMatchObject({
+          cardinality: "1:N",
+          on: { targetFields: ["authorId"] },
+        });
+        expect(Object.keys(models["Post"]!.relations)).toEqual(["author"]);
+      }
     });
 
     it("leaves an @@ignore model with relations out, keeping the foreign key of the other side", () => {

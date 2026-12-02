@@ -196,6 +196,8 @@ interface IgnoredDeclarations {
   readonly fieldsByModel: ReadonlyMap<string, ReadonlySet<string>>;
   /** Relations with an ignored owning field, keyed by {@link relationPairKey}. */
   readonly relationPairs: ReadonlySet<string>;
+  /** Unnamed list inverses of ignored owners, used only when no retained FK resolves the list. */
+  readonly fallbackBackrelations: ReadonlySet<string>;
 }
 
 /**
@@ -209,26 +211,50 @@ function relationPairKey(owningModel: string, targetModel: string, name: string 
 /** Collects the `@ignore`/`@@ignore` declarations of a schema. */
 function collectIgnoredDeclarations(
   models: readonly ModelSymbol[],
-  modelNames: ReadonlySet<string>,
+  excludedModelNames: ReadonlySet<string>,
   attributes: IdbAttributeBinder
 ): IgnoredDeclarations {
   const fieldsByModel = new Map<string, ReadonlySet<string>>();
   const relationPairs = new Set<string>();
+  const fallbackBackrelations = new Set<string>();
+  const modelsByName = new Map(models.map((model) => [model.name, model]));
+  const ignoredModels = new Set(models.filter((model) => attributes.isModelIgnored(model)).map((model) => model.name));
   for (const model of models) {
     const fields = Object.values(model.fields).filter((field) => attributes.isFieldIgnored(field));
     fieldsByModel.set(model.name, new Set(fields.map((field) => field.name)));
     for (const field of fields) {
-      if (field.list || !modelNames.has(field.typeName)) continue;
+      if (field.list) continue;
+      const target = modelsByName.get(field.typeName);
+      if (target === undefined) continue;
       const relation = attributes.field(model, field).relation?.value;
-      if (relation?.fields !== undefined) {
-        relationPairs.add(relationPairKey(model.name, field.typeName, relation.name));
+      if (relation?.fields === undefined) continue;
+
+      relationPairs.add(relationPairKey(model.name, target.name, relation.name));
+      if (!relation.name || ignoredModels.has(target.name) || excludedModelNames.has(target.name)) continue;
+
+      // Prefer the named inverse. List backrelations can also pair by model when unnamed.
+      let hasExactInverse = false;
+      let hasUnnamedList = false;
+      for (const inverse of Object.values(target.fields)) {
+        if (inverse.typeName !== model.name) continue;
+        const inverseRelation = attributes.field(target, inverse).relation?.value;
+        if (!inverse.list && inverseRelation?.fields !== undefined) continue;
+        if (inverseRelation?.name === relation.name) {
+          hasExactInverse = true;
+          break;
+        }
+        if (inverse.list && !inverseRelation?.name) hasUnnamedList = true;
+      }
+      if (!hasExactInverse && hasUnnamedList) {
+        fallbackBackrelations.add(relationPairKey(model.name, target.name, undefined));
       }
     }
   }
   return {
-    models: new Set(models.filter((model) => attributes.isModelIgnored(model)).map((model) => model.name)),
+    models: ignoredModels,
     fieldsByModel,
     relationPairs,
+    fallbackBackrelations,
   };
 }
 
@@ -1028,7 +1054,7 @@ export function lowerPslDocumentToIdbContractDefinition(
   );
 
   // Drop ignored declarations from every IndexedDB contract projection.
-  const ignored = collectIgnoredDeclarations(allModelsUnprojected, modelNames, attributes);
+  const ignored = collectIgnoredDeclarations(allModelsUnprojected, excludedModelNames, attributes);
   for (const model of allModelsUnprojected.filter((m) => ignored.models.has(m.name))) {
     // Bind attributes and check scalar defaults before dropping the model.
     attributes.model(model);
@@ -1092,6 +1118,7 @@ export function lowerPslDocumentToIdbContractDefinition(
       // Find the FK in the target model that points back to this model
       const fk = targetInterp.fksByTarget.get(model.name);
       if (!fk) {
+        if (ignored.fallbackBackrelations.has(pair)) continue;
         interp.definition.relations.push({
           name: field.name,
           to: field.typeName,
