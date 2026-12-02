@@ -70,6 +70,14 @@ When a record is deleted, the client finds every relation whose children point a
 | `restrict` (default) | The delete fails if any children exist.                                   |
 | `noAction`           | Same as `restrict`.                                                       |
 
+The client checks one-to-one foreign keys on writes and applies their referential actions. When a contract uses `N:1` for the foreign-key holder, a reciprocal `1:1` identifies the parent side. Prisma 8 SQL also uses `N:1` for the foreign-key holder. [Prisma relation lowering](https://github.com/prisma/orm/blob/17385f2d86eefa3783e86d94534168a224806c0a/packages/2-sql-family/2-authoring/contract-ts/src/model-relations.ts)
+
+For a `1:1` declaration, the client checks reciprocal relations before comparing primary keys.
+
+- **Reciprocal `N:1`.** The `1:1` identifies the parent side.
+- **Reciprocal `1:N`.** The `1:1` holds the foreign key.
+- **Primary-key fallback.** A `1:1` on its own model's primary key identifies the parent side. Otherwise, it holds the foreign key if it points at the other model's primary key. Field order does not affect these primary-key comparisons.
+
 The same happens on `update()`, including a nested update, using `onUpdate`, when the update changes a value that children refer to. The client compares the old and new values, so including an unchanged field in the patch doesn't trigger anything. The default `onUpdate` is `restrict`. Declare `onUpdate: Cascade` to copy the new value to the children instead.
 
 ### Why the defaults match Postgres, not Prisma 7
@@ -92,8 +100,8 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 - **There is no way to turn enforcement off** for a relation. Postgres has none either. An earlier version treated `noAction` as "don't enforce", which let the client delete rows the server would refuse to.
 - **`deleteAll()`, `deleteCount()`, `updateAll()` and `updateCount()`** apply the actions row by row, inside the same transaction.
 - **Foreign-key checks cost one read per relation per write**, and only when the write sets a foreign key. For a primary-key reference, that read fetches only the key.
-- **Many-to-one foreign keys are enforced without an inverse.** For example, `Post.author` is enough to enforce the action when you delete a `User` or change a referenced field.
-- **One-sided actions that delete or rewrite children require unique referenced fields.** If the referenced fields are non-unique and matching children exist, the parent write fails.
+- **The client enforces foreign keys declared on the child.** An owning `N:1` or `1:1` is enough to apply referential actions when you delete the parent or change a referenced value.
+- **Some actions require unique referenced fields.** If matching children exist, `cascade`, `setNull` and `setDefault` require a unique parent key for one-to-one relations and for foreign keys without a declared inverse.
 - **Cascades follow the whole chain.** For `User → Post → Comment`, deleting a user deletes its posts and their comments. Each child is read, its own relations are handled, then it is deleted. The walk is cycle-safe, so self-referencing or mutually cascading models don't loop. `setNull` and `setDefault` stop the walk, because the child survives.
 - **Cascaded deletes are tracked one row at a time.** Each child is read and deleted individually. Sync writes one outbox event per row and emits an `outboxwrite` notification for each tracked driver write call after the transaction commits.
 - **`setDefault` needs a literal default.** `IdbModelStorage.fieldDefaults` only holds literal `@default(...)` values, never generators such as `uuid()` or `now()`. Prisma has the same restriction. If a child's foreign-key field has no default, `setDefault` throws.
