@@ -2374,6 +2374,21 @@ describe("@ignore and @@ignore", () => {
   });
 });
 
+describe("PSL defaults on ignored declarations", () => {
+  describe.each(["full", "client"] as const)("in the %s projection", (projection) => {
+    it.each([
+      ["an @ignore Int field", "n Int @default(1.5) @ignore"],
+      ["an Int field in an @@ignore model", "n Int @default(1.5)\n  @@ignore"],
+      ["an @ignore Decimal field", 'n Decimal @default("12.50") @ignore'],
+    ])("rejects the default on %s", (_, declaration) => {
+      const result = interpret(`model Item {\n  id String @id\n  ${declaration}\n}`, projection);
+      expect(result.ok ? [] : result.failure.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+        "IDB_INVALID_DEFAULT_VALUE",
+      ]);
+    });
+  });
+});
+
 describe("shared definition diagnostics", () => {
   it.each([
     { type: "Role[]?", enums: { Role: ["A"] }, enumPsl: "enum Role {\n A\n}\n", code: "IDB_OPTIONAL_LIST" },

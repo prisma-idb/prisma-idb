@@ -425,7 +425,9 @@ function interpretModel(
 
   for (const field of modelFields) {
     if (ignoredFieldNames.has(field.name)) {
-      const { unique } = attributes.field(model, field);
+      const bound = attributes.field(model, field);
+      attributes.checkOmittedFieldDefault(model, field, bound.default);
+      const { unique } = bound;
       if (unique) {
         diagnostics.push({
           code: "IDB_IGNORED_FIELD_REFERENCED",
@@ -1028,9 +1030,12 @@ export function lowerPslDocumentToIdbContractDefinition(
   // Drop ignored declarations from every IndexedDB contract projection.
   const ignored = collectIgnoredDeclarations(allModelsUnprojected, modelNames, attributes);
   for (const model of allModelsUnprojected.filter((m) => ignored.models.has(m.name))) {
-    // Bind attributes before dropping the model so malformed attributes still report errors.
+    // Bind attributes and check scalar defaults before dropping the model.
     attributes.model(model);
-    for (const field of Object.values(model.fields)) attributes.field(model, field);
+    for (const field of Object.values(model.fields)) {
+      const bound = attributes.field(model, field);
+      if (!excludedModelNames.has(model.name)) attributes.checkOmittedFieldDefault(model, field, bound.default);
+    }
   }
 
   // The models actually interpreted — excluded models are dropped entirely
