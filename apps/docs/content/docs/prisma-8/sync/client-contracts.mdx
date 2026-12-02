@@ -40,7 +40,7 @@ The IndexedDB family omits ignored fields and models from every contract project
 | `@ignore` on a list backrelation               | Reports `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` |
 
 - **Creates.** The browser omits ignored fields. Make each ignored scalar on a synced model optional or give it a default so the server can insert the row.
-- **Ownership.** The sync server builds the ownership graph from the IndexedDB contracts. A model that reaches the root only through an ignored owning relation fails the startup reachability check.
+- **Ownership.** The sync server builds the ownership graph from the server contract passed to `createSyncServer` as `contract`. An ignored owning relation can provide a path to the root if that contract includes it, as the SQL contract above does. If the contract omits the relation, as an IndexedDB contract does, a synced model that depends on that relation to reach the root fails the startup reachability check.
 - **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server.
 
 Each side reads the schema differently:
