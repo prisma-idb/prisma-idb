@@ -23,10 +23,9 @@ export const VERSION_META_STORE = "_idb_sync_version_meta";
 const bytesCodec = idbCodecLookup.get("idb/bytes@1")!;
 
 /**
- * The `_idb_sync_version_meta` id for the record of `modelName` stored under `key`.
- * A local write passes the native key and a pull passes the wire key, so both
- * must give one id: `Bytes` parts are written as base64, their wire form.
- * `Date` parts already match, as `JSON.stringify` writes their wire form.
+ * Build the same metadata ID from a native key or a wire key. Encode
+ * `Bytes` parts as base64. JSON serialization already gives `Date` parts
+ * their wire form.
  */
 export function versionMetaKey(modelName: string, key: unknown): string {
   const json = JSON.stringify(key, (_name, value: unknown) =>

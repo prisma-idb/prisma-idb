@@ -2,6 +2,7 @@
 "@prisma-idb/sync-extension-idb": patch
 ---
 
-A pull no longer overwrites a row with a `Bytes` key, or a compound key with a `Bytes` part, while the row has an unsent local edit. The local write recorded its pending flag under the native byte array, and the pull looked it up under the base64 key it received, so the pull missed the flag, overwrote the row and created a second metadata record. Both now use the base64 form.
+Pulls now respect unsent local edits on rows whose primary key is or contains `Bytes`.
 
-This is a breaking change. Metadata that local writes in earlier versions stored for rows with a `Bytes` key is no longer read, so after you upgrade, a pull can overwrite a row's unsent local edit that was queued before the upgrade. To avoid that, push pending changes before you upgrade, or clear the local database.
+- **Pending status.** Local writes and pulls use the same base64 key representation to find the row's sync metadata.
+- **Breaking upgrade.** A pull can miss pending edits stored under the old metadata ID and overwrite the local row. Push pending changes before upgrading, or clear the local database if you can discard its contents.
