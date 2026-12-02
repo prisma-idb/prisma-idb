@@ -26,7 +26,7 @@ A path that writes rows, nested and bulk writes included, must do all of these f
 
 - Validate the record and its enum values (`assertValidRecord`, `assertEnumValues`).
 - Check foreign keys on every write (`validateScalarFks`), once per row when values differ per row (ADR 009).
-- Run `onUpdate` and `onDelete` referential actions (`applyReferentialActionsForRow`, `applyReferentialActionsForRowOnUpdate`), and declare the stores they touch before the transaction opens (ADR 009, ADR 005).
+- Run `onUpdate` and `onDelete` referential actions (`applyReferentialActionsForRow`, `updateRowWithReferentialActions`), and declare the stores they touch before the transaction opens (ADR 009, ADR 005).
 - Never change a primary key (ADR 020).
 - Resolve defaults once per row when a generator gives each row its own value, such as `uuid()`. `now()` is shared across one call.
 
