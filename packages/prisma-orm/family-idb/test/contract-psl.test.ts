@@ -2389,6 +2389,94 @@ describe("PSL defaults on ignored declarations", () => {
   });
 });
 
+describe("@ignore combined with @idb.exclude", () => {
+  const diagnostics = (schema: string, projection: ContractProjection) => {
+    const result = interpret(schema, projection);
+    return result.ok ? [] : result.failure.diagnostics.map((d) => [d.code, d.message]);
+  };
+  const syntax = (name: string, problem: string) => ["PSL_INVALID_ATTRIBUTE_SYNTAX", `Attribute "${name}" ${problem}`];
+  const tooMany = "received too many positional arguments";
+  const intDefault = [
+    "IDB_INVALID_DEFAULT_VALUE",
+    'Field "Item.n" default 1.5 is not an Int. Write a whole number from -2147483648 to 2147483647.',
+  ];
+  const excluded = "@@idb.exclude";
+  const ignored = "@@ignore";
+
+  it.each([
+    ["an @ignore field with arguments", excluded, "s String @ignore(1)", [syntax("ignore", tooMany)]],
+    [
+      "an @ignore field with arguments that is also @idb.exclude",
+      excluded,
+      "s String @idb.exclude @ignore(1)",
+      [syntax("ignore", tooMany)],
+    ],
+    ["an @id with arguments on an @ignore field", excluded, "s String @ignore @id(1)", [syntax("id", tooMany)]],
+    [
+      "an unknown @unique argument on an @ignore field",
+      excluded,
+      "s String @ignore @unique(foo: 1)",
+      [syntax("unique", 'received unknown argument "foo"')],
+    ],
+    [
+      "an unknown generator function on an @ignore field",
+      excluded,
+      "s String @ignore @onCreate(nope())",
+      [["PSL_UNKNOWN_GENERATOR_FUNCTION", expect.stringContaining('unknown generator function "nope"')]],
+    ],
+    ["a @@ignore with arguments", `${ignored}(1)\n  ${excluded}`, "s String", [syntax("ignore", tooMany)]],
+    [
+      "a @@ignore with arguments and an @ignore field with arguments",
+      `${ignored}(1)\n  ${excluded}`,
+      "s String @ignore(1)",
+      [syntax("ignore", tooMany), syntax("ignore", tooMany)],
+    ],
+    [
+      "a @@idb.exclude with arguments on an @@ignore model",
+      `${ignored}\n  ${excluded}(1)`,
+      "s String @ignore(1)",
+      [syntax("idb.exclude", tooMany), syntax("ignore", tooMany)],
+    ],
+    [
+      "a second @@ignore on an excluded model",
+      `${ignored}\n  ${ignored}\n  ${excluded}`,
+      "s String @ignore(1)",
+      [["PSL_DUPLICATE_ATTRIBUTE", '`@@ignore` declared more than once on model "Item".'], syntax("ignore", tooMany)],
+    ],
+    ["an Int default on an @ignore field", excluded, "n Int @default(1.5) @ignore", [intDefault]],
+    [
+      "an Int default on an @ignore @idb.exclude field",
+      excluded,
+      "n Int @default(1.5) @ignore @idb.exclude",
+      [intDefault],
+    ],
+    ["an Int default on a field that is not @ignore", excluded, "n Int @default(1.5)", [intDefault]],
+    ["an Int default in an @@ignore model", `${ignored}\n  ${excluded}`, "n Int @default(1.5)", [intDefault]],
+    [
+      "a @@ignore with arguments and an Int default",
+      `${ignored}(1)\n  ${excluded}`,
+      "n Int @default(1.5)",
+      [syntax("ignore", tooMany), intDefault],
+    ],
+    [
+      "a @@idb.exclude with arguments and an Int default",
+      `${excluded}(1)`,
+      "n Int @default(1.5) @ignore",
+      [syntax("idb.exclude", tooMany)],
+    ],
+    [
+      "a @@idb.exclude with arguments on an @@ignore model with an Int default",
+      `${ignored}\n  ${excluded}(1)`,
+      "n Int @default(1.5)",
+      [syntax("idb.exclude", tooMany), intDefault],
+    ],
+  ])("reports %s the same in both projections", (_, modelAttributes, field, expected) => {
+    const schema = `model Item {\n  id String @id\n  ${field}\n  ${modelAttributes}\n}`;
+    expect(diagnostics(schema, "full")).toEqual(expected);
+    expect(diagnostics(schema, "client")).toEqual(expected);
+  });
+});
+
 describe("shared definition diagnostics", () => {
   it.each([
     { type: "Role[]?", enums: { Role: ["A"] }, enumPsl: "enum Role {\n A\n}\n", code: "IDB_OPTIONAL_LIST" },

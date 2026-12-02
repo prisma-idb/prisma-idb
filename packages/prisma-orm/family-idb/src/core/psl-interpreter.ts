@@ -1034,7 +1034,7 @@ export function lowerPslDocumentToIdbContractDefinition(
     attributes.model(model);
     for (const field of Object.values(model.fields)) {
       const bound = attributes.field(model, field);
-      if (!excludedModelNames.has(model.name)) attributes.checkOmittedFieldDefault(model, field, bound.default);
+      attributes.checkOmittedFieldDefault(model, field, bound.default);
     }
   }
 
