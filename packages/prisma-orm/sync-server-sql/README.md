@@ -186,7 +186,7 @@ Pass the top-level Prisma 8 SQL client as `db`. It must expose `.orm.public.<Mod
 
 Malformed records and patches return `RECORD_VALIDATION_FAILURE`; malformed keys return `KEYPATH_VALIDATION_FAILURE`. These failures are non-retryable and open no write transaction. The batch helper revives native dates, bigint and bytes from their JSON representations before validating against the server contract. Updates cannot change the primary key. The adapter's `applyPushEvent` accepts `validatePush`'s `validation-failure` check and returns its code directly.
 
-The HTTP routes use decimal strings for `BigInt`, base64 for `Bytes` and ISO strings for `DateTime`, including scalar list elements. A rejected record that fails encoding or serialization is omitted from its result. A pull log that fails serialization returns HTTP 500 and names the changelog entry.
+The HTTP routes use decimal strings for `BigInt`, base64 for `Bytes` and ISO strings for `DateTime`, including scalar list elements. A rejected record that fails to encode or serialize is left out of its result. A pull log that fails to encode or serialize returns HTTP 500 and names the changelog entry.
 
 For required Postgres `Json` fields (`pg/json@1` and `pg/jsonb@1`), wire `null` is stored as JSON null on create and update. Nullable JSON fields retain the ORM's SQL NULL behavior. The required-field conversion happens only at the ORM write boundary, after validation and ownership checks.
 

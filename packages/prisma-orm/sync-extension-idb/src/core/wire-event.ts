@@ -13,19 +13,19 @@ export class WireEncodeError extends Error {
 }
 
 /**
- * The event with its payload encoded as wire JSON through the model's codecs,
- * so `JSON.stringify` keeps `bigint`, `Uint8Array` and `Date` values: a create's
- * record, an update's `patch` and `key`, and a delete's `key`. The server
- * revives them through the same codecs. A model the contract no longer has,
- * or a payload of another shape, goes out unchanged for the server to refuse,
- * unless it still holds a `bigint` or binary value no codec encoded, which
- * `JSON.stringify` would throw on or turn into a numeric-keyed object.
+ * Returns the event with its payload encoded as wire JSON through the model's codecs, so
+ * `JSON.stringify` keeps `bigint`, `Uint8Array` and `Date` values. The server revives them
+ * with the same codecs. The encoded parts are a create's record, an update's `patch` and
+ * `key`, and a delete's `key`.
  *
- * Throws a `TypeError` when `contract` is missing, since a hand-built request
- * context without one would otherwise send unencoded values, and a
- * `WireEncodeError` when a codec can't encode the payload, such as one holding
- * an invalid date. The built-in fetch handlers fail that one event and still
- * send the rest of the batch.
+ * An event for a model the contract no longer has, or with a payload of another shape, goes
+ * out unchanged for the server to refuse. It still throws if it holds a `bigint` or binary
+ * value, which `JSON.stringify` would throw on or turn into an object with numeric keys.
+ *
+ * @throws {TypeError} when `contract` is missing, because a hand-built request context
+ * without one would send unencoded values.
+ * @throws {WireEncodeError} when a codec can't encode the payload, for example an invalid
+ * date. The built-in fetch handlers fail that one event and still send the rest of the batch.
  */
 export function toWireEvent(contract: IdbContract, event: OutboxEvent): OutboxEvent {
   if (!isRecord(contract) || !isRecord((contract as { domain?: unknown }).domain)) {
