@@ -16,7 +16,7 @@ import { planOriginOf } from "@prisma/orm-framework/components/control";
  * `indexedDB` singleton. Tests use unique db names to avoid cross-test state.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { diffIdbSchema } from "../src/core/schema-diff";
 import {
   createIndexOp,
@@ -514,6 +514,101 @@ describe("IdbMigrationRunner", () => {
 // ── openAndUpgrade (DDL apply) ────────────────────────────────────────────────
 
 describe("openAndUpgrade", () => {
+  const openRaw = (name: string, version?: number) =>
+    new Promise<IDBDatabase>((resolve, reject) => {
+      const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+
+  it("does not apply an upgrade after its blocked timeout gave up", async () => {
+    const name = dbName();
+    const blocker = await openRaw(name, 1);
+    blocker.onversionchange = null; // stays open, blocking the upgrade
+    const ops = diffIdbSchema(null, { stores: { users: { keyPath: "id" } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const upgrade = openAndUpgrade({ factory: indexedDB, dbName: name, targetVersion: 2, ops });
+      const settled = upgrade.catch((error: unknown) => error);
+      // Let the open request report that it is blocked, then run out the clock.
+      await vi.waitUntil(() => vi.getTimerCount() > 0);
+      vi.advanceTimersByTime(30_000);
+      expect(String(await settled)).toContain("is blocked");
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    blocker.close();
+    // The abandoned request proceeds once unblocked, and must leave the schema alone.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const db = await openRaw(name);
+    expect(db.objectStoreNames.contains("users")).toBe(false);
+    db.close();
+  });
+
+  it("does not reject with a blocked error once the upgrade is running", async () => {
+    const name = dbName();
+    const blocker = await openRaw(name, 1);
+    blocker.onversionchange = null; // stays open, blocking the upgrade
+    const ops = diffIdbSchema(null, { stores: { users: { keyPath: "id" } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const upgrade = openAndUpgrade({
+        factory: indexedDB,
+        dbName: name,
+        targetVersion: 2,
+        ops,
+        // Runs inside the upgrade: a slow upgrade outlasts the 30 s blocked timeout.
+        onOperationStart: () => vi.advanceTimersByTime(25_000),
+      });
+      const settled = upgrade.then(
+        () => "applied",
+        (error: unknown) => String(error)
+      );
+      await vi.waitUntil(() => vi.getTimerCount() > 0);
+      vi.advanceTimersByTime(10_000);
+      blocker.close();
+      expect(await settled).toBe("applied");
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    const db = await openRaw(name);
+    expect(db.objectStoreNames.contains("users")).toBe(true);
+    db.close();
+  });
+
+  it("keeps one blocked timer when the open reports blocked again, and clears it when the upgrade starts", async () => {
+    const name = dbName();
+    const blocker = await openRaw(name, 1);
+    blocker.onversionchange = null; // stays open, blocking the upgrade
+    const ops = diffIdbSchema(null, { stores: { users: { keyPath: "id" } } });
+    let request: IDBOpenDBRequest | undefined;
+    const factory = {
+      open(dbName: string, version?: number) {
+        request = indexedDB.open(dbName, version);
+        return request;
+      },
+      cmp: (a: unknown, b: unknown) => indexedDB.cmp(a, b),
+    } as IDBFactory;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const upgrade = openAndUpgrade({ factory, dbName: name, targetVersion: 2, ops });
+      await vi.waitUntil(() => vi.getTimerCount() > 0);
+      request!.onblocked!(new Event("blocked") as IDBVersionChangeEvent);
+      expect(vi.getTimerCount()).toBe(1);
+      blocker.close();
+      await upgrade;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("creates a new object store in a fresh DB", async () => {
     const name = dbName();
     const ops = diffIdbSchema(null, { stores: { users: { keyPath: "id" } } });

@@ -1,12 +1,12 @@
 # ADR 002: Schema changes and the marker commit in one transaction
 
 - **Status:** Accepted
-- **Date:** 2026-05-24, revised 2026-09-26
+- **Date:** 2026-05-24, revised 2026-12-02
 - **Area:** Migrations
 
 ## Summary
 
-A migration applies its schema changes and writes its marker in the same IndexedDB transaction: the version-change transaction that runs `upgradeneeded`. Either both commit or neither does. The database can never have a new schema with an old marker.
+A migration applies its schema changes and writes its marker in the same IndexedDB transaction: the version-change transaction that runs `upgradeneeded`. Either both commit or neither does. The database can never have a new schema with an old marker. An upgrade that is blocked by another connection never runs after its caller gave up, and a runtime connection that another upgrade closed reconnects only if the markers it verified are unchanged.
 
 ## Context
 
@@ -48,6 +48,35 @@ If anything throws inside `upgradeneeded`, `openAndUpgrade` aborts the transacti
 This includes a missing marker store. The migration chain should always create it in the first migration, so a missing store means the chain is broken. The upgrade fails with an error that names the store, instead of committing a schema nobody can verify.
 
 When IndexedDB aborts an upgrade, the open request fails with a generic `AbortError`. `openAndUpgrade` keeps the original error and rejects with that instead.
+
+### A blocked upgrade
+
+An upgrade waits while another connection to the database is open at the old version. `openAndUpgrade` warns when that happens, and rejects after 30 seconds.
+
+- **The timeout stops once the upgrade starts.** A slow upgrade that began before the 30 seconds ran out isn't rejected while it commits.
+- **A timed-out upgrade never runs.** The open request stays queued in IndexedDB and can't be cancelled. If it is unblocked later, it aborts its upgrade instead of applying a migration its caller has already given up on.
+
+### Another connection upgrades the database
+
+When another connection, in this tab or another one, upgrades the database, IndexedDB fires `versionchange` on every other open connection. That includes the runtime connection of a client opened a moment earlier. The runtime driver closes its connection so the upgrade can run. It opens a new connection on its next query or transaction, if the contract markers it last verified are unchanged.
+
+The driver reads the markers when a connection opens and compares them with the markers it finds on the next one, so a marker rewritten without a version change in between still counts as a change. The check keeps a client built from an old contract from running against a schema that another build has already migrated.
+
+| What happened while the driver was disconnected                             | The driver                                                                                                               |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Every verified space kept its marker, or a space other than `app` was added | Reconnects at the upgraded version                                                                                       |
+| A verified space's marker changed                                           | Rejects with `contract markers changed or can't be read. Create a client with the current contract.`, and stays rejected |
+| The `app` marker appeared, or a marker can't be read                        | Rejects with the same error, and stays rejected                                                                          |
+| Another upgrade interrupted the check                                       | Waits for the next connection, and compares against the markers of the last verified connection                          |
+| The database was deleted, while connected or while the driver reconnected   | Rejects with `was deleted while the driver was disconnected` on every later use, and doesn't recreate an empty database  |
+| The caller closed the driver, including during the check                    | Stays closed                                                                                                             |
+| The new connection failed to open for an ordinary IndexedDB reason          | Rejects that use, and tries to reconnect on the next one                                                                 |
+
+**A recreated database is accepted when its markers match.** The driver can't see a deletion that happens while it is disconnected, because it holds no connection then. If another client deletes and recreates the database in that window and the markers still match, the driver reconnects. The schema and contract are the same, so queries work. Data in the old database is gone, as after any deletion.
+
+**A refusal is final.** A marker mismatch, an unreadable marker, a deletion and a close are not retried. Create a new client.
+
+**The empty-database guard relies on the engine.** To avoid recreating a deleted database, the reconnecting open aborts if it triggers `upgradeneeded`. That works because an engine discards a new database whose first upgrade never committed. Chromium 159, Firefox 159 and WebKit 27.2 all do: after the aborted open, the database no longer exists and a later open creates it fresh at version 1. The unit tests use `fake-indexeddb`.
 
 ### Schema operations still skip work that's already done
 

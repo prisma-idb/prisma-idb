@@ -276,12 +276,13 @@ export function openAndUpgrade(input: {
     // the blocking connection closes. Rejecting here would abandon a request
     // that would have succeeded, so we just warn and let it resolve naturally.
     // A stale connection from a previous same-page navigation (e.g. the
-    // openAndReadMarker call above us) closes within the same microtask flush;
+    // openAndReadMarkers call above us) closes within the same microtask flush;
     // another tab holding an open connection is the only scenario where this
     // would hang indefinitely, so we set a timeout as a last resort.
     let blockedTimer: ReturnType<typeof setTimeout> | undefined;
     const clearBlocked = () => {
       if (blockedTimer !== undefined) clearTimeout(blockedTimer);
+      blockedTimer = undefined;
     };
 
     // An error inside `upgradeneeded` aborts the upgrade, but the open request
@@ -290,6 +291,9 @@ export function openAndUpgrade(input: {
     // the ops, or the transaction's own error when a request fails later,
     // such as a marker `put` hitting a quota or constraint error.
     let upgradeError: unknown;
+    // Set when the blocked timeout gave up. The request stays queued and cannot be cancelled, so
+    // it must not run its upgrade once it is unblocked: its caller has already seen a failure.
+    let abandoned = false;
 
     request.onupgradeneeded = (event) => {
       const target = event.target as IDBOpenDBRequest;
@@ -299,6 +303,13 @@ export function openAndUpgrade(input: {
         reject(new Error("IDB: upgradeneeded fired with null version-change transaction"));
         return;
       }
+      if (abandoned) {
+        tx.abort();
+        return;
+      }
+      // The open is no longer blocked. An upgrade can run longer than the blocked timeout, and the
+      // timer must not reject an upgrade that is running and will commit.
+      clearBlocked();
       tx.addEventListener("abort", () => {
         upgradeError ??= tx.error ?? undefined;
       });
@@ -383,7 +394,10 @@ export function openAndUpgrade(input: {
         `[prisma-idb] Migration of "${input.dbName}" is waiting for another connection to close. ` +
           "If you have the app open in another tab, close it to proceed."
       );
+      // The event can fire again; keep one timer so an earlier one can't outlive clearBlocked().
+      clearBlocked();
       blockedTimer = setTimeout(() => {
+        abandoned = true;
         reject(
           new Error(
             `IDB: migration of "${input.dbName}" is blocked — another connection is open at an older ` +
