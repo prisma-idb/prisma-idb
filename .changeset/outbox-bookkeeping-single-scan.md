@@ -2,4 +2,6 @@
 "@prisma-idb/sync-extension-idb": patch
 ---
 
-The sync worker now scans the outbox once per batch of push results, not once per acknowledged or rejected event, when it checks for other pending edits of the same row. `markSynced` and `markFailed` still read the outbox for each event, so a caller that queues a new edit between two calls keeps that row's pending flag.
+The sync worker reuses one outbox scan to check for other pending edits while recording a batch of push results.
+
+- **Manual status updates.** When `markSynced` or `markFailed` checks whether a row is still pending, it reads the current outbox. If you queue an edit between two calls, that edit keeps the row pending.

@@ -185,15 +185,14 @@ export async function pruneSyncedEvents(scope: IdbTransactionScope): Promise<voi
 }
 
 /**
- * Whether `versionMetaId` still has a pending outbox event other than
- * `completedId`, the event just marked synced or failed. A fresh read ignores
- * `completedId`, since that event is already stored as no longer pending.
+ * Check for remaining pending edits after `completedId` is marked synced or
+ * permanently failed. A fresh read already sees the event's updated status.
  */
 type HasPendingEvent = (scope: IdbTransactionScope, versionMetaId: string, completedId: string) => Promise<boolean>;
 
 /**
- * The ids of every pending outbox event, by `versionMetaId`. A batch removes
- * each `completedId` from it as it goes, instead of reading the outbox again.
+ * Group pending event IDs by version metadata ID. The batch removes each
+ * completed event from this index as it records the result.
  */
 async function pendingIndex(scope: IdbTransactionScope): Promise<Map<string, Set<string>>> {
   const index = new Map<string, Set<string>>();
@@ -206,18 +205,17 @@ async function pendingIndex(scope: IdbTransactionScope): Promise<Map<string, Set
   return index;
 }
 
-/** Reads the outbox afresh; `completedId` is ignored, as the store already shows that event as finished. */
+/** Read the current outbox, which already has the completed event's updated status. */
 const hasPendingEvent: HasPendingEvent = async (scope, versionMetaId) =>
   (await scanStore<OutboxEvent>(scope, OUTBOX_STORE)).some(
     (event) => event.versionMetaId === versionMetaId && isPending(event)
   );
 
 /**
- * Records a batch of push results with one outbox scan. The first result reads
- * every pending event; later results update that index instead of scanning
- * again. The index only stays correct while nothing else adds or changes
- * outbox events in `scope`, which holds for the worker's result batch. Other
- * callers use `markSynced` and `markFailed`, which read the outbox afresh.
+ * Reuse one pending-event scan for the worker's result batch. Build the index
+ * when a result first needs to check a pending flag. Use this helper in a
+ * scope where only the batch changes outbox events. Other callers use
+ * `markSynced` and `markFailed` to check the current outbox.
  */
 export function createOutboxBookkeeping(scope: IdbTransactionScope) {
   let index: Map<string, Set<string>> | undefined;
