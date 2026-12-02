@@ -290,6 +290,9 @@ export function openAndUpgrade(input: {
     // the ops, or the transaction's own error when a request fails later,
     // such as a marker `put` hitting a quota or constraint error.
     let upgradeError: unknown;
+    // Set when the blocked timeout gave up. The request stays queued and cannot be cancelled, so
+    // it must not run its upgrade once it is unblocked: its caller has already seen a failure.
+    let abandoned = false;
 
     request.onupgradeneeded = (event) => {
       const target = event.target as IDBOpenDBRequest;
@@ -299,6 +302,13 @@ export function openAndUpgrade(input: {
         reject(new Error("IDB: upgradeneeded fired with null version-change transaction"));
         return;
       }
+      if (abandoned) {
+        tx.abort();
+        return;
+      }
+      // The open is no longer blocked. An upgrade can run longer than the blocked timeout, and the
+      // timer must not reject an upgrade that is running and will commit.
+      clearBlocked();
       tx.addEventListener("abort", () => {
         upgradeError ??= tx.error ?? undefined;
       });
@@ -384,6 +394,7 @@ export function openAndUpgrade(input: {
           "If you have the app open in another tab, close it to proceed."
       );
       blockedTimer = setTimeout(() => {
+        abandoned = true;
         reject(
           new Error(
             `IDB: migration of "${input.dbName}" is blocked — another connection is open at an older ` +
