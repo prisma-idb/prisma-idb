@@ -114,10 +114,31 @@ describe("first-use marker check on a plain client", () => {
       expect(warn).not.toHaveBeenCalled();
 
       await migrateTo(name, 2, "newer-contract");
-      await expect(client.orm["users"]!.all().toArray()).rejects.toThrow(/contract markers changed/);
+      await expect(client.orm["users"]!.all().toArray()).rejects.toThrow(/contract markers changed or can't be read/);
       expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
         expect.stringContaining("CONTRACT.MARKER_UNREADABLE"),
       ]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("fails the query with the deletion error, and logs no warning, when the database is deleted", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const name = `marker-warning-${++dbCounter}`;
+    await migrateTo(name, 1, contract.storage.storageHash);
+    const client = createIdbClient({ contract, dbName: name });
+    try {
+      await client.orm["users"]!.all().toArray();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      await expect(client.orm["users"]!.all().toArray()).rejects.toThrow(
+        /was deleted while the driver was disconnected/
+      );
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       await client.close();
     }
