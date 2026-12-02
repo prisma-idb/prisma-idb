@@ -1,12 +1,12 @@
 # ADR 002: Schema changes and the marker commit in one transaction
 
 - **Status:** Accepted
-- **Date:** 2026-05-24, revised 2026-09-26
+- **Date:** 2026-05-24, revised 2026-12-02
 - **Area:** Migrations
 
 ## Summary
 
-A migration applies its schema changes and writes its marker in the same IndexedDB transaction: the version-change transaction that runs `upgradeneeded`. Either both commit or neither does. The database can never have a new schema with an old marker.
+A migration applies its schema changes and writes its marker in the same IndexedDB transaction: the version-change transaction that runs `upgradeneeded`. Either both commit or neither does. The database can never have a new schema with an old marker. An upgrade that is blocked by another connection never runs after its caller gave up, and a runtime connection that another upgrade closed reconnects only if the markers it verified are unchanged.
 
 ## Context
 
@@ -58,16 +58,23 @@ An upgrade waits while another connection to the database is open at the old ver
 
 ### Another connection upgrades the database
 
-When another connection, in this tab or another one, upgrades the database, IndexedDB fires `versionchange` on every other open connection. That includes the runtime connection of a client opened a moment earlier. The runtime driver closes its connection so the upgrade can run, and opens a new one on its next query or transaction, if the contract markers it last verified are unchanged.
+When another connection, in this tab or another one, upgrades the database, IndexedDB fires `versionchange` on every other open connection. That includes the runtime connection of a client opened a moment earlier. The runtime driver closes its connection so the upgrade can run. It opens a new connection on its next query or transaction, if the contract markers it last verified are unchanged.
 
-| What happened while the driver was disconnected              | The driver                                                                                             |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| Every verified space kept its marker, or a space was added   | Reconnects at the upgraded version                                                                     |
-| A verified space's marker changed, or a marker can't be read | Rejects with `contract markers changed. Create a client with the current contract.` and stays rejected |
-| The database was deleted                                     | Rejects with `was deleted while the driver was disconnected`, and doesn't recreate an empty database   |
-| The caller closed the driver                                 | Stays closed                                                                                           |
+The driver reads the markers before the old connection closes and compares them with the markers it finds on the new connection. The check keeps a client built from an old contract from running against a schema that another build has already migrated.
 
-The marker check keeps a client built from an old contract from running against a schema that another build has already migrated.
+| What happened while the driver was disconnected                             | The driver                                                                                                               |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Every verified space kept its marker, or a space other than `app` was added | Reconnects at the upgraded version                                                                                       |
+| A verified space's marker changed                                           | Rejects with `contract markers changed or can't be read. Create a client with the current contract.`, and stays rejected |
+| The `app` marker appeared, or a marker can't be read                        | Rejects with the same error, and stays rejected                                                                          |
+| Another upgrade interrupted the check                                       | Waits for the next connection, and compares against the markers of the last verified connection                          |
+| The database was deleted, while connected or while the driver reconnected   | Rejects with `was deleted while the driver was disconnected` on every later use, and doesn't recreate an empty database  |
+| The caller closed the driver, including during the check                    | Stays closed                                                                                                             |
+| The new connection failed to open for an ordinary IndexedDB reason          | Rejects that use, and tries to reconnect on the next one                                                                 |
+
+**A refusal is final.** A marker mismatch, an unreadable marker, a deletion and a close are not retried. Create a new client.
+
+**The empty-database guard relies on the engine.** To avoid recreating a deleted database, the reconnecting open aborts if it triggers `upgradeneeded`. That works because an engine discards a new database whose first upgrade never committed. The tests cover this with `fake-indexeddb`. Real browsers haven't been checked separately.
 
 ### Schema operations still skip work that's already done
 
