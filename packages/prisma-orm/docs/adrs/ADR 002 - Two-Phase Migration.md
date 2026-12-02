@@ -78,9 +78,20 @@ The driver reads the markers when a connection opens and compares them with the 
 
 **The empty-database guard relies on the engine.** To avoid recreating a deleted database, the reconnecting open aborts if it triggers `upgradeneeded`. That works because an engine discards a new database whose first upgrade never committed. Chromium 159, Firefox 159 and WebKit 27.2 all do: after the aborted open, the database no longer exists and a later open creates it fresh at version 1. The unit tests use `fake-indexeddb`.
 
-### First-use marker check (added 2026-11-24)
+### First-use marker check
 
-The runtime reads the `"app"` marker once, before its first query or transaction, and again before the first use of each connection the driver opens after a newer version closed the previous one. The check runs while the query is lowered, before middleware can answer it from a cache. It logs `CONTRACT.MARKER_MISSING` or `CONTRACT.MARKER_MISMATCH` with `console.warn` when it is absent or names another contract. Queries still run. Prisma 8's SQL runtime does the same check but drops the warning unless the caller passes a `log` sink. This runtime logs by default, because a missing marker in a browser app is usually a setup mistake. `verifyMarker: false` skips the check. Only the `"app"` marker is read: the runtime holds the application contract, and extension spaces such as the sync stores have their own marker rows with their own hashes.
+The runtime reads the `"app"` marker before its first query or transaction, and again before the first use of each connection the driver opens after a newer version closed the previous one. It logs a warning with `console.warn` and runs the operation anyway.
+
+| Marker                           | Log code                     |
+| -------------------------------- | ---------------------------- |
+| Absent                           | `CONTRACT.MARKER_MISSING`    |
+| Names another contract           | `CONTRACT.MARKER_MISMATCH`   |
+| Unreadable, or has no valid hash | `CONTRACT.MARKER_UNREADABLE` |
+
+- **Before middleware.** The check runs while the query is lowered, so a middleware that answers from a cache can't skip it.
+- **Logged by default.** Prisma 8's SQL runtime does the same check but drops the warning unless the caller passes a `log` sink. This runtime logs by default, because a missing marker in a browser app is usually a setup mistake.
+- **App marker only.** The runtime holds the application contract. Extension spaces, such as the sync stores, have their own marker rows with their own hashes.
+- **Opt out.** `verifyMarker: false` skips the check.
 
 ### Schema operations still skip work that's already done
 

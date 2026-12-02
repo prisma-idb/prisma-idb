@@ -46,12 +46,12 @@ export interface IdbRuntimeOptions {
    */
   readonly ctx?: ActivityContextFields;
   /**
-   * When to compare the database's contract marker with `contract`, as Prisma 8's
-   * SQL runtime does. `"onFirstUse"`, the default, reads the marker before
-   * the first query or transaction, and again after a newer version reopened the connection, and warns with `CONTRACT.MARKER_MISSING` or
-   * `CONTRACT.MARKER_MISMATCH`, or `CONTRACT.MARKER_UNREADABLE` when the read fails. The check never
-   * blocks the query. `false` skips it. The marker compared is the one for the contract's own
-   * space (`"app"`); the marker rows of extension spaces are not read.
+   * When to compare the database's contract marker with `contract`, as Prisma 8's SQL runtime
+   * does. `"onFirstUse"`, the default, reads the marker before the first query or transaction,
+   * and again after the driver reconnects. It warns with `CONTRACT.MARKER_MISSING` or
+   * `CONTRACT.MARKER_MISMATCH`, or with `CONTRACT.MARKER_UNREADABLE` when the read fails. The
+   * check never blocks the query. `false` skips it. The check reads the marker of the
+   * contract's own space (`"app"`), not the marker rows of extension spaces.
    */
   readonly verifyMarker?: "onFirstUse" | false;
 }
