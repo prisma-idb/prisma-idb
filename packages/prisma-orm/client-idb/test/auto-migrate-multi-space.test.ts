@@ -530,17 +530,18 @@ describe("auto-migrate combined multi-space apply", () => {
   });
 
   it("rejects two spaces whose pending migrations both use a store that neither contract declares", async () => {
-    const withArchive = (store: string) =>
+    // Each version keeps its store's model name: a model name change on an existing store needs `--rename`.
+    const withArchive = (store: string, model: string) =>
       defineContract({
         family: idbFamilyPack,
         target: idbTargetPack,
         models: {
-          Owner: { store, key: "id", fields: { id: "String" } },
+          [model]: { store, key: "id", fields: { id: "String" } },
           Archive: { store: "archive", key: "id", fields: { id: "String" } },
         },
       });
-    const appWithArchive = withArchive("users");
-    const extensionWithArchive = withArchive("_other_ext_widgets");
+    const appWithArchive = withArchive("users", "User");
+    const extensionWithArchive = withArchive("_other_ext_widgets", "Widget");
 
     await expect(
       createAutoMigratingIdbClient({
