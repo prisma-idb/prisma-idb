@@ -1,9 +1,7 @@
 /**
- * Whether a plan key is a range rather than a single key. Duck-typed, since a
- * realm with an injected IndexedDB, such as fake-indexeddb outside a browser,
- * has no global `IDBKeyRange` for `instanceof`. A valid single key can be an
- * array, a date or binary data, and any of those can carry extra properties,
- * so they never count as ranges.
+ * Check for range bounds and flags so injected ranges work without a global
+ * `IDBKeyRange`. Skip arrays, buffer views and instances of the current
+ * realm's `Date` and `ArrayBuffer` constructors.
  */
 export function isKeyRange(value: unknown): value is IDBKeyRange {
   return (

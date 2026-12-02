@@ -2,4 +2,7 @@
 "@prisma-idb/sync-extension-idb": patch
 ---
 
-A pulled delete that cascades no longer halts the pull in a realm without a global `IDBKeyRange`, such as one using fake-indexeddb's `IDBKeyRange` through the `keyRange` option. Tracked deletes in that realm no longer fail either. The sync extension recognizes key ranges by shape instead of with `instanceof IDBKeyRange`, and never takes an array, date or binary key for a range.
+Sync now recognizes injected key ranges even when the environment has no global `IDBKeyRange`.
+
+- **Affected operations.** The check applies to pulled cascades, tracked deletes and foreign-key reads before tracked updates.
+- **Single keys.** Arrays and buffer views remain single keys even when they carry range-like properties. The same applies to `Date` and `ArrayBuffer` instances from the current realm.
