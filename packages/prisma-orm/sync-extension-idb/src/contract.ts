@@ -28,8 +28,7 @@ export const syncContract = defineContract({
         byCreatedAt: { keyPath: "createdAt", unique: false },
       },
     },
-    // The outbox's push order. IndexedDB's key generator assigns `seq`, so the
-    // order survives reloads and doesn't depend on the clock or the tab.
+    // IndexedDB assigns the push sequence across reloads, tabs and clock changes.
     OutboxOrder: {
       store: "_idb_sync_outbox_order",
       key: "seq",

@@ -279,9 +279,8 @@ export function createSyncIdbClient<TContract extends IdbContract>(
 }
 
 /**
- * Makes a missing sync store fail with an error that says why. `createSyncIdbClient` doesn't migrate,
- * so an app that applies migrations itself and skipped one of the sync extension's gets IndexedDB's
- * bare `NotFoundError` from every tracked write and push. The newest store is the likeliest one missing.
+ * Explains how to apply the sync migration when an operation needs the missing order store.
+ * Check the store names because IndexedDB may omit the store name from its error.
  */
 function explainMissingSyncStores(driver: ReturnType<ReturnType<typeof createIDBRuntimeDriver>["create"]>): void {
   const explain = async (error: unknown, needsOrderStore: boolean): Promise<unknown> => {

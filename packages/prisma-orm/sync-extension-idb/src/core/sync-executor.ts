@@ -77,11 +77,9 @@ function isMutationAst(ast: IdbQueryAst): ast is MutationAst {
 // ── Outbox record builders ────────────────────────────────────────────────────
 
 /**
- * Push order comes from `_idb_sync_outbox_order`, not from `createdAt` (see
- * `outboxOpsFor`). `createdAt` orders only events queued before that store
- * existed, and decides which acknowledged events pruning keeps. It still
- * increases strictly within a page load, so events of one cascade or batch,
- * written in the same millisecond, keep distinct times.
+ * Keep timestamps distinct within a page load, even for writes in the same
+ * millisecond. Pruning uses `createdAt` to keep the newest acknowledged
+ * events. Pushes use the order store and sort unnumbered events by `createdAt`.
  */
 let lastOutboxTimestampMs = 0;
 /** Advances the session’s outbox timestamp so dependent writes retain their order. */

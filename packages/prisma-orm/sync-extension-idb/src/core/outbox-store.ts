@@ -22,11 +22,10 @@ export type { OutboxEvent };
 export const OUTBOX_STORE = "_idb_sync_outbox";
 
 /**
- * The push order of outbox events: `{ seq, eventId }` rows whose `seq` comes
- * from IndexedDB's key generator. Each row is added in the transaction that
- * adds its event, so `seq` order is commit order, across reloads, clocks and tabs. One worker
- * pushes in that order, one cycle at a time; workers in different tabs do not
- * coordinate their push cycles.
+ * Records the push order as `{ seq, eventId }` rows. IndexedDB assigns `seq`
+ * in the transaction that queues the event, so it follows commit order
+ * across reloads, tabs and clock changes. Each worker pushes in this order
+ * and runs one cycle at a time. Workers in separate tabs can push concurrently.
  */
 export const OUTBOX_ORDER_STORE = "_idb_sync_outbox_order";
 
@@ -75,10 +74,8 @@ function isInBackoff(event: OutboxEvent, backoff: RetryBackoff, now: Date): bool
 }
 
 /**
- * Every unsynced, retryable outbox event in push order: the order store's
- * sequence number ascending, which is the order the writes committed in.
- * Events with no order row (queued before the order store existed) go first,
- * and ties break on `createdAt` ascending.
+ * Reads unsynced, retryable events in sequence order. Events without an
+ * order row go first, sorted by `createdAt`.
  *
  * Filters `synced`/`retryable` in-memory over a full store scan — `boolean`
  * is not a valid IndexedDB key type (still an open spec proposal:
@@ -92,8 +89,7 @@ async function readPendingEvents(scope: IdbTransactionScope): Promise<OutboxEven
   const seqs = new Map(
     (await scanStore<OutboxOrderRow>(scope, OUTBOX_ORDER_STORE)).map((row) => [row.eventId, row.seq])
   );
-  // An event queued before the order store existed has no `seq`. It was queued
-  // before every event that has one, so it goes first, in `createdAt` order.
+  // Events queued before the migration sort ahead of numbered events.
   const seqOf = (event: OutboxEvent) => seqs.get(event.id) ?? -Infinity;
   return (
     (await scanStore(scope, OUTBOX_STORE))
@@ -107,7 +103,7 @@ async function readPendingEvents(scope: IdbTransactionScope): Promise<OutboxEven
 }
 
 /**
- * Fetch the next batch of events to push: pending events in push order (see {@link readPendingEvents}).
+ * Fetch the next batch of pending events in push order.
  *
  * With `backoff`, the batch stops at the first event still waiting out its
  * retry delay. A later event never overtakes an earlier one, because it may
@@ -171,8 +167,8 @@ export async function getOldestPendingEvent<TContract extends IdbContract>(
 
 /**
  * Keep the newest 100 acknowledged events; failed and unsent events remain for retry or recovery.
- * Order rows are needed only while an event can still be pushed, so rows of
- * acknowledged or deleted events go. Needs {@link OUTBOX_STORE} and {@link OUTBOX_ORDER_STORE}.
+ * Remove order rows for acknowledged or deleted events. The transaction needs
+ * both {@link OUTBOX_STORE} and {@link OUTBOX_ORDER_STORE}.
  */
 export async function pruneSyncedEvents(scope: IdbTransactionScope): Promise<void> {
   const events = await scanStore<OutboxEvent>(scope, OUTBOX_STORE);
