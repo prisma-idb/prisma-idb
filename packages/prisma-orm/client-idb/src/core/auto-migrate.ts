@@ -228,6 +228,16 @@ async function applyPendingMigrations(input: Parameters<typeof autoMigrate>[0], 
     },
   } as IDBFactory;
   try {
+    // The app space's ops sit at `[appStart, appStart + appOps.length)` in the combined list.
+    let appStart = 0;
+    let appOps: readonly IdbDdlOp[] = [];
+    for (const space of orderedPending) {
+      if (space.spaceId === APP_SPACE_ID) {
+        appOps = space.ops;
+        break;
+      }
+      appStart += space.ops.length;
+    }
     await openAndUpgrade({
       factory: trackingFactory,
       dbName,
@@ -237,7 +247,8 @@ async function applyPendingMigrations(input: Parameters<typeof autoMigrate>[0], 
       onTransformRecords: createTransformRecordsCallback(
         input.contractSpace.contractJson,
         input.extensions ?? [],
-        orderedPending.find((space) => space.spaceId === APP_SPACE_ID)?.ops ?? []
+        appOps,
+        appStart
       ),
     });
   } catch (error) {
@@ -255,10 +266,12 @@ async function applyPendingMigrations(input: Parameters<typeof autoMigrate>[0], 
 function createTransformRecordsCallback(
   contract: Contract,
   extensions: ReadonlyArray<IdbExtensionSpace>,
-  appOps: readonly IdbDdlOp[]
+  appOps: readonly IdbDdlOp[],
+  appStart: number
 ) {
   const hooks = extensions.flatMap((extension) => (extension.onTransformRecords ? [extension.onTransformRecords] : []));
-  const modelByOp = new Map<TransformRecordsOp, string>();
+  // Keyed by position in the combined op list: the upgrade hands the callback a copy of each op.
+  const modelByIndex = new Map<number, string>();
   if (hooks.length > 0) {
     const modelByStore = new Map(
       Object.keys(domainModelsAtDefaultNamespace(contract.domain)).map((model) => [
@@ -275,13 +288,13 @@ function createTransformRecordsCallback(
       }
       if (op.kind !== "transformRecords") continue;
       const model = op.renameModel?.to ?? modelByStore.get(op.storeName);
-      if (model !== undefined) modelByOp.set(op, model);
+      if (model !== undefined) modelByIndex.set(appStart + index, model);
       const source = op.renameModel?.from;
       if (typeof source === "string") modelByStore.set(op.storeName, source);
     }
   }
-  return (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void): void => {
-    const modelName = modelByOp.get(op);
+  return (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void, opIndex: number): void => {
+    const modelName = modelByIndex.get(opIndex);
     if (modelName === undefined) {
       onDone();
       return;

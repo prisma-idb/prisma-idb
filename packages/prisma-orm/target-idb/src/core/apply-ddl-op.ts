@@ -273,8 +273,14 @@ export function openAndUpgrade(input: {
    * Runs after a `transformRecords` op rewrites its store, in the same transaction, so a
    * failure rolls back both. Do not `await`; chain through IDB events. Call `onDone()` once
    * to continue, or `onDone(error)` to abort the upgrade and reject with `error`.
+   * `op` is a copy of the operation, so identify it by `opIndex`, its position in `ops`.
    */
-  readonly onTransformRecords?: (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void) => void;
+  readonly onTransformRecords?: (
+    tx: IDBTransaction,
+    op: TransformRecordsOp,
+    onDone: (error?: unknown) => void,
+    opIndex: number
+  ) => void;
 }): Promise<number> {
   return new Promise((resolve, reject) => {
     const ops = input.ops.map((op) => (op.kind === "transformRecords" ? snapshotRecordTransform(op) : op));
@@ -364,7 +370,7 @@ export function openAndUpgrade(input: {
         };
         if (op.kind === "transformRecords" && input.onTransformRecords) {
           try {
-            input.onTransformRecords(tx, op, onDone);
+            input.onTransformRecords(tx, op, onDone, index);
           } catch (error) {
             onDone(error);
           }
