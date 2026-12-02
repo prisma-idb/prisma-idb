@@ -1235,28 +1235,21 @@ async function writeReferentialUpdate(
 }
 
 /**
- * Updates one row and enforces the `onUpdate` actions declared on its child
- * relations. Only relations whose `localFields` are both present in `patch`
- * and differ from `oldRow`'s current value are enforced — a patch that sets a
- * field to its existing value, or never touches a locally-referenced field,
- * is a no-op here. Children are matched against `oldRow`'s pre-change values.
+ * Updates one row and runs the `onUpdate` actions of its child relations.
+ * A relation is enforced only when `patch` changes one of its local fields from
+ * `oldRow`'s value, and children are matched against `oldRow`'s pre-change values.
  *
- * Every Restrict and uniqueness check runs before the row is written, so a
- * Restrict sees the children as they were before any of this row's actions
- * ran, even when a Cascade on another relation would rewrite them. The row
- * is then written before any child, so the writes land in the order a SQL
- * database applies them: a parent's new key exists before a child is pointed
- * at it. A sync outbox records events in write order, and the server applies
- * them one at a time, so a child written first would reference a key the
- * server doesn't have yet.
+ * - **Order:** every Restrict and uniqueness check runs first, so a Restrict
+ *   sees the children as they were before any action ran. The row is then
+ *   written, and only after that its children. A sync server applies pushed
+ *   events one at a time, so a parent's new key must exist before a child
+ *   points at it.
+ * - **Cycles:** active actions are tracked by row and relation, so recursive
+ *   actions stop where they started.
+ * - **`via`:** when this writes a child, `via` names the triggering action in a Restrict error.
+ * - **Compound relations:** a child is matched against the full pre-change tuple.
  *
- * Track active actions by row and relation so recursive `onUpdate` actions stop at cycles.
- * For a child write, `via` identifies its triggering action in a Restrict error.
- *
- * Compound relations use values from the same `oldRow`/`patch`, so every
- * child is matched against the full pre-change tuple.
- *
- * Returns the row as stored once every action has run; an action can rewrite
+ * Returns the row as stored once every action has run. An action can rewrite
  * the row itself when a relation cycles back to it.
  */
 export async function updateRowWithReferentialActions(
