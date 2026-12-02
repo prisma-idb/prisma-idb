@@ -16,6 +16,17 @@ A raw closure without a corresponding structured identity gets a fresh nonce on 
 
 Middleware that populates a cache in a later hook should compute the hash once per operation and retain it in `ctx.state(key)`, which holds one object per statement. Custom context overrides supply their own `contentHash` implementation and must preserve these correctness guarantees.
 
+## Middleware inside transactions
+
+Statements inside a transaction, from `db.transaction()` or from a nested, cascading or foreign-key-checked write, run as activities beneath a transaction activity with `ctx.scope === "transaction"`.
+
+- **Not awaited.** The `activityStarted`, `beforeEncode`, `onRow` and `activityEnded` hooks are called but not awaited, because IndexedDB commits a transaction that waits. An `async` `beforeEncode` logs one `IDB.MIDDLEWARE_ASYNC_IN_TRANSACTION` warning per middleware and client.
+- **Blocking a statement.** A synchronous throw from `activityStarted` or `beforeEncode` blocks the statement and aborts the transaction, as a failed statement does.
+- **Other hook errors.** They are logged to `ctx.log` as `{ event, middleware, error }` and never fail the statement or the transaction, because the statement has already run, or IndexedDB has already committed or aborted. An error from the transaction's own `activityStarted` rejects before IndexedDB opens the transaction.
+- **Rows and intercepts.** `onRow` runs only for statements that return rows. `intercept` hooks are not consulted, so a cache never serves a read inside a transaction.
+- **Finalization.** When the transaction completes or aborts, each statement and then the transaction get `activityFinalized` with `committed`, `rolled-back` or `unknown`, and `commit()` settles after those hooks.
+- **Default logger.** When you don't pass `ctx` to `createIdbRuntime`, the logger writes `warn` and `error` to the console and drops `info`.
+
 ## License
 
 MIT
