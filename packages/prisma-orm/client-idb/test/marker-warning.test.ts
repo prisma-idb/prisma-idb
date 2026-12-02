@@ -103,4 +103,23 @@ describe("first-use marker check on a plain client", () => {
       await client.close();
     }
   });
+
+  it("fails the query with the driver's error, and warns, when another upgrade changed the contract marker", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const name = `marker-warning-${++dbCounter}`;
+    await migrateTo(name, 1, contract.storage.storageHash);
+    const client = createIdbClient({ contract, dbName: name });
+    try {
+      await client.orm["users"]!.all().toArray();
+      expect(warn).not.toHaveBeenCalled();
+
+      await migrateTo(name, 2, "newer-contract");
+      await expect(client.orm["users"]!.all().toArray()).rejects.toThrow(/contract markers changed/);
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringContaining("CONTRACT.MARKER_UNREADABLE"),
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
 });
