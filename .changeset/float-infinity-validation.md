@@ -2,4 +2,4 @@
 "@prisma-idb/sync-server": minor
 ---
 
-Sync validation allows both infinities in Float keys, records and list elements and rejects NaN.
+Sync validation accepts `Infinity` and `-Infinity` in `Float` keys, records and list elements, and rejects `NaN`.
