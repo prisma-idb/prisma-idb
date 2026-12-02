@@ -4,7 +4,7 @@
 
 PSL `@ignore` and `@@ignore` hide declarations from the IndexedDB client in every projection.
 
-- **Scalars.** An `@ignore` scalar leaves the contract. A key, index, or relation that needs it fails with `IDB_IGNORED_FIELD_REFERENCED`, including a hidden relation.
+- **Scalars.** An `@ignore` scalar leaves the contract. A key, index, or relation that needs it fails with `IDB_IGNORED_FIELD_REFERENCED`, including a hidden relation. The same `Int`, `Float`, and `Decimal` literal default checks apply to ignored and excluded declarations.
 - **Models.** An `@@ignore` model has no client accessor. Its store and indexes stay, and it still needs `@id` or `@@id` (`IDB_MISSING_ID`).
 - **Relations.** Hidden relations still enforce their foreign keys and referential actions. Ignoring an owner also hides its matching backrelation. Ignoring only a backrelation leaves the owner accessible.
 - **Migration.** Changing only the visibility of a stored model or relation leaves its store unchanged and plans no migration operation.
