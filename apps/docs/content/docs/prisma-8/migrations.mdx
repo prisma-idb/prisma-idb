@@ -95,10 +95,12 @@ Each package records the contract hash it starts from and the one it ends at, so
 
 A migration can record the invariants it provides, such as a data fix. A contract space's head can list invariants it requires. When the browser opens the database, it applies the shortest path from the database's marker to the head whose migrations provide every required invariant the marker doesn't record yet. The marker then records the provided invariants, next to the ones it already had.
 
-Most apps never use this. The IndexedDB tools set no `invariantId` themselves, so `migration plan` and the sync extension's migrations record no invariants and require none. It matters for a contract space you build in code, such as an extension's:
+How you declare provided invariants depends on how you build the package:
 
-- **A migration provides an invariant** when one of its operations has an `invariantId`. The toolchain writes the sorted ids to `providedInvariants` in `migration.json` when it generates a package. Don't edit `providedInvariants` by hand: it is part of the package hash, so the browser rejects the edit.
-- **The head requires an invariant** when you list it in the space's `headRef.invariants`. `migration contract-space` takes the head's invariants from the newest package's `providedInvariants`, so it requires exactly what that package provides.
+- **Packages emitted by the toolchain.** The toolchain derives `providedInvariants` in `migration.json` from operation `invariantId` values. The planner sets no IDs, so add them to operations in `migration.ts` and regenerate the package if you need to provide invariants. Editing that list by hand invalidates the package hash.
+- **Packages built in code.** Set `metadata.providedInvariants` directly; the browser reads this list without requiring operation IDs. Include that metadata when computing the package hash.
+
+To require an invariant at the head, list it in the space's `headRef.invariants`. `migration contract-space` takes the head's invariants from the newest package's `providedInvariants`, so it requires exactly what that package provides.
 
 These cases follow from the rule:
 
