@@ -2,11 +2,8 @@
 "@prisma-idb/family-idb": patch
 ---
 
-Breaking: schema authoring reports `IDB_INVALID_RELATION` for these declarations in PSL and TypeScript.
+Breaking: PSL and TypeScript authoring now report `IDB_INVALID_RELATION` for a to-one relation or `SetNull` action that contradicts its foreign-key fields.
 
-- A to-one relation on the foreign-key side whose nullability disagrees with its fields. Declare the relation optional when any foreign-key field is optional. Declare it required when every foreign-key field is required.
-- `onDelete: SetNull` or `onUpdate: SetNull` on a foreign key with a required field. Make every foreign-key field and the owning relation optional to keep `SetNull`. To keep the foreign key required, choose another action, such as `Restrict`.
-
-For a TypeScript one-to-one relation on a non-primary unique key, declare `N:1` on the model that holds the foreign key and a reciprocal `1:1` on the referenced model. Declare each referential action on either side of the pair. The client applies the action to the foreign-key fields, and authoring uses those fields when validating `SetNull`.
-
-This ships as a patch because the packages are pre-1.0.
+- A to-one relation on the foreign-key side must be optional when any foreign-key field is optional, and required when every foreign-key field is required.
+- `onDelete: SetNull` or `onUpdate: SetNull` fails when a foreign-key field is required. Make every foreign-key field and the relation optional, or choose another action such as `Restrict`.
+- In TypeScript, declare a one-to-one on a non-primary unique key as `N:1` on the model that holds the foreign key and a reciprocal `1:1` on the referenced model. Either side of the pair can declare the referential actions, which apply to the foreign-key fields.
