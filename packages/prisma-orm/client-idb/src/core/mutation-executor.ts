@@ -242,8 +242,8 @@ function collectStoreNames(
   for (const { relation } of parsed.relationMutations) {
     stores.add(relation.relatedStoreName);
     for (const store of fkParentStoreNames(contract, relation.relatedModelName)) stores.add(store);
-    // A connect or disconnect of children writes their foreign key and their
-    // `onUpdate` defaults, whose referential actions may reach further stores.
+    // Connecting or disconnecting children writes their foreign keys and `onUpdate` defaults.
+    // Referenced values changed by those writes may require actions in other stores.
     if (!isDeclaredChildRelation(contract, modelName, relation)) continue;
     const childPatch = applyUpdateDefaults(
       contract.execution?.mutations.defaults,
@@ -813,10 +813,8 @@ function enforcedAction(declared: IdbReferentialAction | undefined): EnforcedRef
 }
 
 /**
- * A reference from child rows to `modelName`, seen from the parent, with the
- * actions enforced when a parent row is deleted or its referenced fields change.
- * `localFields` are the parent's referenced fields; `targetFields` are the
- * child's foreign key.
+ * A child reference and the actions to enforce when the parent changes.
+ * `localFields` are the parent's referenced fields. `targetFields` are the child's foreign key.
  */
 interface ChildEnforcementEdge extends RelationDefinition {
   readonly onDelete: EnforcedReferentialAction;
@@ -828,11 +826,9 @@ interface ChildEnforcementEdge extends RelationDefinition {
 const childEdgesCache = new WeakMap<object, Map<string, ChildEnforcementEdge[]>>();
 
 /**
- * Every reference to `modelName` whose actions a delete or key change must
- * enforce. The edges come from each model's foreign keys (`N:1` relations), so
- * a reference is enforced whether or not `modelName` declares the inverse
- * relation. Parent-side relations that no foreign key covers, such as a
- * shared-primary-key `1:1`, are enforced from their own declaration.
+ * Returns the child references to enforce when a parent is deleted or a referenced value changes.
+ * This includes many-to-one foreign keys without a declared inverse and parent-side
+ * relations such as a shared-primary-key one-to-one relation.
  */
 function getChildEnforcementEdges(contract: IdbContract, modelName: string): ChildEnforcementEdge[] {
   let perContract = childEdgesCache.get(contract);
@@ -1602,9 +1598,8 @@ async function executeScalarUpdates(
 // ── Delete referential action enforcement ─────────────────────────────────────
 
 /**
- * Returns true if any model references `modelName`, through a foreign key or
- * a parent-side relation. Every such reference has an `onDelete` action to
- * enforce: `noAction` behaves like `restrict`, which is also the default.
+ * Returns true if any enforced child relation references `modelName`.
+ * Both `noAction` and an omitted `onDelete` use `restrict`.
  */
 export function hasEnforceableChildRelations(contract: IdbContract, modelName: string): boolean {
   return getChildEnforcementEdges(contract, modelName).length > 0;
