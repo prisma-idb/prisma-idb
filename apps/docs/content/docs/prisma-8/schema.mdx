@@ -39,6 +39,7 @@ The scalar type determines the JavaScript value and eligibility for keys and ind
 - **Lists.** A list field cannot be part of a key or index. See the [scalar-list reference](/docs/prisma-8/scalar-list-reference) for list types and defaults.
 - **Dates and bytes.** The client compares and sorts `DateTime` by timestamp and `Bytes` byte by byte.
 - **Decimals.** The client stores the supplied text and compares by numeric value. See [Decimal values](#decimal-values).
+- **Floats.** A `Float` accepts `Infinity` and `-Infinity` and rejects `NaN`. A `Float` default must be finite.
 
 ### JSON values
 
