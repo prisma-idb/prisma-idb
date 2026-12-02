@@ -17,8 +17,11 @@ An infinity behaves like any other number in IndexedDB. It is a valid key, so an
 ## Consequences
 
 - Creates and updates accept `±Infinity` in a `Float`, including list elements. `NaN` fails with `IdbRecordValidationError`. An `Int` stays finite.
-- With infinite operands, `sum` and `avg` return an infinity of the same sign or `NaN` when both signs appear. This matches PostgreSQL when neither engine overflows on finite inputs before processing an infinity. `min` and `max` order infinities at the extremes. IndexedDB sums finite operands in JavaScript and checks intermediate totals for overflow. PostgreSQL can also overflow during `avg` in its variance accumulator. For example, averaging `[Number.MAX_VALUE, 1, Infinity]` returns `Infinity` in IndexedDB and overflows in PostgreSQL.
-- The sync wire writes an infinity as text, and the SQL adapter reads it back into a PostgreSQL float column. Upgrade all pulling clients before writing infinities to synced fields. Older clients reject the rows and advance their cursors past them, even though the storage hash matches. A pushed `NaN` fails validation on the server. A `NaN` written to PostgreSQL by other code reaches the client as `NaN` and fails validation there, so that pull is reported as invalid.
+- **Aggregates.** With infinite operands, `sum` and `avg` return an infinity of the same sign, or `NaN` when both signs appear. `min` and `max` order infinities at the extremes.
+  - This matches PostgreSQL when neither engine overflows on finite inputs before processing an infinity. IndexedDB sums finite operands in JavaScript and checks intermediate totals for overflow. PostgreSQL can also overflow during `avg` in its variance accumulator.
+  - Averaging `[Number.MAX_VALUE, 1, Infinity]` returns `Infinity` in IndexedDB and overflows in PostgreSQL.
+- **Sync wire.** The wire writes an infinity as text, and the SQL adapter reads it back into a PostgreSQL float column. A pushed `NaN` fails validation on the server. A `NaN` written to PostgreSQL by other code reaches the client as `NaN` and fails validation there, so that pull is reported as invalid.
+- **Upgrade order.** Upgrade all pulling clients before you write infinities to synced fields. Older clients reject the rows and advance their cursors past them, even though the storage hash matches.
 - A non-finite `Float` default is refused at `contract emit`, and `setLiteral` and `defaultIfMissing` throw on one. A contract and a migration package are stored as JSON, which has no number for an infinity, so the value used to become `null`.
 
 ## Alternatives considered
@@ -29,5 +32,7 @@ An infinity behaves like any other number in IndexedDB. It is a valid key, so an
 
 ## Notes
 
-- **2026-11-24:** On the sync wire a `Float` is a finite JSON number or exactly the text `NaN`, `Infinity` or `-Infinity`. The server decodes through the same float codec the client uses. The server refuses numeric strings such as `"5"` and JSON number literals that overflow during parsing. A `NaN` that decodes is then refused by validation, as in the decision above. Aggregates over a `Float` also refuse a stored `NaN` with a `TypeError`.
-- **2026-11-24:** The sync version-metadata id of a row with a `Float` key writes `Infinity` and `-Infinity` as that text, so the two keys stay apart and a pull finds the local record. Update operations are `set` and the list operations only; there is no `increment` or `multiply`. If one is added, a result that overflows from finite operands should be refused, as PostgreSQL raises "value out of range", while an infinite operand propagates.
+- **2026-11-24, wire form:** On the sync wire a `Float` is a finite JSON number or exactly the text `NaN`, `Infinity` or `-Infinity`. The server decodes through the same float codec the client uses. A `NaN` that decodes is then refused by validation, as in the decision above.
+- **2026-11-24, refused input:** The server refuses numeric strings such as `"5"` and JSON number literals that overflow during parsing. Aggregates over a `Float` also refuse a stored `NaN` with a `TypeError`.
+- **2026-11-24, version metadata:** The sync version-metadata ID of a row with a `Float` key writes `Infinity` and `-Infinity` as that text, so the two keys stay apart and a pull finds the local record.
+- **2026-11-24, update operations:** Update operations are `set` and the list operations only; there is no `increment` or `multiply`. If one is added, it should refuse a result that overflows from finite operands, as PostgreSQL raises "value out of range", while an infinite operand propagates.
