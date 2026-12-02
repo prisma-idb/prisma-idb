@@ -47,11 +47,19 @@ PSL uses a model name with its first letter lowercased as the default store name
 
 Both `onDelete` and `onUpdate` default to `Restrict` in PSL and `"restrict"` in TypeScript. The other actions are `SetDefault` / `"setDefault"` and `NoAction` / `"noAction"`. `NoAction` behaves like `Restrict`.
 
-TypeScript uses `"1:N"` for a backrelation and `"1:1"` or `"N:1"` for a to-one relation. For a backrelation, `on.local` names the parent key and `on.target` names the child's foreign key. On the side that holds the foreign key, a to-one relation is optional exactly when one of its local fields is nullable. `nullable` defaults to that, and an explicit value must agree. Any other `"1:1"`, such as the referenced side of a one-to-one, defaults to optional and can't be required, because nothing in storage guarantees that the related row exists. This matches upstream Prisma.
+TypeScript uses `"1:N"` for a backrelation and `"1:1"` or `"N:1"` for a to-one relation. For a backrelation, `on.local` names the parent key and `on.target` names the child's foreign key.
 
-For a one-to-one relation on a non-primary unique key, declare `"N:1"` on the model that holds the foreign key and `"1:1"` on the referenced model, with reversed join fields. Put a unique index on the foreign key to enforce one-to-one cardinality. You can put each referential action on either side of the pair. `setNull` requires every foreign-key field to be optional.
+A to-one relation's `nullable` setting follows which side holds the foreign key. This matches upstream Prisma.
 
-Each side of a one-to-one foreign-key join needs a primary key or unique index covering its join fields. An explicit reciprocal `"N:1"` or `"1:N"` determines which side owns the foreign key, including on shared primary keys. Without one of those declarations, the client uses the primary-key joins to infer ownership. A `"1:1"` with no owner cannot declare referential actions. Its target fields must still be unique so a read finds at most one row.
+- **The side that holds the foreign key** is optional exactly when one of its local fields is nullable. `nullable` defaults to that, and an explicit value must agree.
+- **Any other `"1:1"`**, such as the referenced side of a one-to-one, defaults to optional and can't be required, because nothing in storage guarantees that the related row exists.
+
+For a one-to-one relation on a non-primary unique key, declare `"N:1"` on the model that holds the foreign key and `"1:1"` on the referenced model, with reversed join fields. The client then applies these ownership rules:
+
+- **Reciprocal declaration.** A reciprocal `"N:1"` or `"1:N"` determines which side owns the foreign key, including on shared primary keys. Without one, the client infers ownership from the primary-key joins.
+- **Unique joins.** Each side of a one-to-one foreign-key join needs a primary key or unique index covering its join fields. A unique index on the foreign key enforces one-to-one cardinality.
+- **Referential actions.** Either side of the pair can declare them. `setNull` requires every foreign-key field to be optional.
+- **No owner.** A `"1:1"` with no owner can't declare referential actions. Its target fields must still be unique, so a read finds at most one row.
 
 Scalar and enum fields can be lists. Lists cannot be optional. A list default, such as `@default([])` or `@default(["new"])`, makes the field optional on create. See the [scalar-list reference](/docs/prisma-8/scalar-list-reference). The [Schema & Config reference](/docs/prisma-8/schema) lists scalar types and IndexedDB key restrictions.
 
