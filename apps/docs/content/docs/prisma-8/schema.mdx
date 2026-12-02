@@ -172,6 +172,9 @@ model Todo {
 - **Cardinality.** One-to-one, many-to-one, and one-to-many relations are supported. A many-to-many relation requires an explicit join model.
 - **Compound foreign keys.** The `fields` and `references` lists pair the field names by position. For example, `@relation(fields: [orgId, userId], references: [orgId, id])`.
 - **Optionality.** On the side that holds the foreign key, declare an optional relation (`user User?`) when any foreign-key field is optional. Declare a required relation (`user User`) when every foreign-key field is required. A mismatch reports `IDB_INVALID_RELATION`.
+- **Singular backrelations.** The other side of a one-to-one is a singular backrelation without `fields`, such as `profile Profile?`. It must be optional, and the foreign key it pairs with must be unique (`userId String @unique`). Otherwise authoring reports `IDB_INVALID_RELATION`.
+- **Relation names.** When two models are joined by more than one relation, name both sides with the same string, as in `@relation("Written", ...)` on the foreign key and `@relation("Written")` on the backrelation. A backrelation without a matching name that fits several foreign keys reports `IDB_AMBIGUOUS_BACKRELATION`.
+- **Actions on a backrelation.** Declare `onDelete` and `onUpdate` on the relation field that has `fields` and `references`. A backrelation that declares them reports `IDB_INVALID_RELATION`.
 - **Referential actions.** `onDelete` and `onUpdate` each default to `Restrict`. Both accept `Cascade`, `SetNull`, `SetDefault`, `Restrict`, and `NoAction`. `NoAction` behaves like `Restrict`. `SetNull` requires every foreign-key field to be optional, or it reports `IDB_INVALID_RELATION`.
 
 The client enforces foreign keys and referential actions. See [Foreign keys and referential actions](/docs/prisma-8/api/writing#foreign-keys-and-referential-actions) for the write rules.
