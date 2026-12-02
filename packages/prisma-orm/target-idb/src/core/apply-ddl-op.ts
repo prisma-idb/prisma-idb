@@ -84,6 +84,14 @@ export function applyOneDdlOp(
     }
     case "transformRecords": {
       assertFiniteTransformLiterals(op);
+      if (
+        op.renameModel !== undefined &&
+        (typeof op.renameModel?.from !== "string" || typeof op.renameModel?.to !== "string")
+      ) {
+        throw new Error(
+          "A model rename must name both the source and destination models. Regenerate the migration package."
+        );
+      }
       const store = tx.objectStore(op.storeName);
       const keys = typeof store.keyPath === "string" ? [store.keyPath] : (store.keyPath ?? []);
       const fields = [
@@ -97,6 +105,8 @@ export function applyOneDdlOp(
           throw new Error(`IDB: transformRecords on store "${op.storeName}" cannot change key field "${field}"`);
         }
       }
+      // A model rename alone changes no stored record, so the store is not walked.
+      if (fields.length === 0) break;
       const request = store.openCursor();
       request.onsuccess = () => {
         try {
@@ -263,8 +273,14 @@ export function openAndUpgrade(input: {
    * Runs after a `transformRecords` op rewrites its store, in the same transaction, so a
    * failure rolls back both. Do not `await`; chain through IDB events. Call `onDone()` once
    * to continue, or `onDone(error)` to abort the upgrade and reject with `error`.
+   * `op` is a copy of the operation, so identify it by `opIndex`, its position in `ops`.
    */
-  readonly onTransformRecords?: (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void) => void;
+  readonly onTransformRecords?: (
+    tx: IDBTransaction,
+    op: TransformRecordsOp,
+    onDone: (error?: unknown) => void,
+    opIndex: number
+  ) => void;
 }): Promise<number> {
   return new Promise((resolve, reject) => {
     const ops = input.ops.map((op) => (op.kind === "transformRecords" ? snapshotRecordTransform(op) : op));
@@ -354,7 +370,7 @@ export function openAndUpgrade(input: {
         };
         if (op.kind === "transformRecords" && input.onTransformRecords) {
           try {
-            input.onTransformRecords(tx, op, onDone);
+            input.onTransformRecords(tx, op, onDone, index);
           } catch (error) {
             onDone(error);
           }

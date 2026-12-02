@@ -93,6 +93,51 @@ describe("auto-migration extension transform hooks", () => {
     }
   });
 
+  it("gives each hook the model name at the end of its own operation across a chain of model renames", async () => {
+    const baseline = buildContractSpaceFixture([app]);
+    const migration = baseline.migrations[0]!;
+    const ops = [
+      ...migration.ops,
+      transformRecordsOp("users", { renameModel: { from: "Person", to: "Member" } }),
+      transformRecordsOp("users", { renameFields: { label: "name" } }),
+      transformRecordsOp("users", { renameModel: { from: "Member", to: "User" } }),
+    ];
+    const space = {
+      ...baseline,
+      migrations: [
+        {
+          ...migration,
+          ops,
+          metadata: { ...migration.metadata, migrationHash: computeMigrationHash(migration.metadata, ops) },
+        },
+      ],
+    };
+    const seen: string[] = [];
+    const hooks: IdbExtensionSpace[] = [
+      {
+        spaceId: "metadata",
+        contractSpace: metadataSpace,
+        onTransformRecords: (_tx, op, model, done) => {
+          seen.push(`${op.storeName}:${model}`);
+          done();
+        },
+      },
+    ];
+    const client = await createAutoMigratingIdbClient({
+      contractSpace: space,
+      extensions: hooks,
+      dbName: "hooks-rename",
+      factory: new IDBFactory(),
+    });
+    try {
+      // The extension's own transform on "metadata" never reaches a hook. The three app ops arrive with the
+      // model each had when it ran, though the head contract only names "User".
+      expect(seen).toEqual(["users:Member", "users:Member", "users:User"]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("aborts when a later hook throws from an IDB event continuation", async () => {
     const extensions: IdbExtensionSpace[] = [
       {
