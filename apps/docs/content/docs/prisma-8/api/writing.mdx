@@ -203,7 +203,7 @@ When you delete a row, or update a field that other rows refer to, each relation
 
 A parent with a null value in any referenced field has no referencing children. If you delete that parent, change its referenced key, or call nested `disconnect()`, the client leaves rows with null foreign keys alone.
 
-When `Cascade`, `SetNull` or `SetDefault` changes a child's foreign key, the client runs the child's `onUpdate` actions for the fields that changed. After the triggering write lands, the client checks that every `SetDefault` value points at an existing row. A failed check rolls back the whole write.
+When `Cascade`, `SetNull` or `SetDefault` changes a child's foreign key, the client runs the child's `onUpdate` actions for the fields that changed. After the write that triggered the actions lands, the client checks that every foreign key the actions changed points at a row that exists, as a SQL database does at the end of a statement. This covers a field that belongs to two foreign keys, such as a `tenantId` shared by two compound keys. If any check fails, the client rolls back the whole write.
 
 Declare the actions on the relation in your schema:
 
