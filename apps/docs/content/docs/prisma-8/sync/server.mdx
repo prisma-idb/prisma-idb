@@ -70,11 +70,20 @@ On the wire, `BigInt` is a decimal string, `Bytes` is base64 and `DateTime` is a
 - **`Json` columns.** They follow the same rules as client `Json` writes. A row whose `json` or `jsonb` value JSON can't represent, such as a number beyond the double range, fails every pull page that includes it until you fix the row.
 - **Range deletes.** The server refuses a delete whose key is a client range (`{ lower, upper, ... }`) with a non-retryable `KEYPATH_VALIDATION_FAILURE`.
 
-For a numeric root key, use its string representation as the scope key. For example, key `7` matches scope `"7"`. The adapter restores numeric keys from changelog text and returns them as numbers on pull. A push with a PostgreSQL `float4` primary key must supply a number exactly representable at that precision. When deriving a scope key from a `float4` database value, use `String(Math.fround(value))`. Keep PostgreSQL’s `extra_float_digits` at 1 or higher so its output preserves enough precision to recover the key.
+For a numeric root key, use its string representation as the scope key. For example, key `7` matches scope `"7"`. The adapter restores numeric keys from changelog text and returns them as numbers on pull.
 
-Pull and rejected-push records use the same exact `float4` value for a primary key and foreign keys referencing it. For example, PostgreSQL may return both as `0.1`, but the adapter sends each as `0.10000000149011612` so IndexedDB can resolve the reference.
+A PostgreSQL `float4` key needs more care:
 
-When upgrading, check for historical `float4` changelog keys that would round to another number. An older push may have stored a row at `0.10000000149011612` and logged `"0.1"`. Pull emits `KEYPATH_VALIDATION_FAILURE` for that log and the client advances its cursor without applying the change. Reconcile affected changelog keys with the actual server keys, using the original writes for deleted rows. If a rounded key identified the scope root, reconcile the affected changelog scope keys too. For clients that already advanced past those entries, reconcile affected IndexedDB keys and references from current PostgreSQL data or rebuild the clients from corrected history.
+- **Push.** A push with a `float4` primary key must supply a number exactly representable at that precision.
+- **Scope keys.** To derive a scope key from a `float4` database value, use `String(Math.fround(value))`.
+- **`extra_float_digits`.** Keep it at 1 or higher so PostgreSQL's output preserves enough precision to recover the key.
+- **Records.** Pull and rejected-push records use the same exact `float4` value for a primary key and the foreign keys that reference it. PostgreSQL may return both as `0.1`, but the adapter sends each as `0.10000000149011612` so IndexedDB can resolve the reference.
+
+When you upgrade, check for historical `float4` changelog keys that would round to another number. An older push may have stored a row at `0.10000000149011612` and logged `"0.1"`. Pull emits `KEYPATH_VALIDATION_FAILURE` for that log, and the client advances its cursor without applying the change. To repair it:
+
+- **Changelog keys.** Reconcile affected keys with the actual server keys, using the original writes for deleted rows.
+- **Scope keys.** If a rounded key identified the scope root, reconcile the affected changelog scope keys too.
+- **Clients already past the entries.** Reconcile affected IndexedDB keys and references from current PostgreSQL data, or rebuild the clients from corrected history.
 
 ## `buildPullQueries(logs, { scopeKey })`
 
@@ -236,7 +245,10 @@ If a retry hits a unique key of its own first request, which timed out but still
 
 ### Rejected events carry the server's row
 
-`applyPush` includes a `record` on a non-retryable failure when it can determine the current state for `scopeKey`. It returns the visible row, or `null` when the row is missing or inaccessible. A finite key that PostgreSQL `float4` would round also returns `record: null`, which lets the client remove the rejected local key without affecting the rounded row. The server runs the same ownership check as `pull`, so `record` never exposes a row the caller could not already pull. The client replaces its rejected local write with `record`. Serialize it the same way you serialize pulled records.
+`applyPush` adds a `record` field to a non-retryable failure when it can read the row's current state for `scopeKey`, as `pull` would return it. The server runs the same ownership check as `pull`, so `record` never exposes a row the caller could not already pull. The client replaces its rejected local write with `record`. Serialize it the same way you serialize pulled records.
+
+- **The row.** `record` is the row the caller can see.
+- **`null`.** The row is deleted, belongs to another user, or has a finite key that PostgreSQL `float4` would round. For the last case, the client removes the rejected local key without affecting the rounded row.
 
 `record` is absent when the server cannot read the row: the key cannot be decoded or the model is unknown. The lower-level `applyPushEvent` never sets it.
 
