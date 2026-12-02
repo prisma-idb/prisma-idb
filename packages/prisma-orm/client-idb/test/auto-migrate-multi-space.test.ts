@@ -152,7 +152,7 @@ describe("auto-migrate combined multi-space apply", () => {
     await client.close();
 
     const db = await openRawDb(name);
-    // A fresh DB's marker-read open (`openAndReadMarker`'s bare
+    // A fresh DB's marker-read open (`openAndReadMarkers`'s bare
     // `factory.open(dbName)`) implicitly creates it at version 1 before any
     // migration runs; the combined apply then bumps it to 2 — one bump
     // total, regardless of how many spaces had pending work (the old

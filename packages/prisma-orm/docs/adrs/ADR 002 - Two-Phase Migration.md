@@ -49,6 +49,26 @@ This includes a missing marker store. The migration chain should always create i
 
 When IndexedDB aborts an upgrade, the open request fails with a generic `AbortError`. `openAndUpgrade` keeps the original error and rejects with that instead.
 
+### A blocked upgrade
+
+An upgrade waits while another connection to the database is open at the old version. `openAndUpgrade` warns when that happens, and rejects after 30 seconds.
+
+- **The timeout stops once the upgrade starts.** A slow upgrade that began before the 30 seconds ran out isn't rejected while it commits.
+- **A timed-out upgrade never runs.** The open request stays queued in IndexedDB and can't be cancelled. If it is unblocked later, it aborts its upgrade instead of applying a migration its caller has already given up on.
+
+### Another connection upgrades the database
+
+When another connection, in this tab or another one, upgrades the database, IndexedDB fires `versionchange` on every other open connection. That includes the runtime connection of a client opened a moment earlier. The runtime driver closes its connection so the upgrade can run, and opens a new one on its next query or transaction, if the contract markers it last verified are unchanged.
+
+| What happened while the driver was disconnected              | The driver                                                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Every verified space kept its marker, or a space was added   | Reconnects at the upgraded version                                                                     |
+| A verified space's marker changed, or a marker can't be read | Rejects with `contract markers changed. Create a client with the current contract.` and stays rejected |
+| The database was deleted                                     | Rejects with `was deleted while the driver was disconnected`, and doesn't recreate an empty database   |
+| The caller closed the driver                                 | Stays closed                                                                                           |
+
+The marker check keeps a client built from an old contract from running against a schema that another build has already migrated.
+
 ### Schema operations still skip work that's already done
 
 `applyOneDdlOp` still checks for an existing store or index before creating one, and for a missing one before dropping it. IndexedDB itself would throw `ConstraintError` on an existing target and abort the upgrade. A normal run no longer replays anything, but a database can still have a schema ahead of its marker, for example one left by an older build that wrote the marker separately. The checks let those databases catch up.
