@@ -199,9 +199,8 @@ interface IgnoredDeclarations {
 }
 
 /**
- * Identifies a relation by the model that holds the foreign key, the model it
- * points to and its name, the way Prisma pairs the two sides. An empty name
- * counts as no name. Used only to decide what an `@ignore` removes.
+ * Pairs relations for `@ignore` by owning model, target model and relation name.
+ * An empty name counts as unnamed.
  */
 function relationPairKey(owningModel: string, targetModel: string, name: string | undefined): string {
   return JSON.stringify([owningModel, targetModel, name === "" ? undefined : name]);
@@ -1026,11 +1025,10 @@ export function lowerPslDocumentToIdbContractDefinition(
     projection === "client" ? allModelsUnprojected.filter((m) => attributes.isModelExcluded(m)).map((m) => m.name) : []
   );
 
-  // `@ignore` and `@@ignore` leave fields, relations and models out of the
-  // contract in every projection, as in Prisma.
+  // Drop ignored declarations from every IndexedDB contract projection.
   const ignored = collectIgnoredDeclarations(allModelsUnprojected, modelNames, attributes);
   for (const model of allModelsUnprojected.filter((m) => ignored.models.has(m.name))) {
-    // Its attributes are still checked, so the schema fails the same way with or without it.
+    // Bind attributes before dropping the model so malformed attributes still report errors.
     attributes.model(model);
     for (const field of Object.values(model.fields)) attributes.field(model, field);
   }
