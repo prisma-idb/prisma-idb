@@ -91,6 +91,23 @@ migrations/
 
 Each package records the contract hash it starts from and the one it ends at, so the packages form one chain from an empty database to your current schema. The next `migration plan` starts from the newest package's snapshot.
 
+## Required invariants
+
+A migration can record the invariants it provides, such as a data fix. A contract space's head can list invariants it requires. When the browser opens the database, it applies the shortest path from the database's marker to the head whose migrations provide every required invariant the marker doesn't record yet. The marker then records the provided invariants, next to the ones it already had.
+
+How you declare provided invariants depends on how you build the package:
+
+- **Packages emitted by the toolchain.** The toolchain derives `providedInvariants` in `migration.json` from operation `invariantId` values. The planner sets no IDs, so add them to operations in `migration.ts` and regenerate the package if you need to provide invariants. Editing that list by hand invalidates the package hash.
+- **Packages built in code.** Set `metadata.providedInvariants` directly; the browser reads this list without requiring operation IDs. Include that metadata when computing the package hash.
+
+To require an invariant at the head, list it in the space's `headRef.invariants`. `migration contract-space` takes the head's invariants from the newest package's `providedInvariants`, so it requires exactly what that package provides.
+
+These cases follow from the rule:
+
+- **A database already at the head hash** still runs a path when the head requires an invariant its marker lacks, for example a data fix from the head to itself. A space you build in code can include that migration. `migration contract-space` can't: it accepts only one linear chain, and rejects two packages that start from the same contract hash and a package from a contract hash back to itself.
+- **No path provides a required invariant.** The browser throws before it applies anything. The error names the space and the missing invariant.
+- **A database at the head hash lacks a required invariant, and no migration from the head provides it.** The browser throws the same way. To fix it without deleting data, add a migration from the head to itself that provides the invariant. For a generated app space, plan a new migration instead: the new head requires only what that migration provides, so the old requirement, and the fix behind it, no longer applies to this database. Deleting the local database also works, but it removes the user's data, so use it only as a last resort.
+
 ## Extensions
 
 An extension, such as [sync](/docs/prisma-8/sync), ships its own object stores and its own chain of migrations. You don't plan or edit them. When you pass the extension to `createAutoMigratingIdbClient({ extensions })`, its pending migrations run in the same upgrade as yours, so the database changes once, not once per chain.

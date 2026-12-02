@@ -6,7 +6,7 @@
 
 ## Summary
 
-`createAutoMigratingIdbClient` applies every pending migration exactly as it was planned, including operations that drop stores or indexes. It has no runtime policy for skipping or refusing operations. Destructive changes are reviewed when they are planned: `prisma-idb migration plan` warns when a migration drops a store.
+`createAutoMigratingIdbClient` applies every pending migration exactly as it was planned, including operations that drop stores or indexes. It has no runtime policy for skipping or refusing operations. Destructive changes are reviewed when they are planned: `prisma-idb migration plan` warns when a migration drops a store. When a contract space's head requires invariants, the client picks the shortest path whose migrations provide them, and records them on the marker.
 
 ## Context
 
@@ -24,6 +24,10 @@ Upstream draws the same line. `prisma migrate`, which applies planned migration 
 ## Decision
 
 - **Apply the whole chain or nothing.** The browser applies every pending operation, in order, in one upgrade transaction ([ADR 002](ADR%20002%20-%20Two-Phase%20Migration.md)). It never skips an operation. It throws before it starts the upgrade if a chain is broken, a package fails its integrity check, or two contract spaces use the same store name. Two spaces use the same name when their current contracts or pending operations both name it. The app owns `_prisma_next_marker`.
+- **Choose the path by required invariants.** A migration can record the invariants it provides, and a head can require invariants. The browser applies the shortest path from each space's marker to its head whose migrations provide every required invariant the marker doesn't record yet. It stores those invariants on the marker, next to the ones the marker already had. The path's operations still run as written. Upstream's extension-space apply path selects paths the same way.
+  - **A head hash is not enough.** A space whose marker already holds the head hash still runs a path when the head requires an invariant the marker lacks, such as a data fix from the head to itself.
+  - **Planning comes first.** The browser reports an unreachable head or a required invariant that no path provides before it opens the upgrade, so nothing is applied. The error names the space and the invariant. A space whose marker already holds the head hash gets recovery steps that keep the data first: add a migration from the head to itself, or, for a generated app space, plan a new migration. Deleting the local database is the last resort.
+  - **Generated bundles stay linear.** `prisma-idb migration contract-space` accepts one linear chain and rejects a branch or a package from a hash to itself. Alternative paths and same-hash fixes work in contract spaces built in code, such as an extension's. For generated packages, the toolchain derives `providedInvariants` from operation `invariantId` values, which the planner does not set. Packages built in code can declare `metadata.providedInvariants` directly without operation IDs and must include that metadata when computing the package hash.
 - **Warn at plan time.** `prisma-idb migration plan` prints a warning to stderr when a migration drops a store, naming each store whose records will be deleted. Dropping an index isn't listed, because nothing is lost.
 - **No runtime switch.** The `policy` option and the `MigrationPolicy` type are removed.
 
@@ -38,9 +42,14 @@ Upstream draws the same line. `prisma migrate`, which applies planned migration 
 - A migration that drops a store deletes that store's records on every user's device the next time they open the app. The warning at plan time is the only prompt.
 - Data that exists only on the device, such as unsynced offline work, is lost if its store is dropped. Apps that need to keep it must move it before dropping the store.
 
+## Differences from upstream
+
+- **No error code.** A failure to find a path is a plain `Error` that names the space and the missing invariants. IndexedDB has no CLI error envelope, so it doesn't carry upstream's `MIGRATION.NO_INVARIANT_PATH` code.
+- **No healing.** A marker at the head hash that doesn't record a required invariant is refused unless a migration from the head provides it. Upstream doesn't heal such a marker either.
+
 ## Related
 
 - [ADR 002](ADR%20002%20-%20Two-Phase%20Migration.md): schema changes and markers commit in one transaction.
 - [ADR 018](ADR%20018%20-%20Separate%20prisma-idb%20CLI.md): where migrations are planned.
-- `client-idb/src/core/auto-migrate.ts`: `walkChain` and `autoMigrate`.
+- `client-idb/src/core/auto-migrate.ts`: `planSpacePath` and `autoMigrate`.
 - `family-idb/src/core/migration-plan.ts`: `warnAboutDeletedData`.
