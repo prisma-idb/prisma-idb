@@ -28,9 +28,14 @@ Rows from `@@ignore` models stay local. The browser queues no outbox event for t
 
 ## Restrictions
 
+Field type and index checks still apply to ignored models.
+
 - **Ignored scalars.** A relation needs its join fields, even if the relation is hidden. An ignored join field fails with `IDB_IGNORED_FIELD_REFERENCED`. The SQL compatibility source can keep an ignored relation's foreign key because it preserves the underlying column.
 - **Singular backrelations.** The contract omits a singular backrelation when that field or its owner is ignored. It continues to enforce the owning foreign key.
-- **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key. Field type and index checks still apply to ignored models.
+- **Ignored models without a key.** Upstream accepts an `@@ignore` model with no `@id` or `@@id` and keeps its table without a primary key ([test](https://github.com/prisma/prisma/blob/e74c6c64c7f70c29d59cca3c7e5ae4b3f6e568af/packages/2-sql-family/2-authoring/contract-prisma7/test/ignore-keeps-storage.test.ts)). IDB keeps the store with no key path and `autoIncrement: true`, so IndexedDB generates each row's key out of line. The model's `storage` has no `keyPath`.
+- **Reading keyless rows.** The driver attaches the generated key to every row it reads from such a store. Referential actions find the rows through their foreign-key indexes and update or delete each one by that key.
+- **Changing the key.** Adding or removing `@id` on a keyless `@@ignore` model changes its store's key, which IndexedDB can't alter. The planner reports a `storeKeyChange` conflict. Removing `@@ignore` from a keyless model fails with `IDB_MISSING_ID`.
+- **Models that aren't ignored.** A model without `@id` or `@@id` fails with `IDB_MISSING_ID`, even when it has `@unique` or `@@unique`. This differs from upstream, which refuses an unignored model only when it has no unique criteria at all ([test](https://github.com/prisma/prisma/blob/e74c6c64c7f70c29d59cca3c7e5ae4b3f6e568af/packages/2-sql-family/2-authoring/contract-prisma7/test/ignore-keeps-storage.test.ts#L83)). The client addresses a visible model's rows by primary key, so its store needs a key path.
 
 ## Alternatives considered
 
