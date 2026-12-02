@@ -130,6 +130,20 @@ export const defaultGetKeyField: GetKeyField = (contract, modelName) => {
 };
 
 /**
+ * Whether a root key, in wire form, names the authenticated scope. The scope is
+ * always a string, while an `Int` or `Float` root key arrives as a JSON number,
+ * so a number matches the scope that spells it the way `String(number)` does:
+ * `-0` is `"0"`, and a float past 1e21 is `"1e+21"`. A `BigInt` key is already
+ * a digit string on the wire, and a native `bigint` is accepted the same way.
+ * `NaN` and the infinities never match.
+ */
+export function sameScopeKey(key: unknown, scopeKey: string): boolean {
+  if (key === scopeKey) return true;
+  if (typeof key === "bigint") return String(key) === scopeKey;
+  return typeof key === "number" && Number.isFinite(key) && String(key) === scopeKey;
+}
+
+/**
  * Builds a root decision or the relation paths needed to authorize a scoped row, with the
  * candidate parents derived from those paths.
  */
@@ -143,7 +157,7 @@ function buildOwnershipCheckWithParents(
   scopeKey: string
 ): { readonly check: OwnershipCheck; readonly parents: readonly ParentReferenceCheck[] } {
   if (modelName === dag.rootModel) {
-    return { check: { kind: "root", keyField, key, scopeKey, authorized: key === scopeKey }, parents: [] };
+    return { check: { kind: "root", keyField, key, scopeKey, authorized: sameScopeKey(key, scopeKey) }, parents: [] };
   }
   const paths = resolveAuthorizationPaths(contract, dag.rootModel, modelName);
   // The ownership walk reads each parent by its key. A join to any other column would
