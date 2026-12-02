@@ -88,6 +88,7 @@ The runtime reads the `"app"` marker before its first query or transaction, and 
 
 - **Before middleware.** The check runs while the query is lowered, so a middleware that answers from a cache can't skip it.
 - **Logged by default.** Prisma 8's SQL runtime does the same check but drops the warning unless the caller passes a `log` sink. This runtime logs by default, because a missing marker in a browser app is usually a setup mistake.
+- **Deleted database.** A deletion doesn't start a new check. The driver never reconnects to a deleted database, so queries reject with the deletion error and the check logs nothing.
 - **App marker only.** The runtime holds the application contract. Extension spaces, such as the sync stores, have their own marker rows with their own hashes.
 - **Opt out.** `verifyMarker: false` skips the check.
 
