@@ -10,7 +10,7 @@ interface ConnectionState {
   db: Promise<IDBDatabase> | undefined;
   closed: boolean;
   /**
-   * The contract markers of the last verified connection, read before a newer version closed it.
+   * The contract markers of the last verified connection, read when that connection opened.
    * A reopened connection must find the same markers, or the contract changed and the driver refuses it.
    */
   markers: Promise<ReadonlyMap<string, string> | null> | undefined;
@@ -57,13 +57,16 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
         if (reopening && !previous) throw new Error("IDB: the driver reconnected before it verified a connection.");
         let verified = false;
         let deleted = false;
+        // Read as the connection opens, so a marker rewritten later without a version change
+        // doesn't become the baseline the next connection is compared with.
+        let opening: Promise<ReadonlyMap<string, string> | null> | undefined;
         const opened: Promise<IDBDatabase> = openIdbDatabase(
           dbName,
           reopening ? undefined : version,
           factory,
           keyRange,
           reopening,
-          (db, newVersion) => {
+          (_db, newVersion) => {
             if (state.db !== opened || state.closed) return;
             if (newVersion === null) {
               deleted = true;
@@ -71,16 +74,17 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
               if (verified) state.db = rejected(databaseDeletedError(dbName));
               return;
             }
-            // Start the marker read before closing. This transaction can finish
-            // against the old schema while the waiting upgrade is still blocked.
             // An unverified connection keeps the markers of the last verified one.
-            if (verified) state.markers = readContractHashes(db);
+            if (verified) state.markers = opening;
             state.db = undefined;
+          },
+          (db) => {
+            opening = readContractHashes(db);
           }
         )
           .then(async (db) => {
             if (previous) {
-              const [before, after] = await Promise.all([previous, readContractHashes(db)]);
+              const [before, after] = await Promise.all([previous, opening!]);
               if (state.closed) {
                 db.close();
                 throw permanentError("IDB: driver is closed");
@@ -253,7 +257,8 @@ function openIdbDatabase(
   factory: IDBFactory = indexedDB,
   keyRange: typeof IDBKeyRange | undefined = globalThis.IDBKeyRange,
   reopening: boolean,
-  onVersionChange: (db: IDBDatabase, newVersion: number | null) => void
+  onVersionChange: (db: IDBDatabase, newVersion: number | null) => void,
+  onConnect: (db: IDBDatabase) => void
 ): Promise<IDBDatabase> {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const req = factory.open(dbName, version);
@@ -277,6 +282,8 @@ function openIdbDatabase(
       const db = req.result;
       // Ops on this connection compare keys and build ranges with the factory it came from.
       registerEnvironment(db, { cmp: (a, b) => factory.cmp(a, b), keyRange });
+      // Start the marker read before anything can close this connection.
+      onConnect(db);
       // Multi-tab safety: when another connection, in this tab or another one,
       // opens this database at a higher version, the IDB spec fires
       // `versionchange` on every other open connection. If we don't close, that

@@ -144,6 +144,24 @@ function upgradeTo(name: string, version: number, store: string, storageHash?: s
   return upgradeWith(name, version, store, storageHash === undefined ? undefined : { space, storageHash });
 }
 
+/** Writes a marker row into the open database without a version change, as `writeMarker` does. */
+function putMarker(name: string, row: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(MARKER_STORE, "readwrite");
+      tx.objectStore(MARKER_STORE).put(row);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
 function deleteDatabase(name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase(name);
@@ -381,12 +399,12 @@ describe("a connection closed by a newer version", () => {
     {
       unreadable: "before the upgrade",
       first: { space: "app", storageHash: 7 },
-      second: { space: "app", storageHash: "x" },
+      second: { space: "app", storageHash: 7 },
     },
     {
-      unreadable: "after the upgrade",
+      unreadable: "after the upgrade, in a new space",
       first: { space: "app", storageHash: "x" },
-      second: { space: "app", storageHash: 7 },
+      second: { space: "extension", storageHash: 7 },
     },
   ])("rejects when the markers are unreadable $unreadable", async ({ first, second }) => {
     const name = dbName();
@@ -394,6 +412,17 @@ describe("a connection closed by a newer version", () => {
     const instance = createIDBRuntimeDriver(name).create();
     await instance.db;
     await upgradeWith(name, 2, "another", second);
+    await expect(instance.db).rejects.toThrow(markersChanged);
+    await instance.close();
+  });
+
+  it("compares against the markers the connection verified, not the ones it holds when closed", async () => {
+    const name = dbName();
+    await upgradeTo(name, 1, "users", "A");
+    const instance = createIDBRuntimeDriver(name).create();
+    await instance.db;
+    await putMarker(name, { space: "app", storageHash: "B" });
+    await upgradeTo(name, 2, "extension", "extension-v1", "extension");
     await expect(instance.db).rejects.toThrow(markersChanged);
     await instance.close();
   });

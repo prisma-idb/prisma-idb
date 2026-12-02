@@ -60,7 +60,7 @@ An upgrade waits while another connection to the database is open at the old ver
 
 When another connection, in this tab or another one, upgrades the database, IndexedDB fires `versionchange` on every other open connection. That includes the runtime connection of a client opened a moment earlier. The runtime driver closes its connection so the upgrade can run. It opens a new connection on its next query or transaction, if the contract markers it last verified are unchanged.
 
-The driver reads the markers before the old connection closes and compares them with the markers it finds on the new connection. The check keeps a client built from an old contract from running against a schema that another build has already migrated.
+The driver reads the markers when a connection opens and compares them with the markers it finds on the next one, so a marker rewritten without a version change in between still counts as a change. The check keeps a client built from an old contract from running against a schema that another build has already migrated.
 
 | What happened while the driver was disconnected                             | The driver                                                                                                               |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -72,9 +72,11 @@ The driver reads the markers before the old connection closes and compares them 
 | The caller closed the driver, including during the check                    | Stays closed                                                                                                             |
 | The new connection failed to open for an ordinary IndexedDB reason          | Rejects that use, and tries to reconnect on the next one                                                                 |
 
+**A recreated database is accepted when its markers match.** The driver can't see a deletion that happens while it is disconnected, because it holds no connection then. If another client deletes and recreates the database in that window and the markers still match, the driver reconnects. The schema and contract are the same, so queries work. Data in the old database is gone, as after any deletion.
+
 **A refusal is final.** A marker mismatch, an unreadable marker, a deletion and a close are not retried. Create a new client.
 
-**The empty-database guard relies on the engine.** To avoid recreating a deleted database, the reconnecting open aborts if it triggers `upgradeneeded`. That works because an engine discards a new database whose first upgrade never committed. The tests cover this with `fake-indexeddb`. Real browsers haven't been checked separately.
+**The empty-database guard relies on the engine.** To avoid recreating a deleted database, the reconnecting open aborts if it triggers `upgradeneeded`. That works because an engine discards a new database whose first upgrade never committed. Chromium 159, Firefox 159 and WebKit 27.2 all do: after the aborted open, the database no longer exists and a later open creates it fresh at version 1. The unit tests use `fake-indexeddb`.
 
 ### Schema operations still skip work that's already done
 

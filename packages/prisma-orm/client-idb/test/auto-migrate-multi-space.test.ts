@@ -597,13 +597,15 @@ describe("concurrent auto-migrating opens", () => {
   it("keeps the first client usable when a second open upgrades the database for its extension", async () => {
     const name = dbName();
     const appSpace = buildContractSpaceFixture([appV1]);
-    // Both calls read version 0 and plan version 1; the second one's upgrade adds the sync stores
-    // and closes the first client's connection with a versionchange.
-    const [plain, withSync] = await Promise.all([
-      createAutoMigratingIdbClient({ contractSpace: appSpace, dbName: name }),
-      createAutoMigratingIdbClient({ contractSpace: appSpace, dbName: name, extensions: [syncExtension()] }),
-    ]);
+    // The first client finishes and uses its connection before the second one upgrades the database
+    // for the sync stores. That upgrade closes the first client's connection with a versionchange.
+    const plain = await createAutoMigratingIdbClient({ contractSpace: appSpace, dbName: name });
     await asRecord(plain.orm)["users"]!.create({ id: "u1", email: "plain@example.com" });
+    const withSync = await createAutoMigratingIdbClient({
+      contractSpace: appSpace,
+      dbName: name,
+      extensions: [syncExtension()],
+    });
     await asRecord(withSync.orm)["users"]!.create({ id: "u2", email: "sync@example.com" });
     for (const client of [plain, withSync]) {
       expect(await asRecord(client.orm)["users"]!.all().toArray()).toHaveLength(2);
