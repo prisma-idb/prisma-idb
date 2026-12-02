@@ -1,4 +1,4 @@
-import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import { autoincrement, defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamily from "@prisma-idb/family-idb/pack";
 import idbTarget from "@prisma-idb/target-idb/pack";
 
@@ -26,6 +26,16 @@ export const syncContract = defineContract({
       },
       indexes: {
         byCreatedAt: { keyPath: "createdAt", unique: false },
+      },
+    },
+    // IndexedDB assigns the push sequence across reloads, tabs and clock changes.
+    OutboxOrder: {
+      store: "_idb_sync_outbox_order",
+      key: "seq",
+      fields: { seq: "Int", eventId: "String" },
+      defaults: { seq: autoincrement() },
+      indexes: {
+        byEventId: { keyPath: "eventId", unique: true },
       },
     },
     SyncMeta: {

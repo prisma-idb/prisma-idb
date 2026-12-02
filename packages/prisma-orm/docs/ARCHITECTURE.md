@@ -293,7 +293,7 @@ Depends on `target-idb`. `fake-indexeddb` is a dependency only for `migration pr
 
 | Entrypoint  | Contains                                                                                                                        |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `./control` | `idbSyncExtension`: the extension's contract space (`_idb_sync_outbox` and `_idb_sync_version_meta`), passed to `extensions`.   |
+| `./control` | `idbSyncExtension`, the contract space for the outbox, outbox order and sync metadata stores. Pass it in `extensions`.          |
 | `./client`  | `createSyncIdbClient`, `createAutoMigratingSyncIdbClient`, `createManagedAutoSyncIdbClient`, the `SyncWorker`, and `applyPull`. |
 | `./schemas` | Zod schemas for the push and pull wire formats. Safe to import on a server: no IndexedDB code.                                  |
 

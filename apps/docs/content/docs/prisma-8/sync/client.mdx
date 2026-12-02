@@ -18,7 +18,7 @@ All three functions come from `@prisma-idb/sync-extension-idb/client`.
 | `createAutoMigratingSyncIdbClient(options)` | You manage the client's lifetime yourself. Migrates, then returns a sync client.                                                                                      |
 | `createSyncIdbClient({ contract, dbName })` | The database is already migrated.                                                                                                                                     |
 
-The options are the same as `createAutoMigratingIdbClient`'s, plus `trackedModels`: an array of model names to record for sync, or `"*"` for every model, the default. Writes to other models stay local. Tracked models must use keys that are unique across devices, such as `uuid()` or `cuid()`. Sync rejects tracked stores with `autoincrement()` keys. Include `idbSyncExtension` from `@prisma-idb/sync-extension-idb/control` in `extensions`, so the database gets the sync stores, `_idb_sync_outbox` and `_idb_sync_version_meta`.
+The options are the same as `createAutoMigratingIdbClient`'s, plus `trackedModels`: an array of model names to record for sync, or `"*"` for every model, the default. Writes to other models stay local. Tracked models must use keys that are unique across devices, such as `uuid()` or `cuid()`. Sync rejects tracked stores with `autoincrement()` keys. Include `idbSyncExtension` from `@prisma-idb/sync-extension-idb/control` in `extensions` to install the sync stores.
 
 The managed handle exposes `managedDb.enums` synchronously with the same type and values as `db.enums`. Reading enum values does not open IndexedDB and works during server rendering, even when no `indexedDB` global exists. Use `await managedDb.get()` when you need database operations.
 
@@ -47,6 +47,14 @@ const unsubscribe = db.on("outboxwrite", (entries) => {
   // entries: readonly { modelName, operation, key, payload }[]
 });
 ```
+
+The outbox queues tracked writes in commit order across reloads, tabs and clock changes. Each write adds a row to `_idb_sync_outbox_order` in the same transaction. IndexedDB's key generator assigns the sequence number, which the worker uses when building a push.
+
+- **Existing events.** The worker sends events without sequence numbers first, in `createdAt` order.
+- **Multiple tabs.** Each worker runs one push cycle at a time. Workers in different tabs read the same queue order and can push concurrently.
+- **Cleanup.** The worker removes order rows for acknowledged or deleted events. It keeps order rows for events that are still in the outbox and unsynced, including permanent rejections.
+
+`createAutoMigratingSyncIdbClient` adds the order store the next time you open the database. If you apply migrations yourself, apply the sync extension's migration before you open `createSyncIdbClient`. Tracked writes and pushes report the missing store if you skip the migration.
 
 Use `db.outbox.hasPending()` for a sync button and `db.outbox.pendingCount()` for a pending badge. Both include retryable events waiting for backoff. They exclude synced events and permanent rejections (`retryable: false`). Each call reads committed state from IndexedDB.
 
