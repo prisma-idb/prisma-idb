@@ -46,10 +46,10 @@ Each side reads the schema differently:
 
 - **The browser** reads it through the IndexedDB family, with `prismaIdbContract(path, { projection: "client" })`. The projection decides what `@idb.exclude` and `@@idb.exclude` leave out:
 
-  | Projection         | `@idb.exclude` and `@@idb.exclude` | `@ignore` and `@@ignore` |
-  | ------------------ | ---------------------------------- | ------------------------ |
-  | `"client"`         | Left out                           | Left out                 |
-  | Omitted (`"full"`) | Kept                               | Left out                 |
+  | Projection         | `@idb.exclude` and `@@idb.exclude` | `@ignore` on a scalar | `@@ignore` and `@ignore` on a relation |
+  | ------------------ | ---------------------------------- | --------------------- | -------------------------------------- |
+  | `"client"`         | Left out                           | Left out              | Kept, and the client hides them        |
+  | Omitted (`"full"`) | Kept                               | Left out              | Kept, and the client hides them        |
 
 - **The server** can't use the IndexedDB family: a Postgres contract comes from the SQL family, and its parser rejects the unknown `idb` attributes. So `defineConfig` from `@prisma-idb/sync-server/postgres` removes the attributes from the schema text, adds a `Changelog` model, and passes the result to the SQL family, all in memory. Nothing extra is written to disk.
 
