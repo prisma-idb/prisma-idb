@@ -11,14 +11,36 @@ interface ConnectionState {
   closed: boolean;
   /**
    * The contract markers of the last verified connection, read before a newer version closed it.
-   * A new connection must find the same markers, or the contract changed and the driver refuses it.
+   * A reopened connection must find the same markers, or the contract changed and the driver refuses it.
    */
   markers: Promise<ReadonlyMap<string, string> | null> | undefined;
-  /** Opens a connection. Pass `markers` to reconnect and verify them. */
-  readonly open: (markers?: ConnectionState["markers"]) => Promise<IDBDatabase>;
+  /** Opens a connection. A reopening connection verifies `markers` against the database it finds. */
+  readonly open: (reopening: boolean) => Promise<IDBDatabase>;
 }
 
 const connections = new WeakMap<IdbRuntimeDriverInstance, ConnectionState>();
+
+/**
+ * Errors that end a reconnect for good. Any other failure to reopen may be transient, so the
+ * driver tries again on its next use.
+ */
+const permanentErrors = new WeakSet<object>();
+
+function permanentError(message: string): Error {
+  const error = new Error(message);
+  permanentErrors.add(error);
+  return error;
+}
+
+function databaseDeletedError(dbName: string): Error {
+  return permanentError(`IDB: "${dbName}" was deleted while the driver was disconnected.`);
+}
+
+function rejected(error: Error): Promise<never> {
+  const promise = Promise.reject(error);
+  promise.catch(() => {});
+  return promise;
+}
 
 /** Own the database connection and execute driver plans after it opens. */
 export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "idb"> {
@@ -30,53 +52,67 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
       db: undefined,
       closed: false,
       markers: undefined,
-      open: (markers) => {
+      open: (reopening) => {
+        const previous = reopening ? state.markers : undefined;
+        if (reopening && !previous) throw new Error("IDB: the driver reconnected before it verified a connection.");
         let verified = false;
         let deleted = false;
-        const opened = openIdbDatabase(
+        const opened: Promise<IDBDatabase> = openIdbDatabase(
           dbName,
-          markers === undefined ? version : undefined,
+          reopening ? undefined : version,
           factory,
           keyRange,
-          markers !== undefined,
+          reopening,
           (db, newVersion) => {
             if (state.db !== opened || state.closed) return;
             if (newVersion === null) {
               deleted = true;
+              // A connection still verifying reports the deletion itself, once the verification ends.
+              if (verified) state.db = rejected(databaseDeletedError(dbName));
               return;
             }
             // Start the marker read before closing. This transaction can finish
             // against the old schema while the waiting upgrade is still blocked.
+            // An unverified connection keeps the markers of the last verified one.
             if (verified) state.markers = readContractHashes(db);
             state.db = undefined;
           }
-        ).then(async (db) => {
-          if (markers !== undefined) {
-            const [before, after] = await Promise.all([markers, readContractHashes(db)]);
-            if (state.closed) {
-              db.close();
-              throw new Error("IDB: driver is closed");
+        )
+          .then(async (db) => {
+            if (previous) {
+              const [before, after] = await Promise.all([previous, readContractHashes(db)]);
+              if (state.closed) {
+                db.close();
+                throw permanentError("IDB: driver is closed");
+              }
+              if (deleted) throw databaseDeletedError(dbName);
+              // A newer upgrade may have closed this connection during the marker read.
+              if (state.db !== opened) return this.db;
+              if (
+                !before ||
+                !after ||
+                before.get("app") !== after.get("app") ||
+                [...before].some(([space, hash]) => after.get(space) !== hash)
+              ) {
+                db.close();
+                throw permanentError(
+                  `IDB: "${dbName}" contract markers changed or can't be read. Create a client with the current contract.`
+                );
+              }
             }
-            if (deleted) throw databaseDeletedError(dbName);
-            // A newer upgrade may have closed this connection during the marker read.
-            if (state.db !== opened) return this.db;
-            if (
-              !before ||
-              !after ||
-              before.get("app") !== after.get("app") ||
-              [...before].some(([space, hash]) => after.get(space) !== hash)
-            ) {
-              db.close();
-              throw new Error(`IDB: "${dbName}" contract markers changed. Create a client with the current contract.`);
-            }
-          }
-          verified = true;
-          return db;
-        });
+            verified = true;
+            return db;
+          })
+          .catch((error: unknown) => {
+            // A reopen that failed for an ordinary reason leaves the driver able to try again.
+            const permanent = typeof error === "object" && error !== null && permanentErrors.has(error);
+            if (reopening && !permanent && state.db === opened) state.db = undefined;
+            throw error;
+          });
         return opened;
       },
     };
-    state.db = state.open();
+    state.db = state.open(false);
     connections.set(this, state);
   }
 
@@ -93,7 +129,7 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
   get db(): Promise<IDBDatabase> {
     const state = connections.get(this)!;
     if (state.closed) return Promise.reject(new Error("IDB: driver is closed"));
-    state.db ??= state.open(state.markers);
+    state.db ??= state.open(true);
     return state.db;
   }
 
@@ -170,10 +206,6 @@ export class IdbRuntimeDriverInstance implements RuntimeDriverInstance<"idb", "i
   }
 }
 
-function databaseDeletedError(dbName: string): Error {
-  return new Error(`IDB: "${dbName}" was deleted while the driver was disconnected.`);
-}
-
 /** Read the markers from one connection without keeping the version change blocked. */
 function readContractHashes(db: IDBDatabase): Promise<ReadonlyMap<string, string> | null> {
   if (!db.objectStoreNames.contains(MARKER_STORE_NAME)) return Promise.resolve(new Map());
@@ -201,15 +233,19 @@ function readContractHashes(db: IDBDatabase): Promise<ReadonlyMap<string, string
 /**
  * Opens an IDB database and resolves once it is ready for use.
  *
- * Wraps the IDB event-based open API in a Promise. There is no `upgradeneeded`
- * handler: the driver does not own schema. Migrations are applied by
- * `openAndUpgrade` (target-idb), which opens the database at a specific
- * version and runs DDL inside the version-change transaction.
+ * Wraps the IDB event-based open API in a Promise. The driver does not own schema,
+ * so it has no `upgradeneeded` handler for a first connection. Migrations are applied
+ * by `openAndUpgrade` (target-idb), which opens the database at a specific version
+ * and runs DDL inside the version-change transaction.
  *
  * When version is omitted the IDB spec opens the database at its current version
  * (or version 1 for a brand-new database). This is the correct runtime behaviour
  * per ADR 001: the migration runner owns version bumping; the runtime just connects
  * to whatever schema is already in place.
+ *
+ * A `reopening` connection adds an `upgradeneeded` handler. The database already
+ * existed once, so an upgrade here means it was deleted. The handler aborts the
+ * upgrade, which discards the empty database instead of creating it, and rejects.
  */
 function openIdbDatabase(
   dbName: string,
