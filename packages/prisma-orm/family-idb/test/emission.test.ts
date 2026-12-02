@@ -271,10 +271,10 @@ it("emits no keyPath for an ignored model without a key, or for its store", () =
     Parameters<typeof idbEmission.generateModelStorageType>[1]
   >;
   expect(idbEmission.generateModelStorageType("Trail", models["Trail"]!)).toBe(
-    "{ readonly storeName: 'trail'; readonly ignored: true; readonly relations: { readonly user: { readonly ignored: true } } }"
+    '{ readonly storeName: "trail"; readonly ignored: true; readonly relations: { readonly user: { readonly ignored: true } } }'
   );
   const storage = idbEmission.generateStorageType(keylessContract, "string");
-  expect(storage).toContain("readonly trail: { readonly record: { readonly model: 'Trail'");
+  expect(storage).toContain('readonly trail: { readonly record: { readonly model: "Trail"');
   expect(storage).toMatch(/readonly trail: \{ readonly record: [^]*?; readonly autoIncrement: true; readonly indexes:/);
   expectTypechecks({
     "keyless-store.ts": `
