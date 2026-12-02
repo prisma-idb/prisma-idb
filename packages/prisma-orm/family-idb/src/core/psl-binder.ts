@@ -272,7 +272,7 @@ const excludeModelSpec = modelAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreModelSpec = modelAttribute(IGNORE_ATTR, {
-  documentation: "Leaves this model out of the contract, as Prisma's `@@ignore` does.",
+  documentation: "Omits this model from every IndexedDB contract projection.",
 });
 
 const idFieldSpec = fieldAttribute("id", {
@@ -317,7 +317,7 @@ const excludeFieldSpec = fieldAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreFieldSpec = fieldAttribute(IGNORE_ATTR, {
-  documentation: "Leaves this field out of the contract, as Prisma's `@ignore` does.",
+  documentation: "Omits this field from every IndexedDB contract projection.",
 });
 
 /**
