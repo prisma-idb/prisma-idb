@@ -1,8 +1,8 @@
 /**
- * The IDB client writes a Float that is ±Infinity as text, since JSON has no number for it.
- * Without decoding it, the server refuses the push and the edit is lost, and a pulled infinity
- * arrives as null. NaN takes the same text form, so a NaN stored in PostgreSQL reaches the
- * client as NaN, where validation refuses it, instead of as null.
+ * The IDB client writes ±Infinity and NaN as text, since JSON has no number for them.
+ * - A push must decode that text, or the server refuses it and the edit is lost.
+ * - A pull must encode it, or an infinity arrives as null.
+ * A NaN stored in PostgreSQL reaches the client as NaN, where validation refuses it, instead of as null.
  */
 import { describe, expect, it } from "vitest";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
