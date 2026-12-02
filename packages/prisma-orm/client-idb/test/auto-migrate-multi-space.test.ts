@@ -592,3 +592,36 @@ describe("auto-migrate combined multi-space apply", () => {
     }
   });
 });
+
+describe("concurrent auto-migrating opens", () => {
+  it("keeps the first client usable when a second open upgrades the database for its extension", async () => {
+    const name = dbName();
+    const appSpace = buildContractSpaceFixture([appV1]);
+    // Both calls read version 0 and plan version 1; the second one's upgrade adds the sync stores
+    // and closes the first client's connection with a versionchange.
+    const [plain, withSync] = await Promise.all([
+      createAutoMigratingIdbClient({ contractSpace: appSpace, dbName: name }),
+      createAutoMigratingIdbClient({ contractSpace: appSpace, dbName: name, extensions: [syncExtension()] }),
+    ]);
+    await asRecord(plain.orm)["users"]!.create({ id: "u1", email: "plain@example.com" });
+    await asRecord(withSync.orm)["users"]!.create({ id: "u2", email: "sync@example.com" });
+    for (const client of [plain, withSync]) {
+      expect(await asRecord(client.orm)["users"]!.all().toArray()).toHaveLength(2);
+    }
+    await Promise.all([plain.close(), withSync.close()]);
+
+    const db = await openRawDb(name);
+    try {
+      expect([...db.objectStoreNames].sort()).toEqual([
+        "_idb_sync_outbox",
+        "_idb_sync_version_meta",
+        "_prisma_next_marker",
+        "users",
+      ]);
+      const [markers] = await readStores(db, ["_prisma_next_marker"]);
+      expect((markers as { space: string }[]).map((marker) => marker.space).sort()).toEqual(["app", "idb-sync"]);
+    } finally {
+      db.close();
+    }
+  });
+});
