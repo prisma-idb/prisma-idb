@@ -192,6 +192,29 @@ describe("transformRecords upgrades", () => {
     expect((await snapshot(factory)).records).toMatchObject([{ role: "finished" }, { role: "finished" }]);
   });
 
+  it("tells the transform hook each operation's position in ops, because it receives a copy of the operation", async () => {
+    const factory = await seed();
+    const ops = [
+      transformRecordsOp("users", { fields: { synced: coerce("string") } }),
+      transformRecordsOp("users", { renameFields: { role: "hookValue" } }),
+    ];
+    const seen: Array<{ index: number; sameObject: boolean }> = [];
+    await openAndUpgrade({
+      factory,
+      dbName: "records",
+      targetVersion: 2,
+      ops,
+      onTransformRecords: (_tx, op, onDone, opIndex) => {
+        seen.push({ index: opIndex, sameObject: ops[opIndex] === op });
+        onDone();
+      },
+    });
+    expect(seen).toEqual([
+      { index: 0, sameObject: false },
+      { index: 1, sameObject: false },
+    ]);
+  });
+
   it("aborts without completing later operations when the transform hook throws", async () => {
     const factory = await seed();
     const before = await snapshot(factory);
