@@ -203,6 +203,8 @@ When you delete a row, or update a field that other rows refer to, each relation
 
 A parent with a null value in any referenced field has no referencing children. If you delete that parent, change its referenced key, or call nested `disconnect()`, the client leaves rows with null foreign keys alone.
 
+When `Cascade`, `SetNull` or `SetDefault` changes a child's foreign key, the client runs the child's `onUpdate` actions for the fields that changed.
+
 Declare the actions on the relation in your schema:
 
 ```prisma
