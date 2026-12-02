@@ -202,6 +202,53 @@ it("emits unique: false when canonicalization omits the index flag", () => {
   });
 });
 
+it("emits the ignored flags of models and relations in the model storage type, and nothing else from storage.relations", () => {
+  const contract = defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      User: {
+        store: "users",
+        key: "id",
+        fields: { id: "String" },
+        relations: { legacy: { to: "Legacy", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } } },
+      },
+      Legacy: {
+        store: "legacy",
+        key: "id",
+        fields: { id: "String", userId: "String" },
+        relations: {
+          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+        },
+        ignored: true,
+      },
+    },
+  });
+  const models = contract.domain.namespaces["__unbound__"]!.models as Record<
+    string,
+    Parameters<typeof idbEmission.generateModelStorageType>[1]
+  >;
+  expectTypechecks({
+    "ignored-model-storage.ts": `
+ type Equal<A,B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+ type Expect<T extends true> = T;
+ type UserStorage = ${idbEmission.generateModelStorageType("User", models["User"]!)};
+ type LegacyStorage = ${idbEmission.generateModelStorageType("Legacy", models["Legacy"]!)};
+ type User = Expect<Equal<UserStorage, {
+   readonly storeName: "users";
+   readonly keyPath: "id";
+   readonly relations: { readonly legacy: { readonly ignored: true } };
+ }>>;
+ type Legacy = Expect<Equal<LegacyStorage, {
+   readonly storeName: "legacy";
+   readonly keyPath: "id";
+   readonly ignored: true;
+   readonly relations: { readonly user: { readonly ignored: true } };
+ }>>;
+ `,
+  });
+});
+
 // ── validateContract ──────────────────────────────────────────────────────────
 
 describe("validateContract", () => {

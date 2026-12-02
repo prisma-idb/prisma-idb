@@ -72,7 +72,7 @@ import { intDefaultMessage, isIntNumeralText } from "./validate-definition";
 
 /** The attribute namespace family-idb owns. A foreign PSL parser rejects it, see `stripIdbExcludeAttributes`. */
 export const IDB_EXCLUDE_ATTR = "idb.exclude";
-/** Prisma's `@ignore`/`@@ignore`: the field or model is left out of the contract in every projection. */
+/** Prisma's `@ignore`/`@@ignore`: a scalar field leaves the contract; a model or relation is hidden from the client. */
 export const IGNORE_ATTR = "ignore";
 
 // ── Argument types ─────────────────────────────────────────────────────────────
@@ -272,7 +272,7 @@ const excludeModelSpec = modelAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreModelSpec = modelAttribute(IGNORE_ATTR, {
-  documentation: "Omits this model from every IndexedDB contract projection.",
+  documentation: "Hides this model from the client. IndexedDB keeps its store, records and foreign keys.",
 });
 
 const idFieldSpec = fieldAttribute("id", {
@@ -317,7 +317,8 @@ const excludeFieldSpec = fieldAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreFieldSpec = fieldAttribute(IGNORE_ATTR, {
-  documentation: "Omits this field from every IndexedDB contract projection.",
+  documentation:
+    "Omits this scalar from the contract. On a relation, hides it from the client and keeps foreign-key enforcement.",
 });
 
 /**
@@ -913,14 +914,19 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       for (const field of Object.values(model.fields)) refusedFieldAttributes(model, field);
       const markers = model.attributes.filter(({ name }) => name === IDB_EXCLUDE_ATTR);
       if (markers.length === 0) return false;
-      // An @@ignore model is bound and checked in full when the interpreter drops it.
-      if (isModelIgnored(model)) return true;
       // The single-use scan reports repeats. Bind the first marker even when the model is excluded.
+      // `@@ignore` is read too, because the full projection reports a malformed one.
       let readable = refused.size === 0;
-      for (const marker of markers) {
-        if (!refused.has(marker) && interpret(excludeModelSpec, marker, { ...base, selfModel: model }) === undefined) {
+      for (const attribute of model.attributes) {
+        if (refused.has(attribute)) continue;
+        const spec =
+          attribute.name === IDB_EXCLUDE_ATTR
+            ? excludeModelSpec
+            : attribute.name === IGNORE_ATTR
+              ? ignoreModelSpec
+              : undefined;
+        if (spec !== undefined && interpret(spec, attribute, { ...base, selfModel: model }) === undefined)
           readable = false;
-        }
       }
       // The full projection stops at a model whose attributes failed, so it never checks that model's fields.
       if (!readable) return true;

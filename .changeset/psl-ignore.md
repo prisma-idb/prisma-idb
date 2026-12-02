@@ -2,11 +2,11 @@
 "@prisma-idb/family-idb": minor
 ---
 
-PSL `@ignore` and `@@ignore` omit fields and models from every IndexedDB contract projection.
+PSL `@ignore` and `@@ignore` hide declarations from the IndexedDB client in every projection.
 
-- **Literal defaults.** The same `Int`, `Float`, and `Decimal` checks apply to ignored and excluded declarations.
-- **Relations to ignored models.** The relation is omitted automatically and its foreign-key scalars stay.
-- **Ignored relation owners.** The owner and its matching backrelation are omitted. The foreign-key scalars stay as plain fields.
-- **Ignored backrelations.** The owning relation and its foreign-key checks stay.
-- **Keys, indexes and retained relations.** A reference to an ignored field fails with `IDB_IGNORED_FIELD_REFERENCED`.
-- **Shared SQL schemas.** The SQL family keeps ignored scalars and models and rejects `@ignore` on list backrelations. Make each ignored scalar optional or give it a default so the server can insert rows the browser creates.
+- **Scalars.** An `@ignore` scalar leaves the contract. A key, index, or relation that needs it fails with `IDB_IGNORED_FIELD_REFERENCED`, including a hidden relation. The same `Int`, `Float`, and `Decimal` literal default checks apply to ignored and excluded declarations.
+- **Models.** An `@@ignore` model has no client accessor. Its store and indexes stay, and it still needs `@id` or `@@id` (`IDB_MISSING_ID`).
+- **Relations.** Hidden relations still enforce their foreign keys and referential actions. Ignoring an owner also hides its matching backrelation. Ignoring only a backrelation leaves the owner accessible.
+- **Migration.** Changing only the visibility of a stored model or relation leaves its store unchanged and plans no migration operation.
+- **TypeScript.** Use `ignored: true` on a model or relation. Set it on both directions of a relation when you want both hidden.
+- **Shared SQL schemas.** SQL keeps ignored scalars, models and owning relations and rejects `@ignore` on list backrelations. Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.

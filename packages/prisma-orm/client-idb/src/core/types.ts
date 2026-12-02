@@ -307,11 +307,16 @@ export type CreateInput<TContract, ModelName extends string> = Omit<
 
 // ── Relations ─────────────────────────────────────────────────────────────────
 
-/** Extract the relations record for a model. */
+/** Names of relations the model's storage marks as hidden from the client. */
+type IgnoredRelationKeys<Model> = Model extends { readonly storage: { readonly relations: infer SR } }
+  ? { [K in keyof SR]: SR[K] extends { readonly ignored: true } ? K : never }[keyof SR]
+  : never;
+
+/** Extract the relations record for a model, without the relations the client hides. */
 type ModelRelations<TContract, ModelName extends string> = ModelName extends keyof ModelsOf<TContract>
   ? ModelsOf<TContract>[ModelName] extends { relations: infer R }
     ? R extends Record<string, unknown>
-      ? R
+      ? Omit<R, IgnoredRelationKeys<ModelsOf<TContract>[ModelName]>>
       : Record<string, never>
     : Record<string, never>
   : Record<string, never>;

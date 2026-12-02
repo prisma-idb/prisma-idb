@@ -1,0 +1,31 @@
+# ADR 030: Ignored models and relations stay in the contract
+
+- **Status:** Accepted
+- **Date:** 2026-11-25
+- **Area:** Contract, client
+
+Keep stored models and foreign keys when PSL `@@ignore` or relation `@ignore` hides them from the client. An ignored scalar leaves the contract in both projections.
+
+## Why
+
+Prisma's SQL compatibility source keeps foreign keys and their actions when it hides a relation. A foreign key into an ignored model points to its table by name. IndexedDB enforces the same constraints through the client, which reads domain relations when it applies foreign-key checks and referential actions. [Upstream relation lowering](https://github.com/prisma/orm/blob/17385f2d86eefa3783e86d94534168a224806c0a/packages/2-sql-family/2-authoring/contract-prisma7/src/relations.ts#L428-L556), [ADR 009](ADR%20009%20-%20FK%20Validation%20and%20Referential%20Action%20Enforcement.md)
+
+## Contract and client
+
+- **Models.** `storage.ignored: true` marks the model. Its store, indexes and records stay, and omitting it from `roots` hides its client accessor.
+- **Relations.** `storage.relations[name].ignored: true` marks a hidden relation. PSL marks an ignored relation, the backrelation of an ignored owner, and relations of or to an ignored model. An ignored backrelation by itself leaves the owner accessible.
+- **Pairing.** Backrelations look for an owning relation by name, then fall back to the target model. An empty relation name counts as unnamed.
+- **Generated client.** The emitted types carry both flags. `include()` and nested writes exclude hidden relations from their relation types and reject them at runtime. Writes through visible models still apply foreign-key checks and referential actions.
+- **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation.
+- **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
+
+## Restrictions
+
+- **Ignored scalars.** A relation needs its join fields, even if the relation is hidden. An ignored join field fails with `IDB_IGNORED_FIELD_REFERENCED`. The SQL compatibility source can keep an ignored relation's foreign key because it preserves the underlying column.
+- **Singular backrelations.** The contract omits a singular backrelation when that field or its owner is ignored. It continues to enforce the owning foreign key.
+- **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key. Field type and index checks still apply to ignored models.
+
+## Alternatives considered
+
+- **Remove ignored models and relations from the contract.** A migration would drop the store when a model gains `@@ignore`. Removing the relation would also skip checks and cascades, changing what a delete does.
+- **Keep a separate list of storage foreign keys.** SQL uses storage-level foreign keys. In IndexedDB, this design would give enforcement a second source to read and would need stores with no associated model.

@@ -242,17 +242,21 @@ These checks apply to excluded fields and models too. They cover PSL attributes 
 
 ### Ignored fields, relations and models
 
-Use `@ignore` on a field or `@@ignore` on a model to omit it from every IndexedDB contract projection, including `"full"`. In TypeScript, omit the field or model from `defineContract`.
+Use `@ignore` or `@@ignore` to hide a declaration from the client in either projection.
 
-| If you ignore      | What stays in the IndexedDB contract                 |
-| ------------------ | ---------------------------------------------------- |
-| A model            | Foreign-key scalars on other models that refer to it |
-| An owning relation | Its foreign-key scalars as plain fields              |
-| A backrelation     | The owning relation and its foreign-key checks       |
+| Declaration               | What IndexedDB keeps                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `@ignore` scalar          | The other fields. The ignored scalar leaves the contract.                                          |
+| `@@ignore` model          | Its object store, indexes and rows. The client hides its accessor and every relation of or to it.  |
+| `@ignore` owning relation | Its foreign key and referential actions. The client hides the owner and its matching backrelation. |
+| `@ignore` backrelation    | The owning relation remains visible and enforces its foreign key.                                  |
 
-A key, index or retained relation that uses an `@ignore` field fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored field.
-
-IndexedDB checks literal defaults on ignored and excluded declarations. It rejects invalid integer literals, non-finite floats, and quoted decimal literals with `IDB_INVALID_DEFAULT_VALUE`.
+- **Primary key.** An `@@ignore` model still needs `@id` or `@@id` (`IDB_MISSING_ID`). The SQL compatibility source accepts an ignored table without a primary key.
+- **Migrations.** Adding `@@ignore` to a keyed model leaves its store in place and plans no migration operation.
+- **Client access.** Generated types omit hidden relations from `include()` and nested-write callbacks. Both operations reject a hidden relation at runtime and name it in the error. Deleting a visible `User` still cascades or restricts through a hidden foreign key.
+- **References.** A key, index or relation that uses an `@ignore` scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The diagnostic also applies to `@id` and `@unique` on the ignored scalar.
+- **Literal defaults.** IndexedDB checks literal defaults on ignored and excluded declarations. It rejects invalid integer literals, non-finite floats, and quoted decimal literals with `IDB_INVALID_DEFAULT_VALUE`.
+- **TypeScript.** Set `ignored: true` on a model or relation. Set it on both directions of a relation when you want both hidden. To omit a scalar, leave it out of `fields`.
 
 Use `@idb.exclude` or `@@idb.exclude` for [server-only data](#server-only-fields-and-models). For a shared SQL schema, see [Client Contracts](/docs/prisma-8/sync/client-contracts).
 
