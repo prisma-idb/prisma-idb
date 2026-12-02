@@ -258,7 +258,9 @@ Use `@ignore` or `@@ignore` to hide a declaration from the client in either proj
 - **Literal defaults.** IndexedDB checks literal defaults on ignored and excluded declarations. It rejects invalid integer literals, non-finite floats, and quoted decimal literals with `IDB_INVALID_DEFAULT_VALUE`.
 - **TypeScript.** Set `ignored: true` on a model or relation. Set it on both directions of a relation when you want both hidden. To omit a scalar, leave it out of `fields`.
 
-Use `@idb.exclude` or `@@idb.exclude` for [server-only data](#server-only-fields-and-models). For a shared SQL schema, see [Client Contracts](/docs/prisma-8/sync/client-contracts).
+- **Sync.** Rows from an `@@ignore` model stay in IndexedDB. See [Client Contracts](/docs/prisma-8/sync/client-contracts).
+
+Use `@idb.exclude` or `@@idb.exclude` for [server-only data](#server-only-fields-and-models).
 
 ## Config
 

@@ -1,6 +1,7 @@
 import type { Contract } from "@prisma/orm-framework/contract/types";
 import { ownsForeignKey } from "./owning-relation";
 import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
+import { isIgnoredModel } from "@prisma-idb/target-idb/runtime";
 
 /**
  * The ownership graph reads every family's contract relations. For a SQL
@@ -15,7 +16,7 @@ export type SyncServerContract = Contract;
 export interface OwnershipDag {
   readonly rootModel: string;
   readonly edges: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Model names present in the client-projected contract (ADR 012). */
+  /** Models from the browser contract that participate in sync. */
   readonly clientModels: ReadonlySet<string>;
 }
 
@@ -30,6 +31,10 @@ export interface OwnershipDag {
  * outbox event or a pull scope check, so there's nothing to authorize. They
  * still count as graph nodes, since a client model's authorization chain
  * may legitimately pass through one (see ADR 014's "why the full graph").
+ *
+ * The browser contract excludes `@@ignore` models from sync. The server
+ * contract supplies the edges, including any owning relations it retains
+ * with an `@ignore` marker in the source schema.
  */
 export function buildOwnershipDag(
   contract: SyncServerContract,
@@ -37,10 +42,17 @@ export function buildOwnershipDag(
   rootModel: string
 ): OwnershipDag {
   const models = domainModelsAtDefaultNamespace(contract.domain);
-  const clientModels = new Set(Object.keys(domainModelsAtDefaultNamespace(clientContract.domain)));
+  const clientModels = new Set(
+    Object.keys(domainModelsAtDefaultNamespace(clientContract.domain)).filter(
+      (modelName) => !isIgnoredModel(clientContract, modelName)
+    )
+  );
 
   if (!(rootModel in models)) {
     throw new Error(`Root model "${rootModel}" is not present in the contract's domain models.`);
+  }
+  if (isIgnoredModel(clientContract, rootModel)) {
+    throw new Error(`Root model "${rootModel}" is marked @@ignore, so it never syncs and can't own synced rows.`);
   }
   if (!clientModels.has(rootModel)) {
     throw new Error(`Root model "${rootModel}" is not present in the client contract's domain models.`);
