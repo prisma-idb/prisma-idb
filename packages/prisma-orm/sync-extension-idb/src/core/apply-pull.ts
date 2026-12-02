@@ -242,8 +242,8 @@ interface DeletedRow {
 }
 
 /**
- * Wrap `scope` so the rows removed by keyed deletes issued through it, which is
- * how a cascade removes rows, are recorded. A delete echoes the rows it removed.
+ * Record the rows returned by keyed deletes so the pull can find the edits
+ * that belong to rows removed by the cascade.
  */
 function recordDeletes(scope: IdbTransactionScope): { scope: IdbTransactionScope; deleted: DeletedRow[] } {
   const deleted: DeletedRow[] = [];
@@ -267,22 +267,13 @@ function recordDeletes(scope: IdbTransactionScope): { scope: IdbTransactionScope
 export const DISCARDED_BY_PULL = "Discarded: a change pulled from the server deleted this row";
 
 /**
- * The server wins over unsent edits of rows a pulled delete cascaded to: the
- * server removed those rows too, or, after a revocation, they are no longer the
- * client's to change, so their queued events can no longer apply. Each one is
- * marked non-retryable, and its row's pending flag is cleared, in the pull's
- * transaction, so the local rows and the queue agree.
+ * Discard unsent edits for rows the pull deleted by cascade. Mark the events
+ * non-retryable and clear the pending flags in the pull transaction.
+ * Mark the scope so the client emits `outboxchange` after commit.
  *
- * The cascade follows the local foreign keys. An unsent update that moved a
- * row onto a deleted parent changed that key only locally: the server still has
- * the row under its old parent and did not delete it. Such a move is matched
- * through the relation's referenced fields against the values the deleted rows
- * had. The row's events stay retryable and the row stays pending, so the push
- * is rejected and reconciliation restores the row from the server, instead of
- * the client losing it for good.
- *
- * Discarding an event changes the pending count, so the scope is marked for an
- * `outboxchange` notification after the pull's transaction commits.
+ * Keep all edits for rows with an unsent move onto a deleted parent.
+ * The server may still have those rows under their old parent, so a later
+ * push can reconcile them.
  */
 async function discardPendingEdits(
   scope: IdbTransactionScope,
@@ -292,7 +283,7 @@ async function discardPendingEdits(
 ): Promise<void> {
   // Each pending row's metadata, with the values the row had when the cascade deleted it.
   const pending = new Map<string, { meta: VersionMetaRecord; row: Record<string, unknown> }>();
-  // A Decimal key is matched numerically against every metadata row, so read them once, not per row.
+  // Reuse one metadata scan for numeric comparisons of Decimal keys.
   let snapshot: Map<string, VersionMetaRecord> | undefined;
   for (const { storeName, key, row } of deleted) {
     const model = getModelNameForStore(contract, storeName);
@@ -336,18 +327,13 @@ async function discardPendingEdits(
 }
 
 /**
- * Whether an update's patch changed a foreign key of `row`, a row the cascade
- * deleted, so that it points at one of `deletedRows` (by model). The row's
- * values at deletion are its local values after the update, so a compound key
- * whose patch changed only some of its fields is matched too. They are compared
- * with the fields the key references, which can be a unique field rather than
- * the primary key, in the relation's order.
+ * Check whether the update moved the row onto a deleted parent. Match the
+ * row's values at deletion against the relation's referenced fields in
+ * order. This handles unique references and partly updated compound keys.
  *
- * A patch can list a foreign key without changing it. An update records the
- * values its listed foreign keys had before it in `payload.previous`, and a
- * relation whose listed fields all kept their values is not a move. An event
- * without `previous`, such as one from `updateAll` or an earlier version, is
- * treated as a move, which keeps its edit instead of losing it.
+ * Compare the patched fields with `payload.previous` to detect repeated
+ * values. If a prior value is missing, assume the field changed to preserve
+ * the edit.
  */
 function movesOntoDeletedRow(
   contract: IdbContract,
@@ -397,9 +383,8 @@ interface DomainModel {
 }
 
 /**
- * Decimal values compare numerically, so `"1.5"` and `"1.50"` are one value;
- * other values compare as IndexedDB keys. A null or missing value equals nothing,
- * as a null foreign key points at no row.
+ * Compare Decimal values numerically and compare other key values as IndexedDB
+ * keys. A null or missing foreign key has no target.
  */
 function fieldValuesEqual(
   field: { readonly type?: { readonly codecId?: string } } | undefined,

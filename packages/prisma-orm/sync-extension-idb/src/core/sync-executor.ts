@@ -502,11 +502,9 @@ class SyncInterceptingTransactionScope implements IdbTransactionScope {
   }
 
   /**
-   * The values the foreign-key fields an update's patch lists had before it,
-   * by the row's version-meta id. The rows are read first, with the same key,
-   * range and filter the update uses, and only when the patch lists a foreign
-   * key. A pulled delete uses them to tell an update that moved the row onto
-   * another parent from one that only repeated the parent it had.
+   * Read previous foreign-key values when the patch touches a foreign key.
+   * Use the update's selection and index the values by version metadata ID.
+   * A pulled delete uses them to tell a move from a repeated key.
    */
   async #foreignKeysBefore(
     model: string,
@@ -609,7 +607,7 @@ class SyncInterceptingTransactionScope implements IdbTransactionScope {
           {
             modelName,
             operation: "update",
-            // The server reads only `patch` and `key`; `previous` stays for local bookkeeping.
+            // The client uses `previous` to detect moves when applying a pull.
             payload: before
               ? { patch: plan.patch, key: plan.key, previous: before }
               : { patch: plan.patch, key: plan.key },
@@ -623,7 +621,7 @@ class SyncInterceptingTransactionScope implements IdbTransactionScope {
         const entries: OutboxWriteEntry[] = rows.map((row) => {
           const key = extractKeyFromRow(row, keyPath);
           const before = previous?.get(versionMetaKey(modelName, key));
-          // The server reads only `patch` and `key`; `previous` stays for local bookkeeping.
+          // The client uses `previous` to detect moves when applying a pull.
           const payload =
             plan.write === "delete"
               ? { key }
