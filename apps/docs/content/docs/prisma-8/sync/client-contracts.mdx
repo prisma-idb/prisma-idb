@@ -29,9 +29,29 @@ model Session {
 }
 ```
 
+### Ignore attributes in shared schemas
+
+The IndexedDB family omits ignored fields and models from every contract projection. The sync server strips the IDB exclusion attributes and passes `@ignore` and `@@ignore` through to the SQL family.
+
+| Declaration                                    | SQL contract in Prisma 8 rc.24            |
+| ---------------------------------------------- | ----------------------------------------- |
+| `@ignore` on a scalar or `@@ignore` on a model | Keeps the scalar or model                 |
+| `@ignore` on an owning relation                | Keeps the relation                        |
+| `@ignore` on a list backrelation               | Reports `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` |
+
+- **Creates.** The browser omits ignored fields. Make each ignored scalar on a synced model optional or give it a default so the server can insert the row.
+- **Ownership.** The sync server builds the ownership graph from the server contract passed to `createSyncServer` as `contract`. An ignored owning relation can provide a path to the root if that contract includes it, as the SQL contract above does. If the contract omits the relation, as an IndexedDB contract does, a synced model that depends on that relation to reach the root fails the startup reachability check.
+- **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server.
+
 Each side reads the schema differently:
 
-- **The browser** reads it through the IndexedDB family, with `prismaIdbContract(path, { projection: "client" })`. The `"client"` projection leaves out everything marked. Without `projection`, nothing is left out.
+- **The browser** reads it through the IndexedDB family, with `prismaIdbContract(path, { projection: "client" })`. The projection decides what `@idb.exclude` and `@@idb.exclude` leave out:
+
+  | Projection         | `@idb.exclude` and `@@idb.exclude` | `@ignore` and `@@ignore` |
+  | ------------------ | ---------------------------------- | ------------------------ |
+  | `"client"`         | Left out                           | Left out                 |
+  | Omitted (`"full"`) | Kept                               | Left out                 |
+
 - **The server** can't use the IndexedDB family: a Postgres contract comes from the SQL family, and its parser rejects the unknown `idb` attributes. So `defineConfig` from `@prisma-idb/sync-server/postgres` removes the attributes from the schema text, adds a `Changelog` model, and passes the result to the SQL family, all in memory. Nothing extra is written to disk.
 
 The two sides are separate projects that happen to share a schema. Each has its own contract, its own migrations folder and its own migration history. The browser's client never sees the server's contract.
