@@ -5,8 +5,10 @@
 "@prisma-idb/driver-idb": patch
 ---
 
-The runtime now checks the database's contract marker before its first query or transaction, as Prisma 8's SQL runtime does, and again after another connection upgrades the database and the driver reopens. A missing marker logs a `CONTRACT.MARKER_MISSING` warning, and a marker for another contract logs `CONTRACT.MARKER_MISMATCH`. Unreadable markers log `CONTRACT.MARKER_UNREADABLE`. A marker warning allows the operation to proceed. The check runs even when a middleware answers the query from its own cache. Before, a plain client queried a database it had never checked.
+Clients now check the database's contract marker before their first query or transaction, as Prisma 8's SQL runtime does, and warn when it is missing or names another contract.
 
-Clients now log the warning by default, including `createIdbClient` and `createSyncIdbClient` on a database that you migrated without prisma-idb. Auto-migrating clients write the marker first. If the driver refuses to reconnect after an incompatible upgrade, the marker check logs `CONTRACT.MARKER_UNREADABLE` and the operation also fails with the driver's reconnect error. Warnings go to `console.warn`.
-
-Pass `verifyMarker: false` to `createIdbClient`, `createSyncIdbClient` or `createIdbRuntime` to skip the check. The check compares the `"app"` marker, which belongs to the client's own contract. Extension spaces, such as the sync stores, keep their own marker rows and are not compared.
+- A missing marker logs `CONTRACT.MARKER_MISSING`, a marker for another contract logs `CONTRACT.MARKER_MISMATCH`, and a marker the client can't read logs `CONTRACT.MARKER_UNREADABLE`. Warnings go to `console.warn`, and the operation still runs.
+- When the driver reconnects after another connection upgraded the database, the next query or transaction checks the marker again. If the driver refuses to reconnect because the contract markers changed, the check logs `CONTRACT.MARKER_UNREADABLE` and the operation also fails with the driver's error.
+- The check runs before a middleware can answer a query from its cache.
+- `createIdbClient` and `createSyncIdbClient` also warn on a database that you migrated without prisma-idb. Auto-migrating clients write the marker first, so they warn only after another tab migrates the database to a different contract. Pass `verifyMarker: false` to `createIdbClient`, `createSyncIdbClient` or `createIdbRuntime` to skip the check.
+- The check compares the `"app"` marker. Extension spaces, such as the sync stores, keep their own marker rows and aren't compared.
