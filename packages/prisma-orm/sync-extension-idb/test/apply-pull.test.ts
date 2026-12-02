@@ -649,7 +649,7 @@ describe("applyPull with a foreign key whose parent declares no inverse relation
       SYNC_META_STORE,
     ]);
     bootstrapDb.close();
-    // `User` has no `posts` relation; only `Post.author` describes the reference.
+    // `Post.author` is the only declaration of the relation.
     const contract = defineContract({
       family: idbFamilyPack,
       target: idbTargetPack,
