@@ -277,9 +277,11 @@ function projectModelsForClient(
     }
 
     const { store, key, indexes, ignored } = def;
+    // `def` already pairs a missing `key` with `ignored: true`; picking its
+    // properties one by one hides that pairing from the type checker.
     result[modelName] = {
       store,
-      key,
+      ...(key === undefined ? {} : { key }),
       ...(indexes === undefined ? {} : { indexes }),
       ...(ignored === undefined ? {} : { ignored }),
       ...modelDefaults,
@@ -288,7 +290,7 @@ function projectModelsForClient(
       relations,
       declaredFields: Object.keys(def.fields),
       relationFields: Object.keys(def.relations ?? {}),
-    };
+    } as ProjectedModelDef;
   }
 
   return result;
