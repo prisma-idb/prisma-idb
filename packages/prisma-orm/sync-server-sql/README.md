@@ -183,9 +183,14 @@ Returned pull and rejected-push records contain only top-level fields from the c
 
 Pass the top-level Prisma 8 SQL client as `db`. It must expose `.orm.public.<Model>` and open a new transaction with `.transaction(fn, { isolationLevel: "RepeatableRead" })`. A Prisma transaction scope cannot open the required snapshot. `pull` reads the page, rows and ownership chains in one `REPEATABLE READ` transaction. `resolvePullRecord` uses the same isolation for a single record. Each page uses one connection and reads rows and their ownership chains in sequence. Lower `pullLimit` if pages are slow or your pool is small.
 
-Push replay matches scope, model, key, operation and the decoded payload. On create, explicit null and omission produce different hashes. Adding a nullable field to a queued create and filling it with null counts as a change. Decimal strings such as `"1.0"` and `"1.00"` hash differently. If a model rename, field rename, literal backfill, or other outbox transform changes the write between attempts, the retry is rejected as non-retryable even when the original write committed and its response was lost.
+A repeated push succeeds only when it repeats the write recorded for its event id. Reusing an id for a different write fails as non-retryable. A write matches when its scope, model, key, operation and decoded payload match:
 
-Regenerate the PostgreSQL contract and apply the migration to add the nullable text column `Changelog.payloadHash` before deploying the adapter. The adapter refuses a contract without that field. Existing changelog rows with a null hash match on scope, model, key and operation.
+- **Null and omitted fields:** On create, an explicit `null` and an omitted field hash differently. Adding a nullable field to a queued create and filling it with `null` counts as a change.
+- **Decimal strings:** `"1.0"` and `"1.00"` hash differently.
+- **Outbox transforms:** A model rename, field rename or literal backfill that changes the write between attempts makes the retry non-retryable, even when the original write committed and its response was lost.
+- **Rows from before the migration:** A changelog row with a null `payloadHash` matches on scope, model, key and operation only, so a different payload is not rejected for that row.
+
+Before you deploy the adapter, regenerate the PostgreSQL contract and apply a migration that adds the nullable text column `Changelog.payloadHash`. The adapter refuses a contract without that field.
 
 Malformed records and patches return `RECORD_VALIDATION_FAILURE`; malformed keys return `KEYPATH_VALIDATION_FAILURE`. These failures are non-retryable and open no write transaction. The batch helper revives native dates, bigint and bytes from their JSON representations before validating against the server contract. Updates cannot change the primary key. The adapter's `applyPushEvent` accepts `validatePush`'s `validation-failure` check and returns its code directly.
 
