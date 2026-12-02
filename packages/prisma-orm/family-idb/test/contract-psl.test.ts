@@ -2466,19 +2466,19 @@ describe("@ignore combined with @idb.exclude", () => {
       "a @@ignore with arguments and an @ignore field with arguments",
       `${ignored}(1)\n  ${excluded}`,
       "s String @ignore(1)",
-      [syntax("ignore", tooMany), syntax("ignore", tooMany)],
+      [syntax("ignore", tooMany)],
     ],
     [
       "a @@idb.exclude with arguments on an @@ignore model",
       `${ignored}\n  ${excluded}(1)`,
       "s String @ignore(1)",
-      [syntax("idb.exclude", tooMany), syntax("ignore", tooMany)],
+      [syntax("idb.exclude", tooMany)],
     ],
     [
       "a second @@ignore on an excluded model",
       `${ignored}\n  ${ignored}\n  ${excluded}`,
       "s String @ignore(1)",
-      [["PSL_DUPLICATE_ATTRIBUTE", '`@@ignore` declared more than once on model "Item".'], syntax("ignore", tooMany)],
+      [["PSL_DUPLICATE_ATTRIBUTE", '`@@ignore` declared more than once on model "Item".']],
     ],
     ["an Int default on an @ignore field", excluded, "n Int @default(1.5) @ignore", [intDefault]],
     [
@@ -2493,7 +2493,7 @@ describe("@ignore combined with @idb.exclude", () => {
       "a @@ignore with arguments and an Int default",
       `${ignored}(1)\n  ${excluded}`,
       "n Int @default(1.5)",
-      [syntax("ignore", tooMany), intDefault],
+      [syntax("ignore", tooMany)],
     ],
     [
       "a @@idb.exclude with arguments and an Int default",
@@ -2505,7 +2505,7 @@ describe("@ignore combined with @idb.exclude", () => {
       "a @@idb.exclude with arguments on an @@ignore model with an Int default",
       `${ignored}\n  ${excluded}(1)`,
       "n Int @default(1.5)",
-      [syntax("idb.exclude", tooMany), intDefault],
+      [syntax("idb.exclude", tooMany)],
     ],
   ])("reports %s the same in both projections", (_, modelAttributes, field, expected) => {
     const schema = `model Item {\n  id String @id\n  ${field}\n  ${modelAttributes}\n}`;

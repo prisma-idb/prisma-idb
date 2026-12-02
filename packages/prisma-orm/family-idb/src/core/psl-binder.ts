@@ -914,14 +914,19 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       for (const field of Object.values(model.fields)) refusedFieldAttributes(model, field);
       const markers = model.attributes.filter(({ name }) => name === IDB_EXCLUDE_ATTR);
       if (markers.length === 0) return false;
-      // An @@ignore model is bound and checked in full when the interpreter drops it.
-      if (isModelIgnored(model)) return true;
       // The single-use scan reports repeats. Bind the first marker even when the model is excluded.
+      // `@@ignore` is read too, because the full projection reports a malformed one.
       let readable = refused.size === 0;
-      for (const marker of markers) {
-        if (!refused.has(marker) && interpret(excludeModelSpec, marker, { ...base, selfModel: model }) === undefined) {
+      for (const attribute of model.attributes) {
+        if (refused.has(attribute)) continue;
+        const spec =
+          attribute.name === IDB_EXCLUDE_ATTR
+            ? excludeModelSpec
+            : attribute.name === IGNORE_ATTR
+              ? ignoreModelSpec
+              : undefined;
+        if (spec !== undefined && interpret(spec, attribute, { ...base, selfModel: model }) === undefined)
           readable = false;
-        }
       }
       // The full projection stops at a model whose attributes failed, so it never checks that model's fields.
       if (!readable) return true;
