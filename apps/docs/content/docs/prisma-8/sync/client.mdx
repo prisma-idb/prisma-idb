@@ -58,7 +58,9 @@ The outbox queues tracked writes in commit order across reloads, tabs and clock 
 
 Use `db.outbox.hasPending()` for a sync button and `db.outbox.pendingCount()` for a pending badge. Both include retryable events waiting for backoff. They exclude synced events and permanent rejections (`retryable: false`). Each call reads committed state from IndexedDB.
 
-`db.on("outboxchange", callback)` fires after tracked appends, successful pushes, and failed pushes, including requests that throw or time out. It has no payload; read the pending status again in the callback. A bulk write or push-result transaction emits once after commit, even if it changes several events. A tracked `db.transaction()` also emits once. Rollbacks and reads emit nothing. Low-level `markSynced` and `markFailed` calls participate when used inside this client's `withTransaction` or `rawClient.withTransaction`. If the callback throws after IndexedDB has committed a status change, the client still emits `outboxchange` and rethrows the callback error. Direct raw writes to the outbox store do not emit notifications. Notifications belong to this client instance.
+`db.on("outboxchange", callback)` fires after tracked appends, successful pushes, and failed pushes, including requests that throw or time out. It also fires after a pull commits a discard of unsent edits. It has no payload; read the pending status again in the callback. A bulk write or push-result transaction emits once after commit, even if it changes several events. A tracked `db.transaction()` also emits once.
+
+Rollbacks and reads emit nothing. Low-level `markSynced` and `markFailed` calls participate when used inside this client's `withTransaction` or `rawClient.withTransaction`. If the callback throws after IndexedDB has committed a status change, the client still emits `outboxchange` and rethrows the callback error. Direct raw writes to the outbox store do not emit notifications. Notifications belong to this client instance.
 
 Use `withoutTracking` for writes the server shouldn't receive, such as local-only drafts, or a copy of a row that came from the server:
 
@@ -74,6 +76,18 @@ For each synced record, `_idb_sync_version_meta` records two things:
 - **The last changelog id applied to it.** A row that is not newer counts as already applied, so a repeated or out-of-order pull can't undo a newer change.
 
 The worker maintains this store; you don't write to it.
+
+A pulled delete or ownership revocation can cascade along local foreign keys. When it discards a cascaded row's unsent edits, the same transaction marks their events non-retryable, sets `lastError` to a message starting with `Discarded:` and clears the row's pending status.
+
+- **`SetNull` updates.** Rows the cascade updates keep their pending changes.
+- **Unsent moves.** If an unsent update moved a row onto the deleted parent, the server can still hold the row under its old parent. The row stays pending and all its edits stay queued. If the server rejects the push and returns the current row, reconciliation can restore it.
+- **How the client detects moves.** It compares the fields the relation references, including unique, compound and Decimal values. An update that repeats the same foreign-key values counts as an ordinary edit when the previous values are available.
+
+A discarded event stays in `_idb_sync_outbox` with `synced: false` and `retryable: false`. The worker excludes it from pushes and keeps it until you delete it.
+
+- **Inspect.** Read the outbox through `db.rawClient.withTransaction` and filter for events whose `lastError` starts with `Discarded:`.
+- **Recover.** Use the `payload` to show the edit or re-create the row. Re-creating it queues a fresh event.
+- **Delete.** Remove the event in a `withTransaction` on `_idb_sync_outbox`. The pull already cleared the pending flag, and the next successful cleanup removes the corresponding row in `_idb_sync_outbox_order`.
 
 ### The pull cursor
 
@@ -146,6 +160,8 @@ worker.start();
 The worker doesn't start on its own. Each cycle first pushes: it sends batches of outbox events until none is left to send. It then pulls, but only if no retryable event remains in the outbox. This keeps a pull from landing on an edit the server has not seen. While the server reports more pages, the cycle keeps pulling, pushing any new edits between pages under the same rule. A first sync therefore catches up in one cycle instead of one page per `intervalMs`. A cycle repeats every `intervalMs` while idle, and backs off after failures.
 
 The worker automatically keeps the newest 100 successfully acknowledged outbox events per database, ordered by `createdAt` descending and event id descending for ties. It prunes before each cycle's first push, including idle cycles, and after each push-result batch in the same transaction as the results. Unsent and failed events keep their full payload and error, including permanent rejections. Version metadata is preserved. This cleanup applies only to the worker; direct calls to low-level outbox helpers such as `markSynced` do not prune history.
+
+Cleanup also keeps events a pull discards. See [Conflicts](#conflicts) for how to inspect, recover or delete them.
 
 A failed push, including a request that throws or times out, stays retryable however many times it fails, unless the server says it can never succeed. Events are pushed in order, so an event that is waiting out its backoff holds back the events behind it. After 10 failed tries, `pushcompleted` carries `stalled: { eventId, tries, lastError }` for the oldest event. Show it to the user: the outbox is stuck behind that event, and pulls pause until it clears.
 

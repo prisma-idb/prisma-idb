@@ -36,7 +36,9 @@ Custom handlers also receive `context.storageHash`. Send it to the server, which
 
 `db.outbox.hasPending()` returns `Promise<boolean>`. `db.outbox.pendingCount()` returns `Promise<number>`. Pending events are unsynced and retryable, including those waiting for backoff. Synced events and permanent rejections are excluded.
 
-`db.on("outboxchange", callback)` has no payload. Use it to refresh pending status after tracked appends or push successes and failures, including thrown requests and timeouts. It fires once after each tracked write or transaction commits; a bulk write or push-result batch emits once. Reads and rollbacks emit nothing. Low-level `markSynced` and `markFailed` calls also notify when used inside this client's `withTransaction` or `rawClient.withTransaction`. If IndexedDB has already committed a status change when the callback throws, the client still notifies subscribers and rethrows the callback error. Direct raw writes to the outbox store do not notify. Notifications belong to this client instance.
+`db.on("outboxchange", callback)` has no payload. Use it to refresh pending status after tracked appends or push successes and failures, including thrown requests and timeouts. It also fires after a pull commits a discard of unsent edits. It fires once after each tracked write or transaction commits; a bulk write or push-result batch emits once.
+
+Reads and rollbacks emit nothing. Low-level `markSynced` and `markFailed` calls also notify when used inside this client's `withTransaction` or `rawClient.withTransaction`. If IndexedDB has already committed a status change when the callback throws, the client still notifies subscribers and rethrows the callback error. Direct raw writes to the outbox store do not notify. Notifications belong to this client instance.
 
 Contract mismatches emit only `worker.on("contractmismatch", callback)`, with `{ during: "push" | "pull" }`. They still set status to `"error"`, retry with backoff, and reject `forceSync()` with `ContractMismatchError`. They do not emit the `error` event.
 
@@ -59,6 +61,8 @@ Concurrent calls join the active cycle without changing its options or starting 
 `forceSync()` reports failures through `error` or `contractmismatch` and sets status to `"error"`. Its promise still rejects with the original thrown value, so callers must handle that rejection. Successful cycles return the status to `"idle"`. Per-event server rejections are reported through `pushcompleted` and outbox errors; they do not emit a cycle error unless the cycle throws.
 
 The worker automatically keeps the newest 100 successfully acknowledged outbox events per database, ordered by `createdAt` descending and event id descending for ties. It prunes before each cycle's first push, including idle cycles, and after each push-result batch in the same transaction as the results. Unsent and failed events keep their full payload and error, including permanent rejections. Version metadata is preserved. This cleanup applies only to the worker; direct calls to low-level outbox helpers such as `markSynced` do not prune history.
+
+The worker excludes discarded events from pushes and keeps them through cleanup. You can find them by `retryable: false` and a `lastError` starting with `Discarded:`. Delete them once you have shown or recovered their payload.
 
 The server side uses [`@prisma-idb/sync-server`](https://www.npmjs.com/package/@prisma-idb/sync-server).
 
