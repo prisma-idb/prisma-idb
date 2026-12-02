@@ -1,4 +1,3 @@
-import type { CodecLookup } from "@prisma/orm-framework/components/codec";
 import { canonicalStringify } from "@prisma/orm-framework/utils/canonical-stringify";
 import type { IdbLoweredPlan, IdbQueryPlan } from "./idb-query-plan";
 import type { IdbLowererContext, IdbRuntimeAdapterInstance } from "./runtime-adapter-instance";
@@ -16,27 +15,14 @@ import type { IdbLowererContext, IdbRuntimeAdapterInstance } from "./runtime-ada
  * transform for stored values, so no field needs encoding. Structured AST
  * filters and sort specifications become canonical closure identities for
  * middleware; the driver remains independent of the query layer.
- *
- * The `codecs` constructor parameter matches the framework adapter shape and
- * is the extension point for field encoding with non-identity codecs.
  */
 export class IdbAdapter implements IdbRuntimeAdapterInstance {
   readonly familyId = "idb" as const;
   readonly targetId = "idb" as const;
 
-  readonly #codecs: CodecLookup;
-
-  constructor(codecs: CodecLookup) {
-    this.#codecs = codecs;
-  }
-
   /** Preserve the driver operation and carry structured closure identity through lowering. */
   lower(plan: IdbQueryPlan, ctx: IdbLowererContext): Promise<IdbLoweredPlan> {
-    // If a codec ever transforms stored values, encode plan.idbPlan's
-    // record and key fields here: resolve each field's codec through
-    // this.#codecs and ctx.contract, then call codec.encode(value, ctx).
-    void this.#codecs; // codec registry for per-field encoding
-    void ctx.contract; // contract storage schema (field→codec resolution)
+    void ctx.contract; // contract storage schema
     void ctx.signal; // AbortSignal for cooperative cancellation
     const ast = plan.ast;
     if (ast === undefined) return Promise.resolve(plan.idbPlan);
