@@ -219,7 +219,12 @@ Push results include the first retryable failure and omit all later events. The 
 
 When a database write fails, `applyPushEvent` logs the real error on the server and returns a generic failure. Database details such as constraint names do not reach the browser. The failure is non-retryable when the database reports SQLSTATE class 22 (data exception) or class 23 (integrity constraint violation), such as a unique violation. Retrying the same write cannot succeed. Every other failure stays retryable, including lost connections, timeouts, deadlocks and errors with no SQLSTATE.
 
-If a retry hits a unique key of its own first request, which timed out but still committed, `applyPushEvent` returns `success: true`.
+A client that times out retries the same event, possibly while its first request is still running. Each push takes an advisory lock on its event id before it checks the changelog, so the retry waits for the first request to finish. If the first request committed, the retry returns `success: true` without writing again. If it rolled back, the retry applies the event.
+
+This needs every server that writes to the database to take the lock. During a rolling deploy from a version without it, a retry can still race its first request:
+
+- A create that hits a unique key of its first request returns `success: true`.
+- A delete or ownership change can return `SCOPE_VIOLATION` with `record: null`, even though its first request committed. The client marks the event failed.
 
 ### Rejected events carry the server's row
 

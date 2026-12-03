@@ -24,6 +24,7 @@
 
 /** Namespaces this package's locks, so they can't collide with the app's own `pg_advisory_*` keys. */
 const SCOPE_LOCK_CLASS = 0x70_69_64_62; // "pidb"
+const EVENT_LOCK_CLASS = 0x70_69_64_65; // "pide"
 
 /** The raw SQL builder surface used to declare the lock query’s isolation-level result. */
 interface RawSqlBuilder {
@@ -58,12 +59,42 @@ export async function lockScope(db: unknown, tx: unknown, scopeKey: string): Pro
     .returnsRow({ level: "pg/text@1" })
     .build();
   const [row] = (await scope.query(lockPlan as never)) as { level: string }[];
-  const level = row?.level;
+  assertReadCommitted(row?.level);
+}
+
+/** Throws for a level whose snapshot is fixed before a lock wait, so reads after the lock could miss its holder's commit. */
+function assertReadCommitted(level: string | undefined): void {
   if (level === undefined || SNAPSHOT_ISOLATION_LEVELS.has(level)) {
     throw new Error(
       `Pushes require the READ COMMITTED transaction isolation level, but this transaction runs at ${
         level ?? "an unknown level"
-      }: the changelog id is ordered against the scope's highest id, which a snapshot taken before the scope lock can miss.`
+      }: reads after a push's locks must see the commits those locks waited for, which a snapshot taken earlier can miss.`
     );
   }
+}
+
+/**
+ * Takes the per-event lock on `tx`'s connection, waiting if another open
+ * transaction holds it. Take it before checking whether the event already
+ * applied.
+ *
+ * A client that times out retries the same event while the first request may
+ * still be running. Without this lock the retry can check the changelog before
+ * the first request commits, then find the row deleted or moved once the first
+ * request commits, and report a failure for a write that succeeded. With it,
+ * the retry waits for the first request to finish and then sees its changelog
+ * row. `hashtext` collisions only make unrelated events wait for each other.
+ *
+ * Throws at REPEATABLE READ or SERIALIZABLE, where the changelog check would
+ * use a snapshot from before the wait. Servers that don't take this lock, such
+ * as older versions during a rolling deploy, are not covered.
+ */
+export async function lockEvent(db: unknown, tx: unknown, eventId: string): Promise<void> {
+  const { sql } = (db as { raw: { sql: (strings: TemplateStringsArray, ...values: unknown[]) => RawSqlBuilder } }).raw;
+  const lockPlan = sql`SELECT current_setting('transaction_isolation') AS level
+    FROM pg_advisory_xact_lock(${EVENT_LOCK_CLASS}::int4, hashtext(${eventId}))`
+    .returnsRow({ level: "pg/text@1" })
+    .build();
+  const [row] = (await (tx as SqlScope).query(lockPlan as never)) as { level: string }[];
+  assertReadCommitted(row?.level);
 }

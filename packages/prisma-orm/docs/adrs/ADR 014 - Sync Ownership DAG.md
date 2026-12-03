@@ -92,8 +92,9 @@ For each outbox event, the server and adapter follow this sequence:
 Null optional tenant parents need no check. A populated foreign key that references a missing tenant parent fails.
 
 The adapter must run the authorization checks, record write and changelog write in one transaction.
-On PostgreSQL, it locks an update or delete target with `FOR UPDATE` first.
-It then locks each ownership hop and populated tenant parent with `FOR SHARE`, from child to root.
+On PostgreSQL, it first takes an advisory lock on the event id and checks the changelog for that id.
+It then locks an update or delete target with `FOR UPDATE`.
+Next, it locks each ownership hop and populated tenant parent with `FOR SHARE`, from child to root.
 Updates also lock the candidate row's parents, including a new parent after reassignment.
 Each lock precedes a fresh ORM read at READ COMMITTED and stays held until commit.
 A missing row after a lock wait breaks the ownership chain and returns `SCOPE_VIOLATION`.
@@ -101,6 +102,7 @@ The scope advisory lock comes last, before the changelog id is allocated.
 Shared parent locks let pushes to different children proceed together.
 Pull and rejected-record reads take no row locks.
 **Updated (2026-11-23).** The SQL adapter requires PostgreSQL for row and advisory locks. `createSqlSyncAdapter` rejects contracts for other targets at startup.
+**Updated (2026-12-03).** A push takes the event-id advisory lock before the target lock. A retry of the same event waits for its first request instead of finding its target already deleted or moved and returning `SCOPE_VIOLATION`.
 `sync-server` describes the checks but cannot enforce the transaction because it never accesses the database.
 
 #### Example: Alice's FoodEntry
