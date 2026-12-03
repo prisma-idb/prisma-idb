@@ -24,6 +24,7 @@
 
 /** Namespaces this package's locks, so they can't collide with the app's own `pg_advisory_*` keys. */
 const SCOPE_LOCK_CLASS = 0x70_69_64_62; // "pidb"
+const EVENT_LOCK_CLASS = 0x70_69_64_65; // "pide"
 
 /** The raw SQL builder surface used to declare the lock query’s isolation-level result. */
 interface RawSqlBuilder {
@@ -66,4 +67,24 @@ export async function lockScope(db: unknown, tx: unknown, scopeKey: string): Pro
       }: the changelog id is ordered against the scope's highest id, which a snapshot taken before the scope lock can miss.`
     );
   }
+}
+
+/**
+ * Takes the per-event lock on `tx`'s connection, waiting if another open
+ * transaction holds it. Take it before checking whether the event already
+ * applied.
+ *
+ * A client that times out retries the same event while the first request may
+ * still be running. Without this lock the retry can check the changelog before
+ * the first request commits, then find the row deleted or moved once the first
+ * request commits, and report a failure for a write that succeeded. With it,
+ * the retry waits for the first request to finish and then sees its changelog
+ * row. `hashtext` collisions only make unrelated events wait for each other.
+ */
+export async function lockEvent(db: unknown, tx: unknown, eventId: string): Promise<void> {
+  const { sql } = (db as { raw: { sql: (strings: TemplateStringsArray, ...values: unknown[]) => RawSqlBuilder } }).raw;
+  const lockPlan = sql`SELECT 1 AS locked FROM pg_advisory_xact_lock(${EVENT_LOCK_CLASS}::int4, hashtext(${eventId}))`
+    .returnsRow({ locked: "pg/int4@1" })
+    .build();
+  await (tx as SqlScope).query(lockPlan as never);
 }

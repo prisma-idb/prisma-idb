@@ -9,6 +9,7 @@ import {
   prepareParentReferenceChecks,
 } from "./authorization";
 import { lockRow, lockingRowReader } from "./row-lock";
+import { lockEvent } from "./scope-lock";
 import { appendChangelogRow, isEventApplied } from "./changelog";
 import { isDeterministicWriteFailure, sqlState } from "./sqlstate";
 import { reviveWireValues, WireValidationError } from "./wire-values";
@@ -187,7 +188,9 @@ export async function applyPushEvent(
  * On Postgres, locks the target FOR UPDATE, then reads each ownership and
  * candidate-parent hop under FOR SHARE, from child to root. Locks are held
  * until commit. Each ORM read follows its locking statement so it sees any
- * ownership change committed while waiting. The scope advisory lock is last.
+ * ownership change committed while waiting. The event's advisory lock is
+ * first, so a retried event waits for its first request to finish; the scope
+ * advisory lock is last.
  *
  * `db` must expose `.transaction(fn)`, calling `fn` with a scope whose
  * `.orm.public` works the same way `db.orm.public` does — the same
@@ -219,6 +222,8 @@ export async function applyPushEventDecoded(
 
   try {
     return await (db as { transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> }).transaction(async (tx) => {
+      // Wait for any other request for this event, so the check below sees its commit.
+      await lockEvent(db, tx, event.id);
       if (await isEventApplied(tx, event.id)) return { id: event.id, success: true };
 
       // The decoded payload carries the key; for an update, everything else is the patch.
@@ -278,8 +283,9 @@ export async function applyPushEventDecoded(
     // Log the real error server-side only — it can carry DB-internal detail
     // (constraint names, SQL fragments) that shouldn't reach the client.
     console.error(`push apply failed for event ${event.id}`, err);
-    // A timed-out first request can commit after the client's retry started:
-    // the retry then hits the first one's unique key. The event did apply.
+    // A request from a server without the event lock, such as during a
+    // rolling deploy, can commit after this retry's changelog check. The retry
+    // then hits the first request's unique key, and the event did apply.
     let retryable = !isDeterministicWriteFailure(err);
     if (sqlState(err) === "23505") {
       const applied = await wasApplied(db, event.id);

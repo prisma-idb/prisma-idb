@@ -104,7 +104,8 @@ See the [term definitions](../sync-server/README.md#tenant-parent-rules) for sco
 
 ### Concurrent ownership changes
 
-On PostgreSQL, a push locks an update or delete target with `FOR UPDATE`.
+On PostgreSQL, a push first takes an advisory lock on its event id, so a retry of the same event waits for the first request to finish.
+It then locks an update or delete target with `FOR UPDATE`.
 It then locks ownership hops and tenant parents with `FOR SHARE`, from child to root, before taking the scope advisory lock.
 Updates include both stored and candidate parents.
 These locks stay held until commit, so a parent cannot be reassigned or deleted after authorization.

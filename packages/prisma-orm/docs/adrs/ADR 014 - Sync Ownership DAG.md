@@ -101,6 +101,8 @@ The scope advisory lock comes last, before the changelog id is allocated.
 Shared parent locks let pushes to different children proceed together.
 Pull and rejected-record reads take no row locks.
 **Updated (2026-11-23).** The SQL adapter requires PostgreSQL for row and advisory locks. `createSqlSyncAdapter` rejects contracts for other targets at startup.
+
+**Updated (2026-12-03).** Before the target lock, a push takes an advisory lock on its event id and then checks the changelog for that id. A retry of the same event waits for the first request to finish instead of finding its target already deleted or moved and returning `SCOPE_VIOLATION`.
 `sync-server` describes the checks but cannot enforce the transaction because it never accesses the database.
 
 #### Example: Alice's FoodEntry

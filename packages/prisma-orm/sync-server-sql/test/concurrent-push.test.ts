@@ -18,7 +18,7 @@ type TestDb = Awaited<ReturnType<typeof testDb>>;
  * insert and *before* its transaction commits — the window in which a
  * concurrent push can insert a later changelog id and commit first.
  */
-function pausedAfterChangelogInsert(db: TestDb) {
+function pausedAfterChangelogInsert(db: TestDb, options: { withoutEventLock?: boolean } = {}) {
   let inserted!: () => void;
   let release!: () => void;
   const insertedSignal = new Promise<void>((resolve) => (inserted = resolve));
@@ -48,7 +48,9 @@ function pausedAfterChangelogInsert(db: TestDb) {
     const models = tx.orm.public as unknown as Record<string, Root>;
     return {
       execute: tx.execute.bind(tx),
-      query: tx.query.bind(tx),
+      // Skipping the event lock stands in for a server from before it, such as during a rolling deploy.
+      query: (plan: Parameters<typeof tx.query>[0]) =>
+        options.withoutEventLock && isEventLock(plan) ? Promise.resolve([]) : tx.query(plan),
       orm: {
         public: new Proxy({} as Record<string, Root>, {
           get: (_, model: string) => (model === "Changelog" ? wrapRoot(models[model]!) : models[model]),
@@ -63,6 +65,12 @@ function pausedAfterChangelogInsert(db: TestDb) {
     transaction: (fn: (tx: never) => Promise<unknown>) => db.transaction((tx) => fn(wrapTx(tx) as never)),
   };
   return { db: wrapped, inserted: insertedSignal, release };
+}
+
+/** Whether a raw plan is the per-event advisory lock push takes before its changelog check. */
+function isEventLock(plan: unknown): boolean {
+  const text = JSON.stringify(plan);
+  return text.includes("pg_advisory_xact_lock") && text.includes("AS locked");
 }
 
 /** Signals before the retry's Board insert, which must wait for the first request's commit. */
@@ -160,14 +168,15 @@ describe("concurrent pushes on one scope", () => {
   });
 
   it.each([false, true])(
-    "stores one mutation and changelog after concurrent redelivery and a lost acknowledgement (read failure = %s)",
+    "stores one mutation and changelog when a request without the event lock commits during a retry (read failure = %s)",
     async (failAppliedRead) => {
       const db = await testDb();
       await seed(db, { User: [{ id: "u1", name: "Ann" }] });
 
-      // The first request applied the event but has not committed; a timed-out
-      // client retries the same event meanwhile and collides with its unique keys.
-      const first = pausedAfterChangelogInsert(db);
+      // The first request applied the event but has not committed, and it never
+      // took the event lock. A timed-out client retries the same event meanwhile
+      // and collides with its unique keys.
+      const first = pausedAfterChangelogInsert(db, { withoutEventLock: true });
       const pushFirst = adapter.applyPush(first.db, { scopeKey: "u1", events: [createBoard("ea", "ba", "u1")] });
       const observed = observedBoardInsert(db, failAppliedRead);
       const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -207,6 +216,37 @@ describe("concurrent pushes on one scope", () => {
       expect((await pullAll(db, "u1", null)).map((log) => log.keyPath)).toEqual(["ba"]);
     }
   );
+
+  it("acknowledges a retried delete once the first request commits", async () => {
+    const db = await testDb();
+    await seed(db, { User: [{ id: "u1", name: "Ann" }], Board: [{ id: "ba", ownerId: "u1" }] });
+    const input = {
+      scopeKey: "u1",
+      events: [{ id: "ea", entityType: "Board", operation: "delete" as const, payload: { key: "ba" } }],
+    };
+
+    // The client times out while the first request is still open and retries.
+    // The retry must wait for that request rather than find the board gone.
+    const first = pausedAfterChangelogInsert(db);
+    const pushFirst = adapter.applyPush(first.db, input);
+    let retry: ReturnType<typeof adapter.applyPush>;
+    let retrySettled = false;
+    try {
+      await first.inserted;
+      retry = adapter.applyPush(db, input);
+      void retry.finally(() => (retrySettled = true));
+      await sleep(100);
+      expect(retrySettled).toBe(false);
+    } finally {
+      first.release();
+    }
+
+    const expected = { ok: true, results: [{ id: "ea", success: true }] };
+    expect(await pushFirst).toEqual(expected);
+    expect(await retry).toEqual(expected);
+    expect(await db.orm.public.Board.all().toArray()).toEqual([]);
+    expect(await db.orm.public.Changelog.where({ outboxEventId: "ea" }).all().toArray()).toHaveLength(1);
+  });
 
   it("does not block pushes on a different scope", async () => {
     const db = await testDb();
