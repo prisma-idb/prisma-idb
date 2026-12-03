@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createSyncFetchHandlers, ContractMismatchError } from "@prisma-idb/sync-extension-idb/client";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import { createSqlSync } from "../src/exports/index";
-import { encodeWireValues } from "../src/core/wire-values";
 import {
   testBigClientContract,
   testBigSyncServer,
@@ -12,27 +11,6 @@ import {
   testDb,
   testSyncServer,
 } from "./helpers";
-
-// Wraps the real encoder so a test can supply a record that fails to encode or serialize.
-vi.mock("../src/core/wire-values", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/core/wire-values")>();
-  return { ...actual, encodeWireValues: vi.fn(actual.encodeWireValues) };
-});
-
-const encodingFailures = [
-  {
-    stage: "encoding",
-    encode: () => {
-      throw new RangeError("Invalid time value");
-    },
-    message: "Invalid time value",
-  },
-  {
-    stage: "serialization",
-    encode: () => ({ json: { nested: 1n } }),
-    message: "BigInt",
-  },
-];
 
 const handlers = createSqlSync({
   contract: testContract,
@@ -202,38 +180,6 @@ describe("sync HTTP handlers", () => {
     ]);
   });
 
-  it.each(encodingFailures)(
-    "returns the applied push results when a rejected record fails during $stage",
-    async ({ encode }) => {
-      const big = createSqlSync({
-        contract: testContract,
-        clientContract: testBigClientContract,
-        rootModel: "BigUser",
-        db: testDb,
-        scopeKey: "1",
-      });
-      const storageHash = testBigSyncServer.clientStorageHash;
-      const push = async (events: unknown[]) =>
-        big.push(
-          new Request("https://sync.test/push", { method: "POST", body: JSON.stringify({ storageHash, events }) })
-        );
-      await push([
-        { id: "root", entityType: "BigUser", operation: "create", payload: { id: "1", name: "Ann" } },
-        { id: "item", entityType: "BigItem", operation: "create", payload: { id: "11", ownerId: "1", name: "first" } },
-      ]);
-      vi.mocked(encodeWireValues).mockImplementationOnce(encode);
-      const response = await push([
-        { id: "ok", entityType: "BigItem", operation: "create", payload: { id: "12", ownerId: "1", name: "second" } },
-        { id: "move", entityType: "BigItem", operation: "update", payload: { key: "11", patch: { ownerId: "2" } } },
-      ]);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual([
-        { id: "ok", success: true },
-        { id: "move", success: false, error: "SCOPE_VIOLATION", retryable: false },
-      ]);
-    }
-  );
-
   it("refuses a Json value from PostgreSQL that JSON can't represent in a pulled or rejected record", async () => {
     const sync = createSqlSync({
       contract: testContract,
@@ -269,10 +215,18 @@ describe("sync HTTP handlers", () => {
 
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const rejected = await push([
+      const response = await push([
+        {
+          id: "ok",
+          entityType: "JsonItem",
+          operation: "create",
+          payload: { id: "j2", ownerId: "u1", value: 2, jsonValue: 2, optionalValue: null },
+        },
         { id: "move", entityType: "JsonItem", operation: "update", payload: { key: "j1", patch: { ownerId: "u2" } } },
       ]);
-      expect(await rejected.json()).toEqual([
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual([
+        { id: "ok", success: true },
         { id: "move", success: false, error: "SCOPE_VIOLATION", retryable: false },
       ]);
       expect(logged).toHaveBeenCalledWith(
@@ -301,35 +255,6 @@ describe("sync HTTP handlers", () => {
       { id: "range", success: false, error: "KEYPATH_VALIDATION_FAILURE", retryable: false, record: null },
     ]);
   });
-
-  it.each(encodingFailures)(
-    "names the changelog entry when a pull record fails during $stage",
-    async ({ encode, message }) => {
-      const big = createSqlSync({
-        contract: testContract,
-        clientContract: testBigClientContract,
-        rootModel: "BigUser",
-        db: testDb,
-        scopeKey: "1",
-      });
-      const storageHash = testBigSyncServer.clientStorageHash;
-      await big.push(
-        new Request("https://sync.test/push", {
-          method: "POST",
-          body: JSON.stringify({
-            storageHash,
-            events: [{ id: "root", entityType: "BigUser", operation: "create", payload: { id: "1", name: "Ann" } }],
-          }),
-        })
-      );
-      vi.mocked(encodeWireValues).mockImplementationOnce(encode);
-      const response = await big.pull(new Request(`https://sync.test/pull?storageHash=${storageHash}`));
-      expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({
-        error: expect.stringMatching(new RegExp(`changelog entry \\S+ \\(BigUser\\): .*${message}`)),
-      });
-    }
-  );
 
   it("maps malformed JSON, malformed events, duplicate ids, oversized batches and invalid cursors to 400", async () => {
     const invalidJson = await handlers.push(new Request("https://sync.test/push", { method: "POST", body: "{" }));

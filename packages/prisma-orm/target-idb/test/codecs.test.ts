@@ -210,6 +210,14 @@ describe("idb/json@1", () => {
     expect(input.items[0]).toBe(-0);
   });
 
+  it("encodes JSON arrays without depending on their prototype", () => {
+    const withoutPrototype = Object.setPrototypeOf([-0, { value: 1 }], null);
+    const withOverriddenMap = Object.setPrototypeOf([2], { map: () => [99] });
+
+    expect(toJson(codec, withoutPrototype)).toStrictEqual([0, { value: 1 }]);
+    expect(toJson(codec, withOverriddenMap)).toStrictEqual([2]);
+  });
+
   it("refuses undefined object members and array elements", () => {
     for (const value of [{ note: undefined }, [undefined], { items: [1, undefined] }]) {
       expect(() => toJson(codec, value)).toThrow(/cannot be represented as JSON/);
