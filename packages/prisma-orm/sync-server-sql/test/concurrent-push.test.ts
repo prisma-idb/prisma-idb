@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OrmRoot } from "../src/core/orm-root";
 import { createSqlSyncAdapter } from "../src/core/create-adapter";
@@ -50,7 +51,7 @@ function pausedAfterChangelogInsert(db: TestDb, options: { withoutEventLock?: bo
       execute: tx.execute.bind(tx),
       // Skipping the event lock stands in for a server from before it, such as during a rolling deploy.
       query: (plan: Parameters<typeof tx.query>[0]) =>
-        options.withoutEventLock && isEventLock(plan) ? Promise.resolve([]) : tx.query(plan),
+        options.withoutEventLock && isEventLock(plan) ? Promise.resolve([{ level: "read committed" }]) : tx.query(plan),
       orm: {
         public: new Proxy({} as Record<string, Root>, {
           get: (_, model: string) => (model === "Changelog" ? wrapRoot(models[model]!) : models[model]),
@@ -70,7 +71,23 @@ function pausedAfterChangelogInsert(db: TestDb, options: { withoutEventLock?: bo
 /** Whether a raw plan is the per-event advisory lock push takes before its changelog check. */
 function isEventLock(plan: unknown): boolean {
   const text = JSON.stringify(plan);
-  return text.includes("pg_advisory_xact_lock") && text.includes("AS locked");
+  // The event lock's class key, "pide", is a bound parameter; the scope lock uses "pidb".
+  return text.includes("pg_advisory_xact_lock") && text.includes(String(0x70_69_64_65));
+}
+
+/** Resolves once some session in the test database waits on a lock, polling `pg_locks`. */
+async function someoneWaitsOnALock(): Promise<void> {
+  const connection = new pg.Client({ connectionString: process.env["DATABASE_URL"] });
+  await connection.connect();
+  try {
+    for (const started = Date.now(); Date.now() - started < 5000; await sleep(10)) {
+      const { rows } = await connection.query("SELECT 1 FROM pg_locks WHERE NOT granted");
+      if (rows.length > 0) return;
+    }
+    throw new Error("No session waited on a lock");
+  } finally {
+    await connection.end();
+  }
 }
 
 /** Signals before the retry's Board insert, which must wait for the first request's commit. */
@@ -230,13 +247,16 @@ describe("concurrent pushes on one scope", () => {
     const first = pausedAfterChangelogInsert(db);
     const pushFirst = adapter.applyPush(first.db, input);
     let retry: ReturnType<typeof adapter.applyPush>;
-    let retrySettled = false;
     try {
       await first.inserted;
       retry = adapter.applyPush(db, input);
-      void retry.finally(() => (retrySettled = true));
-      await sleep(100);
-      expect(retrySettled).toBe(false);
+      // Release the first request only once the retry is blocked behind it.
+      await Promise.race([
+        someoneWaitsOnALock(),
+        retry.then(() => {
+          throw new Error("The retry finished before waiting for the first request");
+        }),
+      ]);
     } finally {
       first.release();
     }
