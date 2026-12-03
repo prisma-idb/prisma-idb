@@ -113,6 +113,20 @@ describe("validateRecord", () => {
       expect(validateRecord(schema, "Item", { ...valid, ...patch }).ok).toBe(false);
     }
   });
+  it("validates non-enumerable declared fields in both partial validation paths", () => {
+    const fields = { name: field("idb/string@1") };
+    const direct = contract(fields);
+    const copied = contract({ ...fields, toString: field("idb/string@1") });
+    const missingValue = Object.defineProperty({}, "id", { value: undefined });
+    const fullRecord = Object.defineProperty({ name: "name", toString: "title" }, "id", { value: "a" });
+    const options = { partial: true };
+
+    const invalid = validateRecord(direct, "Item", missingValue, options);
+    expect(invalid.ok).toBe(false);
+    expect(validateRecord(copied, "Item", missingValue, options)).toEqual(invalid);
+    expect(validateRecord(copied, "Item", fullRecord)).toEqual({ ok: true });
+  });
+
   it("validates Date subclasses without cloning their private state", () => {
     class CalendarDate extends Date {
       readonly #time = super.getTime();
