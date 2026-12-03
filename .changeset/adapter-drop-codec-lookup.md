@@ -1,5 +1,6 @@
 ---
 "@prisma-idb/adapter-idb": minor
+"@prisma-idb/client-idb": patch
 "@prisma-idb/sync-extension-idb": patch
 ---
 
