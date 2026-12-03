@@ -118,7 +118,11 @@ function copyWithoutNegativeZero(value: JsonValue, copies: Map<object, JsonValue
   if (known !== undefined) return known;
   let copy: JsonValue;
   if (isJsonArray(value)) {
-    copy = value.map((entry) => copyWithoutNegativeZero(entry, copies));
+    const entries: JsonValue[] = [];
+    for (let index = 0; index < value.length; index++) {
+      entries.push(copyWithoutNegativeZero(value[index]!, copies));
+    }
+    copy = entries;
   } else {
     // fromEntries defines own properties, so a "__proto__" member stays a member.
     copy = Object.fromEntries(
