@@ -147,15 +147,23 @@ function buildShape(
     shape[optional ? `${name}?` : name] = buildField(contract, field, lookup, `${owner} field "${name}"`);
   }
   const validator = type(shape);
-  const hasPrototypeField = Object.keys(fields).some((name) => Object.hasOwn(Object.prototype, name));
+  const fieldNames = Object.keys(fields);
+  const hasPrototypeField = fieldNames.some((name) => Object.hasOwn(Object.prototype, name));
   // ArkType reads inherited properties. A predicate can validate a shallow own-property copy
   // without a morph deep-cloning native field values, such as a Date subclass.
   return type("object").narrow((record, context) => {
     const prototype: unknown = Object.getPrototypeOf(record);
-    const input =
-      prototype === null || (prototype === Object.prototype && !hasPrototypeField)
-        ? record
-        : Object.assign(Object.create(null) as Record<string, unknown>, record);
+    let input = record;
+    if (prototype !== null && (prototype !== Object.prototype || hasPrototypeField)) {
+      const ownFields = Object.assign(Object.create(null) as Record<string, unknown>, record);
+      // Non-enumerable declared fields are still supplied and must be validated.
+      for (const name of fieldNames) {
+        if (!Object.hasOwn(ownFields, name) && Object.hasOwn(record, name)) {
+          ownFields[name] = (record as Record<string, unknown>)[name];
+        }
+      }
+      input = ownFields;
+    }
     const result = validator(input);
     if (!(result instanceof type.errors)) return true;
     context.errors.merge(result);
