@@ -103,7 +103,7 @@ Regenerate the contract space, run preflight, and commit the files together. Tes
 
 ## Fill an unresolved transform
 
-When you add a required field without a supported literal default, or make an incompatible field change, planning writes a scaffold with unresolved placeholders. Emitting it unchanged reports `MIGRATION.UNFILLED_PLACEHOLDER`. The structured error lists all unfilled slots, including those nested in `pipe`. Replace each placeholder with a field transform, then emit the migration again. For example, adding `status String` produces a field transform like this:
+When you add a required field without a supported literal default, or make an incompatible field change, planning writes a scaffold with unresolved placeholders. Emitting it unchanged reports `MIGRATION.UNFILLED_PLACEHOLDER`, and the structured error lists all unfilled slots, including those nested in `pipe`. To ask for a placeholder on a field, see [Convert or backfill a field](#convert-or-backfill-a-field). Replace each placeholder with a field transform, then emit the migration again. For example, adding `status String` produces a field transform like this:
 
 ```ts
 transformRecordsOp("Todo", {
@@ -127,6 +127,12 @@ Use `setLiteral(...)` when you intend to overwrite every old value with the same
 
 The DSL also has no transform that fills only `null`. `defaultIfMissing(...)` preserves `null`. Changing a nullable field to required therefore has no supported transform that fills null values while preserving other values. Keep the field nullable when existing records can contain `null`. For an unsupported required-field addition, add the field as nullable so it needs no backfill, as shown above.
 
+A literal reset affects synced data as follows:
+
+- **Stored rows and queued creates:** `setLiteral(...)` overwrites them.
+- **Queued update patches:** They keep their original values. Sync outstanding updates before you ship a type change that uses a literal reset.
+- **A synced field that changes type:** Use `coerce(...)` when it supports the conversion.
+
 Add the needed imports to the generated file and remove unused ones. Keep its `describe()` hashes and unrelated operations. Regenerate the package, then bundle and check it:
 
 ```bash
@@ -139,24 +145,45 @@ Do not ship the scaffold unchanged. Package emission, preflight, and runtime app
 
 ## Rename a field without losing its values
 
-Change the field name in the schema, emit the contract, and plan a migration. The planner treats this as a removal and an addition. It does not infer a rename.
+The planner never guesses a rename: on its own, a changed field name plans a removal and an addition. Tell it about the rename with `--rename old:new`, naming the field's model as the new schema names it:
 
-To rename `title` to `label`, replace the planned `title` removal and the `label` backfill or placeholder with:
+```bash
+pnpm exec prisma-idb migration plan --name rename-title --rename Todo.title:Todo.label
+```
+
+The planned migration moves each record's value instead of dropping it:
 
 ```ts
-import { transformRecordsOp } from "@prisma-idb/target-idb/migration";
-
 transformRecordsOp("Todo", {
   renameFields: { label: "title" },
 });
 ```
 
-`renameFields` maps the new name to the old name. Keep unrelated field transforms and removals. If the renamed field also changes type, put its value transform under the new name. Renames run before value transforms; removals run last. Key fields cannot be renamed, transformed, or removed.
+`renameFields` maps the new name to the old name. Edge cases:
 
-Run the edited migration file with `npx tsx`, regenerate the contract space, and run preflight as shown above. Check an old record to confirm that its value survives under the new name.
+- **Type change:** If the renamed field's values don't fit its new type, the plan also leaves a placeholder under the new name for you to fill.
+- **Order:** Renames run before value transforms, and removals run last.
+- **Key fields** cannot be renamed, transformed or removed.
+- **Several renames:** Repeat `--rename`.
+
+You can also write `renameFields` by hand in an existing migration. Run the edited migration file with `npx tsx`, regenerate the contract space, and run preflight as shown above. Check an old record to confirm that its value survives under the new name.
+
+## Convert or backfill a field
+
+`--convert Model.field` and `--backfill Model.field` ask the planner for a placeholder that you fill in. Name the field as the new contract spells it, even if the field is also renamed. For example, `--convert Todo.name --rename Todo.title:Todo.name` converts the values stored as `Todo.title`. Flag order does not matter. Planning refuses a statement in these cases:
+
+- **`--convert` on an unchanged type:** A field with the same type in both contracts has no values to convert.
+- **`--backfill` on a required field:** A field that was already required has a value in every row. Omit `--backfill` for a new required field with a supported literal default, because the planner already uses that default to fill existing records.
+- **A moved model or a key field:** Both flags require the model to keep its existing store. Primary-key fields are excluded.
+- **A typo:** A statement that names a model or field missing from the contract is refused, so it never plans silently.
+
+Two more cases need no statement:
+
+- **Incompatible enum change:** Plan without `--convert` and fill the generated placeholder. The statement resolver sees both enum fields as using the string codec.
+- **New or changed indexes on a rewritten store:** The migration builds them after it transforms the records, so a unique index checks the resulting values.
 
 ## Remove a field
 
 Remove the field from the schema, emit, and plan. Review the generated `removeFields` operation and the planner's data-loss warning. The migration deletes that field from existing records. It also removes it from queued sync payloads.
 
-If the change was a rename, replace the removal and addition as shown above before shipping. Otherwise, regenerate the contract space, run preflight, and commit the migration with the emitted contract and snapshot.
+For a field rename, edit the generated migration to use `renameFields` as shown above. You can also remove the unshipped migration package and plan it again with `--rename`. Regenerate the contract space, run preflight, and commit the migration with the emitted contract and snapshot.
