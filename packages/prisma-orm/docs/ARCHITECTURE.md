@@ -233,7 +233,9 @@ One entrypoint, `./runtime`, exporting `createIdbRuntime`, `IdbRuntime` and `Idb
 | `verifyMarker()`            | Checks that the database's marker matches the contract's `storageHash`.   |
 | `close()`                   | Closes the connection.                                                    |
 
-Before its first query or transaction, and again after the driver reconnects, the runtime reads the `"app"` marker and logs a warning if it is missing or names another contract. The check never blocks the operation, and `verifyMarker: false` turns it off.
+The first query or transaction waits for the runtime to finish reading the `"app"` marker. A missing, mismatched, or unreadable marker only logs a warning; the marker check does not fail or skip the operation. Set `verifyMarker: false` to skip the check.
+
+The runtime repeats the check on the next query or transaction when the driver's `connectionGeneration` changes. A custom driver that omits `connectionGeneration` or keeps it constant does not trigger another check after reconnecting.
 
 Middleware gets a context with a `contentHash(plan)` function. It returns a SHA-512 digest of the plan's data. Functions that carry a structured identity hash by that identity, so equal queries produce equal hashes. A raw closure with no structured identity gets a fresh nonce on every call, so it never produces a stale cache hit. A cache middleware can use the digest as a key. Because rows are collected before they are yielded, `onRow` runs over rows already in memory. It can't slow down the cursor.
 

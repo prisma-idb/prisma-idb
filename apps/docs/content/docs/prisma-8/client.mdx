@@ -131,7 +131,7 @@ Before its first query or transaction, a client reads the database's `"app"` con
 
 - **After a reconnect.** When another connection upgrades the database, the driver reopens its connection on the next query or transaction, and the client checks the marker again. The driver reopens only if the contract markers it last verified are unchanged. Otherwise the query rejects with `contract markers changed or can't be read. Create a client with the current contract.`
 - **With middleware.** The check runs before a middleware can answer a query from its cache.
-- **Auto-migrating clients** write the marker first, so they warn only after another tab migrates the database to a different contract. `createIdbClient` and `createSyncIdbClient` also warn on a database that you migrated without prisma-idb.
+- `createIdbClient` and `createSyncIdbClient` warn on a database that you migrated without prisma-idb.
 - **Opt out.** Pass `verifyMarker: false` to `createIdbClient`, `createSyncIdbClient` or `createIdbRuntime`.
 - **App marker only.** Extension spaces, such as the sync stores, keep their own marker rows, and the check doesn't compare them.
 
