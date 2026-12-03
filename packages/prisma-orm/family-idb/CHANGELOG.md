@@ -1,5 +1,144 @@
 # @prisma-idb/family-idb
 
+## 0.18.0
+
+### Minor Changes
+
+- [#401](https://github.com/prisma-idb/prisma-idb/pull/401) [`587cdff`](https://github.com/prisma-idb/prisma-idb/commit/587cdff582b6b4580d3bb1c072375266858e7185) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - PSL schemas take `@onCreate(fn())` and `@onUpdate(fn())`, as in upstream Prisma 8. The client runs the generator function when a record is created or updated. The functions are `now()` on `DateTime` fields, and `uuid()`, `uuid(7)`, `cuid(2)`, `ulid()`, `nanoid(size?)` and `ksuid()` on `String` fields. Generated values may now sit on optional fields; an explicit `null` still wins.
+
+  Breaking: Prisma 8 removed some Prisma 6 forms, and `contract emit` now refuses them, naming what to write instead:
+
+  - `@default(uuid())` and `@default(cuid())`: write `@onCreate(uuid())` and `@onCreate(cuid(2))` (`PSL_GENERATOR_IN_DEFAULT`).
+  - `@updatedAt` and the `temporal.updatedAt()` type: write `DateTime @onCreate(now()) @onUpdate(now())`.
+
+  TypeScript contracts write the same generators with upstream's `gen` helpers, from `@prisma-idb/family-idb/contract-ts`: `defaults: { id: { onCreate: gen.uuid(7) }, updatedAt: { onCreate: gen.now(), onUpdate: gen.now() } }`. Each call resolves through the same functions as PSL. Breaking: `uuidv4()`, `uuidv7()`, `cuid2()` and `updatedAt()` are removed; write `{ onCreate: gen.uuid() }`, `{ onCreate: gen.uuid(7) }`, `{ onCreate: gen.cuid(2) }` and `{ onCreate: gen.now(), onUpdate: gen.now() }`. `now()` and `autoincrement()` are unchanged.
+
+  A primary key never changes, so any `@onUpdate(...)` on a key field is refused. The code `IDB_TEMPORAL_UPDATED_AT_ON_KEY_FIELD` is renamed `IDB_ON_UPDATE_ON_KEY_FIELD`.
+
+  The rewritten schema or contract emits the same contract, so existing databases need no migration. A schema shared with a SQL sync server now means the same thing on both sides. `@default(now())` and `@default(autoincrement())` are unchanged.
+
+- [#412](https://github.com/prisma-idb/prisma-idb/pull/412) [`7efb344`](https://github.com/prisma-idb/prisma-idb/commit/7efb3447687f8bf3cda95225ceb4073432929921) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `prisma-idb migration plan` now accepts upstream's `--rename`, `--backfill` and `--convert` statements.
+
+  - `--rename Model.old:Model.new` moves a renamed field's values (planned as `renameFields`) instead of dropping the field and adding a new one. Repeat it for several renames.
+  - `--backfill Model.field` and `--convert Model.field` leave a placeholder for you to fill when the model keeps its existing store. Omit `--backfill` for a new required field with a supported literal default, because that default fills existing records.
+  - Planning refuses a statement that names a missing model or field, a primary-key field, a model that moves to another store, a repeated rename source or destination, or a model rename, namespace, enum value or value object.
+  - New and changed indexes on a rewritten store are built after the rewrite, so a unique index checks the transformed values.
+
+- [#410](https://github.com/prisma-idb/prisma-idb/pull/410) [`24ce30b`](https://github.com/prisma-idb/prisma-idb/commit/24ce30b17656090d1233f83ee749ea2837290e6f) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - List fields accept nonempty literal defaults, as upstream Prisma does: `tags String[] @default(["new", "unverified"])` in PSL, or `defaults: { tags: ["new", "unverified"] }` in a TypeScript model.
+
+  - Each element must be a value a scalar default of the element type accepts: a String, Int, Float, Decimal or Boolean literal, or an enum member. A Float element must be finite, since the contract stores defaults as JSON. PSL reads an Int element from its digits as written, so `2147483647.00000001` is refused instead of rounded.
+  - Each created row gets its own copy, and a migration that adds the field backfills existing rows with the default.
+  - BigInt, DateTime, Bytes and Json lists still default only to `[]`.
+  - `IDB_LIST_DEFAULT_UNSUPPORTED` now only reports a list field listed in `fieldDefaults`.
+  - An invalid TypeScript default element, such as a `bigint` or a cyclic object, is reported as `IDB_INVALID_DEFAULT_VALUE` instead of throwing a `TypeError`.
+
+  Creates and updates now apply the default of a field named like an inherited object member, such as `toString` or `constructor`. Before, the client read the inherited member and left the field unset.
+
+- [#398](https://github.com/prisma-idb/prisma-idb/pull/398) [`d5e1761`](https://github.com/prisma-idb/prisma-idb/commit/d5e176191e3d219451e981af380ce07ba3cb0d4a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Upgrade to Prisma `8.0.0-rc.24` (`prisma` CLI `8.0.0-rc.34`, `@prisma/cli-engine` `0.10.0`).
+
+  - IDB codecs follow the new codec model: each data type reads and spells its own JSON form, and `codecValueToJson` and `codecValueFromJson` from `@prisma-idb/target-idb/runtime` replace a codec's `encodeJson` and `decodeJson`.
+  - Value objects live in storage, as Prisma now stores them. `decodeJsonRecord` takes the whole contract instead of its domain.
+  - The CLI migration runner refuses with `MIGRATION.IDB_CLI_UNSUPPORTED`, replacing `IDB-RUNNER-CLI-UNSUPPORTED`.
+  - The Postgres sync config uses Prisma's own `DateTime`, which is now `timestamptz(3)` read as a JavaScript `Date`. An existing server database needs a one-time migration of each `DateTime` column to `timestamptz(3)`; see "Upgrade a database created before 0.10" in the sync server docs. The injected `Changelog.id` uses `@onCreate(uuid(7))`, because SQL `@default` now sets database defaults only.
+  - Postgres clients take `contract: contractFromJson<Contract>(json)` in place of `contractJson`.
+
+- [#439](https://github.com/prisma-idb/prisma-idb/pull/439) [`18603cf`](https://github.com/prisma-idb/prisma-idb/commit/18603cf4246e04ed9f0b8dd36f4a8906534715d5) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - PSL `@ignore` and `@@ignore` omit fields and models from every IndexedDB contract projection.
+
+  - **Literal defaults.** The same `Int`, `Float`, and `Decimal` checks apply to ignored and excluded declarations.
+  - **Relations to ignored models.** The relation is omitted automatically and its foreign-key scalars stay.
+  - **Ignored relation owners.** The owner and its matching backrelation are omitted. The foreign-key scalars stay as plain fields.
+  - **Ignored backrelations.** The owning relation and its foreign-key checks stay.
+  - **Keys, indexes and retained relations.** A reference to an ignored field fails with `IDB_IGNORED_FIELD_REFERENCED`.
+  - **Shared SQL schemas.** The SQL family keeps ignored scalars and models and rejects `@ignore` on list backrelations. Make each ignored scalar optional or give it a default so the server can insert rows the browser creates.
+
+### Patch Changes
+
+- [#486](https://github.com/prisma-idb/prisma-idb/pull/486) [`9e86b31`](https://github.com/prisma-idb/prisma-idb/commit/9e86b31bd00a598266681f0a23d824cd289a2403) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - PSL now decodes escape sequences in `@@map`, `name:` and `map:` strings, as upstream Prisma does. For example, `@@map("a\\b")` now names the store `a\b`. Unknown escapes, such as `\q`, stay as written.
+
+  **Breaking:** a name that contains a valid escape sequence now decodes to a different name. The next migration you plan reflects the new name, and the browser applies it when the app opens. Depending on the schema, the migration can:
+
+  - **Index names:** drop the old index and create the new one. Records are kept.
+  - **Store names:** create an empty store under the new name and drop the old store with its records. If the new name is another model's old store name, the planner either reuses that store and its records or refuses the migration because the key paths differ.
+
+  To keep the old names, write each one as a PSL string again: escape every backslash as `\\` and every double quote as `\"`. For example, a store emitted as `a\nb` needs `@@map("a\\nb")`. Compare the emitted contract with the previous one, and review the planned migration for dropped stores, before you ship it.
+
+- [#362](https://github.com/prisma-idb/prisma-idb/pull/362) [`f50b91a`](https://github.com/prisma-idb/prisma-idb/commit/f50b91a5681688ba795951a6d2a412e0735b24a0) Thanks [@whyash-paperclip](https://github.com/whyash-paperclip)! - Accept tagged `date` defaults on PSL `DateTime` fields, such as ``@default(date`2024-01-01T09:30:00Z`)``. The field's codec reads the literal, so a date that does not exist, a calendar date with no time, a time without a UTC offset, an unknown tag or a tagged default on a non-`DateTime` field is reported at the schema.
+
+- [#490](https://github.com/prisma-idb/prisma-idb/pull/490) [`2c1d478`](https://github.com/prisma-idb/prisma-idb/commit/2c1d4786000aa425e7142af24c93ea97c37f23de) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Schema authoring rejects a non-finite `Float` default before writing the contract. This applies to PSL and to TypeScript `defaults` and `fieldDefaults`. Use a finite number for the default.
+
+  A client build now checks the defaults of fields and models it excludes, so it refuses what a full build refuses:
+
+  - A non-finite `Float` default.
+  - An `Int` default outside the int32 range.
+  - A quoted `Decimal` default in PSL, or a non-finite `Decimal` default in TypeScript.
+
+- [#437](https://github.com/prisma-idb/prisma-idb/pull/437) [`66da188`](https://github.com/prisma-idb/prisma-idb/commit/66da18849081b7cb6ca5fb98b010d551eaf69d7a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `Int` and `Decimal` literal defaults now keep the values every write accepts:
+
+  - An `Int` literal default must be a whole number from -2147483648 to 2147483647, in PSL and TypeScript. PSL reads the digits as written, so `@default(1.0)` and `@default(2147483647.00000001)` are refused instead of rounding to a valid `Int`. Before, `@default(1.5)` or `@default(2147483648)` emitted a contract, and every create that relied on the default then failed its `Int` check.
+  - A `Decimal` literal default keeps its digits and is stored as a decimal string, like every other Decimal value. Before, PSL read it as a JavaScript number, so `@default(1234567890123456789.123)` became `1234567890123456800`. PSL requires an unquoted number. TypeScript accepts a decimal string as a `Decimal` default, and a number is stored as its string form.
+  - The migration planner no longer copies an invalid `Decimal` default from a hand-built contract into a backfill. It scaffolds a placeholder backfill for you to fill in instead. A `Decimal` default that isn't finite decimal text fails with `IDB_INVALID_DEFAULT_VALUE`.
+
+- [#441](https://github.com/prisma-idb/prisma-idb/pull/441) [`5697d8c`](https://github.com/prisma-idb/prisma-idb/commit/5697d8cea94c49a2e782d3272c660c38e3e17b04) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `prisma-idb migration preflight` replays the chain through the browser's own upgrade, which also writes each migration's marker. The upgrade fails if the chain omits the `_prisma_next_marker` store or creates it with a key path other than `space`.
+
+  Breaking: `prisma-idb migration preflight` now exits 2 with `IDB-CLI.PREFLIGHT_FAILED` and prints "No migration packages found" when the migrations directory has no packages. Before, it exited 0 with "Nothing to preflight". A CI job that runs preflight before the first `migration plan` must now plan the baseline first, or skip the step. The `prisma-orm-usage` and `prisma-orm-kanban-example` apps already have migration chains, so their scripts are unaffected.
+
+  Generating the contract space reports the file name when `migration.json` or `ops.json` is missing, cannot be read, or contains invalid JSON syntax. It also reports `ops.json` when its top-level value is anything other than an array.
+
+- [#491](https://github.com/prisma-idb/prisma-idb/pull/491) [`4adbabb`](https://github.com/prisma-idb/prisma-idb/commit/4adbabb2e7e34e19f1e00ae442d8ce73673a156f) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `defineContract` validates and lowers one captured copy of each model's `defaults` and `fieldDefaults`, so an accessor can no longer pass a check with one value and store another. A model class that defines `exclude`, `excludeFields` or `defaults` as prototype getters, and a non-enumerable default entry that a field declares, work as before.
+
+- [#406](https://github.com/prisma-idb/prisma-idb/pull/406) [`c1e8a0e`](https://github.com/prisma-idb/prisma-idb/commit/c1e8a0e1e4b1fe136483679d87544fbe0c0b86c5) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - PSL attributes that IDB would drop are now refused instead of ignored:
+
+  - A field attribute IDB doesn't support, such as `@madeUp`, fails with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE`. A model attribute IDB doesn't support, such as `@@fulltext`, fails with `PSL_UNSUPPORTED_MODEL_ATTRIBUTE`. `@map` remains available in shared SQL schemas. IDB also continues to ignore the legacy `@db.*` and `@@schema` spellings.
+  - A repeated `@default`, `@id`, `@unique`, `@relation`, `@onCreate`, `@onUpdate`, `@idb.exclude`, `@@map`, `@@id` or `@@idb.exclude` fails with `PSL_DUPLICATE_ATTRIBUTE`. Before, the first one won silently. A repeated `@onCreate` or `@onUpdate` is reported even when the first one fails to bind.
+  - `@relation` on a field whose type isn't a model fails with `IDB_INVALID_RELATION`.
+  - `@id`, `@unique`, `@default`, `@onCreate` or `@onUpdate` on a relation field fails with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE`. Relation-field `@id`, `@unique` and `@default` previously had no effect. A generator on a relation field now reports the placement error.
+
+  These checks, and the refusal of `@updatedAt`, also cover fields and models marked `@idb.exclude` or `@@idb.exclude`, so a schema fails the same way when you emit the client contract and the full one.
+
+  This narrows the PSL that compiles: a schema that compiled before can now fail. Remove the attribute IDB reports.
+
+- [#455](https://github.com/prisma-idb/prisma-idb/pull/455) [`aa11e3d`](https://github.com/prisma-idb/prisma-idb/commit/aa11e3d252496e5ee39fd8d3301916d90c5a0cff) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - In PSL, two indexes with the same name, such as `@@unique([a], name: "both")` and `@@index([b], name: "both")`, now fail with `IDB_INVALID_INDEX`. Before, the later index replaced the earlier one, which could drop a uniqueness constraint. The same applies when a declared name matches a name generated on other fields, such as `@@index([other], name: "email_unique")` next to `email String @unique`; the error says which attribute generated the name. Two declarations with the same name over the same fields still merge into one index, unique if either one is, as upstream Prisma's Mongo authoring does. Give each index in a model its own name.
+
+  PSL and TypeScript authoring also reject an index named `__proto__` because contract emission drops it. Rename the index to keep its constraint.
+
+- [#405](https://github.com/prisma-idb/prisma-idb/pull/405) [`8481a35`](https://github.com/prisma-idb/prisma-idb/commit/8481a35328fd03b9d4b1703c51ec40b4ec47a5af) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Breaking: two models with the same store name now fail with `IDB_DUPLICATE_STORE_NAME` in PSL and TypeScript. Before, the second model's store replaced the first, so `model Todo` and `model todo` compiled to one store with the wrong layout for one of them. Give each model its own store name, with `@@map` in PSL or `store` in TypeScript.
+
+  Moving a model to a new store name creates an empty store. If one model keeps the old store name, the planner can rewrite every row there to match that model's record shape. It cannot tell which rows belong to the model that moved. A changed key path or auto-increment setting prevents the planner from reusing the store, and a new unique index can fail on rows from the other model. In those cases, give both models new store names. The migration drops the old store and deletes its rows when neither model keeps its name.
+
+  A hand-authored `migration.ts` can rewrite rows within a store. Copying rows between stores requires app code. Run the recovery on each device before resuming normal writes.
+
+  1. Pause writes from the app, other tabs, and sync. Keep other tabs from starting an upgrade until the backup is saved. On a device still at the old migration, open the database without requesting a new version and export the rows you need and their primary keys before calling `createAutoMigratingIdbClient`. Identify each row's destination using your app's data. Save the backup and a pending-import flag somewhere the upgrade cannot touch, such as a separate IndexedDB database. Recover rows that were already overwritten from another source if you have one.
+  2. Apply the schema upgrade. Convert the saved rows to their destination models' record shapes and import them into the intended stores. If a model kept the old store, remove the moved model's old copies after verifying their import. Use the keys recorded in the backup to identify those copies.
+  3. Make the restore safe to rerun. On reload, check for a pending import even if the schema is already current. Clear the flag and resume writes only after verifying the restored rows and any cleanup. If you use the sync client to import, account for the new outbox events it queues.
+
+- [#435](https://github.com/prisma-idb/prisma-idb/pull/435) [`94af73f`](https://github.com/prisma-idb/prisma-idb/commit/94af73f643ec9a6ca730a28c3a78a0b98f95574b) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Reject incomplete PSL arguments for `@default`, `@onCreate` and `@onUpdate` after parser recovery, including on excluded fields and models. Use a decimal literal such as `100000` for a numeric default. Exponent notation such as `1e5` does not produce a default of `1`.
+
+- [#454](https://github.com/prisma-idb/prisma-idb/pull/454) [`c2d4de8`](https://github.com/prisma-idb/prisma-idb/commit/c2d4de852304b250ab6cb54d03d2596272d84781) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Breaking: a model, store, field, relation, index, enum or enum member named `__proto__` or `_generated` fails with `IDB_RESERVED_NAME` in PSL and TypeScript, and so does a store named `_prisma_next_marker`. JavaScript reads `__proto__` as an object's prototype rather than as a key, so it can't be kept as a name. Contract emission drops every key named `_generated`, so before, a field or relation with that name silently vanished from the emitted contract. The client always creates the `_prisma_next_marker` store for the contract marker, so a model stored under that name collided with it. Rename the model, field or store.
+
+  An index named `__proto__` previously reported `IDB_INVALID_INDEX`. It now reports `IDB_RESERVED_NAME` like the other reserved names.
+
+- [#485](https://github.com/prisma-idb/prisma-idb/pull/485) [`34d8322`](https://github.com/prisma-idb/prisma-idb/commit/34d83229dfa7b2a909a92b2e4d8066f2930d7edf) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Migration planning and `prisma-idb migration preflight` now handle store and index names that match `Object.prototype` members, such as `toString` or `constructor`. Before, both treated these names as always present:
+
+  - Planning skipped creating or dropping such a store or index, or failed with a `TypeError`.
+  - Preflight missed an extra store or index with such a name, and failed with a `TypeError` when one was missing.
+
+  `__proto__` is still a reserved name, and authoring refuses it.
+
+- [#436](https://github.com/prisma-idb/prisma-idb/pull/436) [`6a7d5be`](https://github.com/prisma-idb/prisma-idb/commit/6a7d5be680115ac8621ad8446df24791f7342516) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `stripIdbExcludeAttributes`, which the sync server uses to load an IDB schema, now finds `@idb.exclude` and `@@idb.exclude` in the parser's syntax tree instead of matching text:
+
+  - Look-alike `@idb.exclude` and `@@idb.exclude` text in string literals and comments remains unchanged.
+  - A model with CRLF line endings no longer keeps a stray blank line where `@@idb.exclude` was.
+  - `@@idb.exclude` followed by another attribute on the same line, such as `@@map("a")`, no longer takes that attribute with it.
+
+- [#406](https://github.com/prisma-idb/prisma-idb/pull/406) [`d0ac2ab`](https://github.com/prisma-idb/prisma-idb/commit/d0ac2aba3bfbf3d680c63d2cb89dd98f348754cf) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - <!-- coderabbit-ai-generated:v1 -->
+
+  Report missing required arguments for bare `@default`, `@onCreate`, and `@onUpdate` on fields excluded from the client projection.
+
+  Supply the required value or remove the bare attribute.
+
+- Updated dependencies [[`ea12f85`](https://github.com/prisma-idb/prisma-idb/commit/ea12f851c39ebbbc4b0ae6ea4ec35834a138cdda), [`a704570`](https://github.com/prisma-idb/prisma-idb/commit/a7045700eddf6b4341b42dccbc60d0d622984c65), [`8002946`](https://github.com/prisma-idb/prisma-idb/commit/8002946a5c744528156003c0a8baa5c7fd7f7ec0), [`404a816`](https://github.com/prisma-idb/prisma-idb/commit/404a8168729072d1de68ffe5593b39634961549d), [`587cdff`](https://github.com/prisma-idb/prisma-idb/commit/587cdff582b6b4580d3bb1c072375266858e7185), [`66da188`](https://github.com/prisma-idb/prisma-idb/commit/66da18849081b7cb6ca5fb98b010d551eaf69d7a), [`ef8bf29`](https://github.com/prisma-idb/prisma-idb/commit/ef8bf29bfe1363ba83d6f4469967fc373a127c4b), [`b4495c5`](https://github.com/prisma-idb/prisma-idb/commit/b4495c5285b83d8b116563c72246d9d05e3e513b), [`7efb344`](https://github.com/prisma-idb/prisma-idb/commit/7efb3447687f8bf3cda95225ceb4073432929921), [`24ce30b`](https://github.com/prisma-idb/prisma-idb/commit/24ce30b17656090d1233f83ee749ea2837290e6f), [`05fb7d2`](https://github.com/prisma-idb/prisma-idb/commit/05fb7d2bf717c258fd847630ce2f002c0ea4a2d5), [`5697d8c`](https://github.com/prisma-idb/prisma-idb/commit/5697d8cea94c49a2e782d3272c660c38e3e17b04), [`d5e1761`](https://github.com/prisma-idb/prisma-idb/commit/d5e176191e3d219451e981af380ce07ba3cb0d4a), [`34d8322`](https://github.com/prisma-idb/prisma-idb/commit/34d83229dfa7b2a909a92b2e4d8066f2930d7edf), [`f50b91a`](https://github.com/prisma-idb/prisma-idb/commit/f50b91a5681688ba795951a6d2a412e0735b24a0)]:
+  - @prisma-idb/target-idb@0.18.0
+
 ## 0.17.0
 
 ### Patch Changes
