@@ -116,6 +116,14 @@ describe("encodeJsonRecord", () => {
     expect(encodeJsonFieldValue(typed, "Asset", "size", 1n)).toBe("1");
   });
 
+  it.each([
+    { prototype: "overridden map", sizes: Object.setPrototypeOf([1n, null], { map: () => ["99"] }) },
+    { prototype: "no prototype", sizes: Object.setPrototypeOf([1n, null], null) },
+  ])("encodes scalar lists with $prototype", ({ sizes }) => {
+    expect(encodeJsonRecord(typed, "Asset", { sizes })).toStrictEqual({ sizes: ["1", null] });
+    expect(encodeJsonFieldValue(typed, "Asset", "sizes", sizes)).toStrictEqual(["1", null]);
+  });
+
   it("round-trips bigint, bytes, dates and list elements through JSON", () => {
     const record = {
       id: new Uint8Array([1, 2, 255]),
