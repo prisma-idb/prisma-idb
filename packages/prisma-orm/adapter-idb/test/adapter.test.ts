@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalStringify } from "@prisma/orm-framework/utils/canonical-stringify";
 import type { IdbQueryPlan, IdbLowererContext } from "../src/exports/runtime";
-import descriptor from "../src/exports/runtime";
+import descriptor, { IdbAdapter } from "../src/exports/runtime";
 import type { IdbCursorScanPlan, IdbKeyGetPlan, IdbBatchPlan } from "@prisma-idb/driver-idb/runtime";
 
 const META = { target: "idb", storageHash: "test-hash", lane: "test" } as const;
@@ -53,6 +53,25 @@ describe("adapter lowering", () => {
     expect(lowered).toMatchObject({ kind: "cursor-scan", storeName: "users", skip: 1, take: 2, meta: META });
     if (lowered.kind !== "cursor-scan") throw new Error("Expected a cursor plan");
     expect([{ active: true }, { active: false }].filter((row) => lowered.filter!(row))).toEqual([{ active: true }]);
+  });
+
+  it("lowers the same plan whether the adapter is built directly or by the descriptor", async () => {
+    const direct = new IdbAdapter();
+    const plan: IdbQueryPlan = {
+      ...makePlan({ meta: META, kind: "cursor-scan", storeName: "users" }),
+      ast: {
+        kind: "findMany",
+        modelName: "User",
+        where: { kind: "field", field: "score", op: "eq", value: 10 },
+        orderBy: { score: "asc" },
+      },
+    };
+
+    const fromDescriptor = await adapter.lower(plan, TEST_CTX);
+    const fromDirect = await direct.lower(plan, TEST_CTX);
+
+    expect(fromDescriptor.queryIdentity).toBeDefined();
+    expect(fromDirect).toEqual(fromDescriptor);
   });
 });
 

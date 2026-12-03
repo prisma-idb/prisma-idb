@@ -1,4 +1,3 @@
-import { emptyCodecLookup } from "@prisma/orm-framework/components/codec";
 import { IdbAdapter, type IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { createIDBRuntimeDriver } from "@prisma-idb/driver-idb/runtime";
 import { createIdbRuntime } from "@prisma-idb/runtime-idb/runtime";
@@ -27,7 +26,7 @@ it.each<RowsRequest>([{}, { orderBy: { n: "asc" } }])(
     const execute = vi.spyOn(driver, "execute");
     const hashes: string[] = [];
     const runtime = createIdbRuntime({
-      adapter: new IdbAdapter(emptyCodecLookup),
+      adapter: new IdbAdapter(),
       driver,
       contract: { storage: { storageHash: META.storageHash } },
       middleware: [

@@ -13,7 +13,6 @@ import { IdbAdapter } from "@prisma-idb/adapter-idb/runtime";
 import { createIDBRuntimeDriver } from "@prisma-idb/driver-idb/runtime";
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import { createIdbRuntime } from "@prisma-idb/runtime-idb/runtime";
-import { idbCodecLookup } from "@prisma-idb/target-idb/runtime";
 import { idbOrm, runOrmTransaction } from "@prisma-idb/client-idb/orm";
 import type { IdbOrmClient, IdbOrmTransaction, IdbContract } from "@prisma-idb/client-idb/orm";
 import { createIdbEnums } from "@prisma-idb/client-idb/internal";
@@ -180,7 +179,7 @@ export function createSyncIdbClient<TContract extends IdbContract>(
     ...(options.factory !== undefined ? { factory: options.factory } : {}),
     ...(options.keyRange !== undefined ? { keyRange: options.keyRange } : {}),
   }).create();
-  const adapter = new IdbAdapter(idbCodecLookup);
+  const adapter = new IdbAdapter();
   const runtime = createIdbRuntime({
     adapter,
     driver,

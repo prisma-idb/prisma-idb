@@ -1,4 +1,3 @@
-import { emptyCodecLookup } from "@prisma/orm-framework/components/codec";
 import type { ActivityContext } from "@prisma/orm-framework/components/runtime";
 import {
   evaluateFilter,
@@ -77,7 +76,7 @@ async function setup() {
   const driver = createIDBRuntimeDriver("cache-test", 1, { factory }).create();
   const execute = vi.spyOn(driver, "execute");
   const runtime = createIdbRuntime({
-    adapter: new IdbAdapter(emptyCodecLookup),
+    adapter: new IdbAdapter(),
     driver,
     contract: { storage: { storageHash: META.storageHash } },
     middleware: [readCache()],
