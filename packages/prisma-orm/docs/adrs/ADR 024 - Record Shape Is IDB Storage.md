@@ -57,7 +57,7 @@ The planner still never infers a rename, but it carries out one the author state
 
 - **`--rename Model.old:Model.new`** writes the `renameFields` transform instead of the removal and backfill.
 - **`--backfill` and `--convert`** leave a placeholder the author fills, as upstream leaves that code to the user. A `--convert` names the field as the destination contract spells it, so a converted field that was renamed is looked up under its old name in the origin contract.
-- **Literal defaults:** A new field with a supported literal default fills existing rows with that default, so planning refuses `--backfill` for it.
+- **Literal defaults.** The planner fills a new required field in existing rows when it has a supported literal default. It refuses `--backfill` for that field. For a new nullable field, the planner leaves existing rows untouched by default, so reads return `null` for the absent field.
 - **Unsupported subjects:** Statements about namespaces, enum values and value objects have no IndexedDB form and are refused.
 - **Primary keys** stay immutable under ADR 020, so planning refuses to rename or backfill one.
 

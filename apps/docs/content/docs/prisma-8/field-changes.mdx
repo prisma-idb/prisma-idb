@@ -173,7 +173,7 @@ You can also write `renameFields` by hand in an existing migration. Run the edit
 `--convert Model.field` and `--backfill Model.field` ask the planner for a placeholder that you fill in. Name the field as the new contract spells it, even if the field is also renamed. For example, `--convert Todo.name --rename Todo.title:Todo.name` converts the values stored as `Todo.title`. Flag order does not matter. Planning refuses a statement in these cases:
 
 - **`--convert` on an unchanged type:** A field with the same type in both contracts has no values to convert.
-- **`--backfill` on a required field:** A field that was already required has a value in every row. Omit `--backfill` for a new field with a supported literal default, because the planner already uses that default to fill existing records.
+- **`--backfill` on a required field:** A field that was already required has a value in every row. Omit `--backfill` for a new required field with a supported literal default, because the planner already uses that default to fill existing records.
 - **A moved model or a key field:** Both flags require the model to keep its existing store. Primary-key fields are excluded.
 - **A typo:** A statement that names a model or field missing from the contract is refused, so it never plans silently.
 
