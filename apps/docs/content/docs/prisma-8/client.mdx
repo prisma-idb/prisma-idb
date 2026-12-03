@@ -119,6 +119,22 @@ You don't plan or edit an extension's migrations. The sync extension is currentl
 | `db.withTransaction(stores, fn)` | Runs low-level plans in one transaction. See [Transactions](/docs/prisma-8/api/transactions). |
 | `db.close()`                     | Closes the connection.                                                                        |
 
+### Contract marker check
+
+Before its first query or transaction, a client reads the database's `"app"` contract marker and warns when it doesn't match the client's contract. The warning goes to `console.warn`, and the operation still runs.
+
+| Log code                     | Meaning                               |
+| ---------------------------- | ------------------------------------- |
+| `CONTRACT.MARKER_MISSING`    | The database has no marker.           |
+| `CONTRACT.MARKER_MISMATCH`   | The marker names another contract.    |
+| `CONTRACT.MARKER_UNREADABLE` | The client could not read the marker. |
+
+- **After a reconnect.** When another connection upgrades the database, the driver reopens its connection on the next query or transaction, and the client checks the marker again. The driver reopens only if the contract markers it last verified are unchanged. Otherwise the query rejects with `contract markers changed or can't be read. Create a client with the current contract.`
+- **With middleware.** The check runs before a middleware can answer a query from its cache.
+- `createIdbClient` and `createSyncIdbClient` warn on a database that you migrated without prisma-idb.
+- **Opt out.** Pass `verifyMarker: false` to `createIdbClient`, `createSyncIdbClient` or `createIdbRuntime`.
+- **App marker only.** Extension spaces, such as the sync stores, keep their own marker rows, and the check doesn't compare them.
+
 <Cards>
   <Card title="Querying" href="/docs/prisma-8/api/querying" />
   <Card title="Writing" href="/docs/prisma-8/api/writing" />

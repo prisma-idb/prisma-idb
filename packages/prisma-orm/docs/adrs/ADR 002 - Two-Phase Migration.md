@@ -78,6 +78,22 @@ The driver reads the markers when a connection opens and compares them with the 
 
 **The empty-database guard relies on the engine.** To avoid recreating a deleted database, the reconnecting open aborts if it triggers `upgradeneeded`. That works because an engine discards a new database whose first upgrade never committed. Chromium 159, Firefox 159 and WebKit 27.2 all do: after the aborted open, the database no longer exists and a later open creates it fresh at version 1. The unit tests use `fake-indexeddb`.
 
+### First-use marker check
+
+The runtime reads the `"app"` marker before its first query or transaction, and again before the first use of each connection the driver opens after a newer version closed the previous one. It logs a warning with `console.warn` and runs the operation anyway.
+
+| Marker                           | Log code                     |
+| -------------------------------- | ---------------------------- |
+| Absent                           | `CONTRACT.MARKER_MISSING`    |
+| Names another contract           | `CONTRACT.MARKER_MISMATCH`   |
+| Unreadable, or has no valid hash | `CONTRACT.MARKER_UNREADABLE` |
+
+- **Before middleware.** The check runs while the query is lowered, so a middleware that answers from a cache can't skip it.
+- **Logged by default.** Prisma 8's SQL runtime does the same check but drops the warning unless the caller passes a `log` sink. This runtime logs by default, because a missing marker in a browser app is usually a setup mistake.
+- **Deleted database.** If the check already passed, deletion starts no new check and logs no warning. If the database is deleted before the first check, the marker read can log `CONTRACT.MARKER_UNREADABLE` before the query rejects with the driver's deletion error.
+- **App marker only.** The runtime holds the application contract. Extension spaces, such as the sync stores, have their own marker rows with their own hashes.
+- **Opt out.** `verifyMarker: false` skips the check.
+
 ### Schema operations still skip work that's already done
 
 `applyOneDdlOp` still checks for an existing store or index before creating one, and for a missing one before dropping it. IndexedDB itself would throw `ConstraintError` on an existing target and abort the upgrade. A normal run no longer replays anything, but a database can still have a schema ahead of its marker, for example one left by an older build that wrote the marker separately. The checks let those databases catch up.
