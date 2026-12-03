@@ -102,8 +102,17 @@ function mapFields(
       return value;
     };
     if (value === null || value === undefined) continue;
-    if (field.many) out[key] = Array.isArray(value) ? value.map(mapOne) : value;
-    else if (field.dict)
+    if (field.many) {
+      if (!Array.isArray(value)) {
+        out[key] = value;
+        continue;
+      }
+      const entries = new Array<unknown>(value.length);
+      for (let index = 0; index < entries.length; index++) {
+        if (index in value) entries[index] = mapOne(value[index]);
+      }
+      out[key] = entries;
+    } else if (field.dict)
       out[key] = isPlainObject(value)
         ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapOne(v)]))
         : value;
