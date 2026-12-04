@@ -5,7 +5,7 @@
  * explicit transaction must find them without a parent-side declaration.
  */
 import "fake-indexeddb/auto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
@@ -220,7 +220,7 @@ it.each([undefined, "restrict"] as const)(
   }
 );
 
-it("preserves the rows when a one-sided action targets an ambiguous legacy Decimal key", async () => {
+it("rejects ambiguous legacy Decimal references and skips the parent scan for unreferenced keys", async () => {
   const db = await open(
     defineContract({
       family: idbFamilyPack,
@@ -264,6 +264,19 @@ it("preserves the rows when a one-sided action targets an ambiguous legacy Decim
   });
   expect(await rows("users")).toEqual(users);
   expect(await rows("posts")).toEqual([post]);
+
+  const unreferenced = { id: "u3", code: "3" };
+  await db.orm["users"]!.create(unreferenced);
+  const openCursor = vi.spyOn(IDBObjectStore.prototype, "openCursor");
+  try {
+    await expect(db.orm["users"]!.delete("u3")).resolves.toEqual(unreferenced);
+    const scannedAllUsers = openCursor.mock.calls.some(
+      ([range], index) => range == null && (openCursor.mock.contexts[index] as IDBObjectStore).name === "users"
+    );
+    expect(scannedAllUsers).toBe(false);
+  } finally {
+    openCursor.mockRestore();
+  }
 });
 
 it.each([false, true])(

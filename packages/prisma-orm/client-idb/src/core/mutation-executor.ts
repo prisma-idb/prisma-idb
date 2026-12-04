@@ -957,6 +957,9 @@ async function checkDecimalParent(
 
   const cacheKey = JSON.stringify([modelName, ...def.localFields]);
   let duplicates = cache.get(cacheKey);
+  if (duplicates && !duplicates.has(token)) return true;
+  if (!(await childExists(scope, contract, meta, def, row))) return false;
+
   if (duplicates === undefined) {
     duplicates = new Set();
     const seen = new Set<string>();
@@ -970,7 +973,6 @@ async function checkDecimalParent(
   }
   if (!duplicates.has(token)) return true;
   const values = def.localFields.map((field) => row[field]);
-  if (!(await rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values))) return true;
   // Earlier writes in this transaction may have removed one of the aliases.
   const where = andExpr(def.localFields.map((field, index) => fieldFilter(field, "eq", values[index])));
   const matches = await readMutationRows(scope, contract, modelName, where, 2);
