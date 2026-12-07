@@ -1195,7 +1195,22 @@ export async function applyReferentialActionsForRowOnUpdate(
     if (!childWhere) continue;
 
     if (action === "restrict") {
-      if (await childExists(scope, contract, meta, def, oldRow)) {
+      // A self-referencing edge sees the row itself in the child scan under its old
+      // foreign-key value. Postgres counts that row only if it still references the old
+      // value after the statement, so exclude the row itself when the patch also moves
+      // its own foreign key off the old value. A patch that leaves the foreign key on
+      // the old value keeps the row counted, since the reference would stay dangling.
+      let excludesSelf: IdbRowFilter | undefined;
+      if (def.relatedModelName === modelName) {
+        const stillReferencesOld = !def.targetFields.some((tf, i) =>
+          fieldValueChanged(contract, modelName, tf, tf in patch ? patch[tf] : oldRow[tf], oldRow[def.localFields[i]!])
+        );
+        if (!stillReferencesOld) {
+          const rowKey = extractKeyFromRow(oldRow, keyPath);
+          excludesSelf = (child) => !keyEquals(extractKeyFromRow(child, keyPath), rowKey);
+        }
+      }
+      if (await childExists(scope, contract, meta, def, oldRow, excludesSelf)) {
         throw new Error(
           `Cannot update ${modelName} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
             `would orphan child records on relation '${def.relationName}'. ` +

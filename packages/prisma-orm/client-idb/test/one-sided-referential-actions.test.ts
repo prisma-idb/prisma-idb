@@ -631,3 +631,71 @@ describe("one-sided self-relation", () => {
     expect(await rows("users")).toEqual([{ id: "u4", managerId: null }]);
   });
 });
+
+/** A self-relation on the unique `handle` field, so the referenced value can change. */
+function selfHandleRelation() {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      User: {
+        store: "users",
+        key: "id",
+        fields: { id: "String", handle: "String", managerHandle: "String?" },
+        indexes: { byHandle: { keyPath: "handle", unique: true } },
+        relations: {
+          manager: {
+            to: "User",
+            cardinality: "N:1",
+            on: { local: ["managerHandle"], target: ["handle"] },
+          },
+        },
+      },
+    },
+  });
+}
+
+/** `u1` references itself by handle; `u2` exists so `zed` is a valid manager target. */
+async function seedSelfHandle(): Promise<Client> {
+  const db = await open(selfHandleRelation());
+  await db.orm["users"]!.createAll([
+    { id: "u1", handle: "ann", managerHandle: null },
+    { id: "u2", handle: "zed", managerHandle: null },
+  ]).toArray();
+  await db.orm["users"]!.where({ id: "u1" }).update({ managerHandle: "ann" });
+  return db;
+}
+
+describe("one-sided self-relation: restricting an update", () => {
+  it("counts the row itself while its own foreign key still points at the old value", async () => {
+    const db = await seedSelfHandle();
+    await expect(db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2" })).rejects.toThrow(
+      /Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/
+    );
+    expect(await rows("users")).toEqual([
+      { id: "u1", handle: "ann", managerHandle: "ann" },
+      { id: "u2", handle: "zed", managerHandle: null },
+    ]);
+  });
+
+  it("lets the row through when the patch moves its own foreign key off the old value", async () => {
+    const db = await seedSelfHandle();
+    await db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2", managerHandle: "zed" });
+    expect(await rows("users")).toEqual([
+      { id: "u1", handle: "ann2", managerHandle: "zed" },
+      { id: "u2", handle: "zed", managerHandle: null },
+    ]);
+  });
+
+  it("still restricts when another row keeps pointing at the old value", async () => {
+    const db = await seedSelfHandle();
+    await db.orm["users"]!.where({ id: "u2" }).update({ managerHandle: "ann" });
+    await expect(db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2", managerHandle: "zed" })).rejects.toThrow(
+      /Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/
+    );
+    expect(await rows("users")).toEqual([
+      { id: "u1", handle: "ann", managerHandle: "ann" },
+      { id: "u2", handle: "zed", managerHandle: "ann" },
+    ]);
+  });
+});
