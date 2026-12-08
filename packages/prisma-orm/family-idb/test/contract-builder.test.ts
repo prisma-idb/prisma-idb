@@ -1071,6 +1071,85 @@ describe("defineContract — conflicting reciprocal relation actions", () => {
       })
     ).not.toThrow();
   });
+
+  it("accepts actions on both sides when both relations of a shared join are N:1", () => {
+    // Both relations own the join: User.lead carries leadId and Team.leadUser carries
+    // the same pair in the other direction. Neither is a 1:N inverse of the other,
+    // so each side's action applies to its own foreign key and declaring both is fine.
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          User: {
+            store: "users",
+            key: "id",
+            fields: { id: "String", leadId: "String?" },
+            relations: {
+              lead: {
+                to: "Team",
+                cardinality: "N:1",
+                on: { local: ["leadId"], target: ["id"] },
+                onDelete: "cascade",
+              },
+            },
+          },
+          Team: {
+            store: "teams",
+            key: "id",
+            fields: { id: "String", leadId: "String?" },
+            relations: {
+              leadUser: {
+                to: "User",
+                cardinality: "N:1",
+                on: { local: ["id"], target: ["leadId"] },
+                onDelete: "restrict",
+              },
+            },
+          },
+        },
+      })
+    ).not.toThrow();
+  });
+
+  it("throws when a compound inverse lists the same field pairs in a different order", () => {
+    // User.posts joins email↔authorEmail and tenant↔tenant. Post.author lists the
+    // same pairs reordered, so it is still the reciprocal and the actions conflict.
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          User: {
+            store: "users",
+            key: ["tenant", "email"],
+            fields: { tenant: "String", email: "String" },
+            relations: {
+              posts: {
+                to: "Post",
+                cardinality: "1:N",
+                on: { local: ["email", "tenant"], target: ["authorEmail", "tenant"] },
+                onDelete: "cascade",
+              },
+            },
+          },
+          Post: {
+            store: "posts",
+            key: "id",
+            fields: { id: "String", tenant: "String", authorEmail: "String" },
+            relations: {
+              author: {
+                to: "User",
+                cardinality: "N:1",
+                on: { local: ["tenant", "authorEmail"], target: ["tenant", "email"] },
+                onDelete: "restrict",
+              },
+            },
+          },
+        },
+      })
+    ).toThrow(/both declare "onDelete"/);
+  });
 });
 
 describe.each(["full", "client"] as const)("defineContract — %s projection", (projection) => {
