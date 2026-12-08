@@ -698,4 +698,24 @@ describe("one-sided self-relation: restricting an update", () => {
       { id: "u2", handle: "zed", managerHandle: "ann" },
     ]);
   });
+
+  it("counts the row itself when the patch moves its own foreign key onto the old value", async () => {
+    // `u1` points at `zed`, so the child scan does not see it under its stored
+    // foreign key. The patch renames `ann` to `ann2` and points `u1` at `ann`,
+    // which no row will carry afterwards — Postgres counts the row itself and
+    // rejects the update.
+    const db = await open(selfHandleRelation());
+    await db.orm["users"]!.createAll([
+      { id: "u1", handle: "ann", managerHandle: null },
+      { id: "u2", handle: "zed", managerHandle: null },
+    ]).toArray();
+    await db.orm["users"]!.where({ id: "u1" }).update({ managerHandle: "zed" });
+    await expect(db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2", managerHandle: "ann" })).rejects.toThrow(
+      /Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/
+    );
+    expect(await rows("users")).toEqual([
+      { id: "u1", handle: "ann", managerHandle: "zed" },
+      { id: "u2", handle: "zed", managerHandle: null },
+    ]);
+  });
 });

@@ -1195,22 +1195,26 @@ export async function applyReferentialActionsForRowOnUpdate(
     if (!childWhere) continue;
 
     if (action === "restrict") {
-      // A self-referencing edge sees the row itself in the child scan under its old
-      // foreign-key value. Postgres counts that row only if it still references the old
-      // value after the statement, so exclude the row itself when the patch also moves
-      // its own foreign key off the old value. A patch that leaves the foreign key on
-      // the old value keeps the row counted, since the reference would stay dangling.
+      // The child scan matches stored foreign keys, but Postgres checks the row
+      // itself by its post-statement foreign-key value. This branch runs only
+      // when the patch changes the referenced value, so a row whose post-patch
+      // foreign key still equals the old value orphans itself and fails the
+      // update even when the scan cannot see it — the patch can move the
+      // foreign key onto the old value from another one. A row whose foreign
+      // key moves off the old value is excluded from the scan, which
+      // Postgres allows.
+      let selfStillReferences = false;
       let excludesSelf: IdbRowFilter | undefined;
       if (def.relatedModelName === modelName) {
-        const stillReferencesOld = !def.targetFields.some((tf, i) =>
+        selfStillReferences = !def.targetFields.some((tf, i) =>
           fieldValueChanged(contract, modelName, tf, tf in patch ? patch[tf] : oldRow[tf], oldRow[def.localFields[i]!])
         );
-        if (!stillReferencesOld) {
+        if (!selfStillReferences) {
           const rowKey = extractKeyFromRow(oldRow, keyPath);
           excludesSelf = (child) => !keyEquals(extractKeyFromRow(child, keyPath), rowKey);
         }
       }
-      if (await childExists(scope, contract, meta, def, oldRow, excludesSelf)) {
+      if (selfStillReferences || (await childExists(scope, contract, meta, def, oldRow, excludesSelf))) {
         throw new Error(
           `Cannot update ${modelName} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
             `would orphan child records on relation '${def.relationName}'. ` +
