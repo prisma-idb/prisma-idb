@@ -50,8 +50,9 @@ import type { IdbLoweredPlan } from "@prisma-idb/adapter-idb/runtime";
  * - Any other hook error, and any rejected hook promise, is logged to `ctx.log`
  *   as `{ event, middleware, error }` and never fails the statement or the
  *   transaction. This includes the transaction's `activityEnded`, which
- *   upstream would rethrow. An error from the transaction's `activityStarted`
- *   rejects, before IndexedDB opens it.
+ *   upstream would rethrow; those errors log as `{ event, error }` without
+ *   `middleware`, because the framework reports them together. An error from
+ *   the transaction's `activityStarted` rejects, before IndexedDB opens it.
  */
 export interface IdbMiddleware extends RuntimeMiddleware<IdbLoweredPlan> {
   readonly familyId?: "idb";

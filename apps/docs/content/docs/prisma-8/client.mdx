@@ -136,7 +136,7 @@ Inside a transaction, which covers `db.transaction()` and the nested, cascading 
 - `onRow` runs for reads only. Writes report affected rows.
 - `intercept` hooks are not called, so a cache never serves a read inside a transaction.
 - When the transaction completes or aborts, every statement and then the transaction get `activityFinalized` with `committed`, `rolled-back` or `unknown`. `commit()` resolves after those hooks, so invalidate a cache there.
-- Any other hook error is logged as `{ event, middleware, error }` and never fails the statement or the transaction. An error from the transaction's own `activityStarted` rejects before the transaction opens. The client's logger writes warnings and errors to the console.
+- Any other hook error is logged as `{ event, middleware, error }` and never fails the statement or the transaction; errors from the transaction's own `activityEnded` hooks are the exception, logging as `{ event, error }` without `middleware`, because the framework reports them together. An error from the transaction's own `activityStarted` rejects before the transaction opens. The client's logger writes warnings and errors to the console.
 
 ## Client reference
 
