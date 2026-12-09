@@ -177,10 +177,16 @@ export async function observeTransaction(
       plan: plan as IdbLoweredPlan,
       annotations: new Map(),
     };
+    // How many middleware got their `activityStarted`, counting one that threw synchronously. The
+    // ones after a throw never started, so they get neither `activityEnded` nor `activityFinalized`,
+    // as upstream does. A `beforeEncode` throw leaves the count full, since every `activityStarted`
+    // has run by then.
+    let startedCount = middleware.length;
     const child: ActivityChild = {
       // Runs after the transaction ended, so the hooks are awaited: `commit()` resolves after them.
       async finalize(result: ActivityFinalizedResult) {
-        for (const mw of middleware) {
+        for (let index = 0; index < startedCount; index++) {
+          const mw = middleware[index]!;
           if (!mw.activityFinalized) continue;
           try {
             await mw.activityFinalized(activity, result, ctx);
@@ -191,9 +197,9 @@ export async function observeTransaction(
       },
     };
     const slot = run.adopt(child);
-    const started = ctx.now();
+    const startedAt = ctx.now();
     const finish = (outcome: "succeeded" | "failed", rows: readonly Record<string, unknown>[]): void => {
-      const latencyMs = ctx.now() - started;
+      const latencyMs = ctx.now() - startedAt;
       const result =
         activity.returns === "rows"
           ? ({
@@ -212,7 +218,8 @@ export async function observeTransaction(
               returns: "stats",
               stats: { affectedRows: rows.length },
             } as const);
-      for (const mw of middleware) {
+      for (let index = 0; index < startedCount; index++) {
+        const mw = middleware[index]!;
         if (mw.activityEnded) observe(ctx, "activityEnded", mw, () => mw.activityEnded!(activity, result, ctx));
       }
       if (outcome === "failed") observe(ctx, "statementFailed", undefined, () => slot.statementFailed());
@@ -223,8 +230,16 @@ export async function observeTransaction(
     try {
       // The synchronous part of these hooks runs before the statement, and a synchronous throw blocks
       // it, as upstream's does. Anything they await runs after the statement, so a rejection is logged.
-      for (const mw of middleware) {
-        if (mw.activityStarted) settle(ctx, "activityStarted", mw, mw.activityStarted(activity, ctx));
+      for (let index = 0; index < middleware.length; index++) {
+        const mw = middleware[index]!;
+        if (!mw.activityStarted) continue;
+        try {
+          settle(ctx, "activityStarted", mw, mw.activityStarted(activity, ctx));
+        } catch (error) {
+          // The middleware that threw counts as started; the ones after it never started.
+          startedCount = index + 1;
+          throw error;
+        }
       }
       for (const mw of middleware) {
         if (!mw.beforeEncode) continue;
