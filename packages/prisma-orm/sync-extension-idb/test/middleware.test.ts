@@ -61,16 +61,18 @@ describe("sync client middleware", () => {
 
   it("still saves the data and notifies outboxwrite when a transaction middleware hook throws", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const failure = new Error("ended failed");
-    const thrower = {
-      name: "thrower",
-      familyId: "idb",
-      async activityEnded(activity) {
-        if (activity.kind === "transaction") throw failure;
-      },
-    } as IdbMiddleware;
-    const client = await open("sync-middleware-throw", [thrower]);
+    // Created inside the protected region, so a rejecting `open()` still restores the spy.
+    let client: Awaited<ReturnType<typeof open>> | undefined;
     try {
+      const failure = new Error("ended failed");
+      const thrower = {
+        name: "thrower",
+        familyId: "idb",
+        async activityEnded(activity) {
+          if (activity.kind === "transaction") throw failure;
+        },
+      } as IdbMiddleware;
+      client = await open("sync-middleware-throw", [thrower]);
       const emitted: number[] = [];
       client.on("outboxwrite", (entries) => emitted.push(entries.length));
       await client.transaction(["users"], async (tx) => {
@@ -84,7 +86,7 @@ describe("sync client middleware", () => {
       expect(error).toHaveBeenCalledWith({ event: "activityEnded", error: failure });
     } finally {
       error.mockRestore();
-      await client.close();
+      await client?.close();
     }
   });
 });
