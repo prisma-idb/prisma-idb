@@ -82,8 +82,8 @@ function observe(ctx: ActivityContext, event: string, mw: IdbMiddleware | undefi
  * `committed`, `rolled-back`, or `unknown` when it aborted after `commit()` was called before any `rollback()`. `commit()`
  * resolves after those hooks, so a cache is invalidated before the caller reads again. A hook that
  * fails at that point is logged and does not fail `commit()`, because IndexedDB has already
- * completed the transaction. Errors and warnings go to `ctx.log`, with the event and middleware
- * they came from. A plan marked with {@link withoutMiddleware} runs without any hook.
+ * completed the transaction. Errors and warnings go to `ctx.log`, with the event they came from.
+ * A plan marked with {@link withoutMiddleware} runs without any hook.
  */
 export async function observeTransaction(
   open: () => Promise<IdbTransactionScope>,
