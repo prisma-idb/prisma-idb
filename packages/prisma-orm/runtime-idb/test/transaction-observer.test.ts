@@ -170,6 +170,57 @@ describe("observeTransaction", () => {
     expect(scope.execute).toHaveBeenCalledTimes(1);
   });
 
+  it("does not fail a statement or commit() when the logger throws on a hook error", async () => {
+    const { fields, log } = makeFields();
+    log.error.mockImplementation(() => {
+      throw new Error("logger failed");
+    });
+    const { scope, complete } = makeScope();
+    const failure = new Error("hook failed");
+    const tx = await observeTransaction(
+      async () => scope,
+      [
+        mw({
+          activityEnded() {
+            throw failure;
+          },
+        }),
+      ],
+      fields
+    );
+    // Both the statement's and the transaction's error reach the logger, and the logger's own
+    // throw must not fail what already ran.
+    await expect(tx.execute(plan)).resolves.toEqual([{ id: "1" }]);
+    const committed = tx.commit();
+    complete();
+    await expect(committed).resolves.toBeUndefined();
+    expect(log.error).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fail a statement when the logger throws on the async beforeEncode warning", async () => {
+    const { fields, log } = makeFields();
+    log.warn.mockImplementation(() => {
+      throw new Error("logger failed");
+    });
+    const { scope, complete } = makeScope();
+    const tx = await observeTransaction(
+      async () => scope,
+      [
+        mw({
+          async beforeEncode() {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+          },
+        }),
+      ],
+      fields
+    );
+    await expect(tx.execute(plan)).resolves.toEqual([{ id: "1" }]);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    const committed = tx.commit();
+    complete();
+    await expect(committed).resolves.toBeUndefined();
+  });
+
   it("warns once per middleware about an async beforeEncode, and does not wait for it", async () => {
     const { fields, log } = makeFields();
     const { scope } = makeScope();

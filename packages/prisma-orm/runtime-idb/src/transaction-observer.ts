@@ -31,9 +31,19 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   return value !== null && typeof value === "object" && "then" in value;
 }
 
+/** Runs one log call through the caller-supplied logger. */
+function safeLog(write: () => void): void {
+  try {
+    write();
+  } catch {
+    // A failing logger must not replace the error being reported, or fail a statement or a
+    // commit that has already happened.
+  }
+}
+
 /** Logs a hook's error with the event and middleware it came from. */
 function logHookError(ctx: ActivityContext, event: string, mw: IdbMiddleware | undefined, error: unknown): void {
-  ctx.log.error({ event, ...(mw !== undefined ? { middleware: mw.name } : {}), error });
+  safeLog(() => ctx.log.error({ event, ...(mw !== undefined ? { middleware: mw.name } : {}), error }));
 }
 
 /** Logs a rejection of a hook's promise, which is never awaited. */
@@ -221,10 +231,12 @@ export async function observeTransaction(
         const result: unknown = mw.beforeEncode(activity.plan, ctx);
         if (isThenable(result) && !warnedAsync.has(mw)) {
           warnedAsync.add(mw);
-          ctx.log.warn({
-            code: "IDB.MIDDLEWARE_ASYNC_IN_TRANSACTION",
-            message: `Middleware "${mw.name}" returned a promise from beforeEncode inside a transaction. It is not awaited there, because IndexedDB commits a transaction that waits, so only its synchronous part runs before the statement.`,
-          });
+          safeLog(() =>
+            ctx.log.warn({
+              code: "IDB.MIDDLEWARE_ASYNC_IN_TRANSACTION",
+              message: `Middleware "${mw.name}" returned a promise from beforeEncode inside a transaction. It is not awaited there, because IndexedDB commits a transaction that waits, so only its synchronous part runs before the statement.`,
+            })
+          );
         }
         settle(ctx, "beforeEncode", mw, result);
       }
