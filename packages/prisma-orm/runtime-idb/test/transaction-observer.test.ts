@@ -298,6 +298,90 @@ describe("observeTransaction", () => {
     }
   );
 
+  it("ends and finalizes only the middleware that started when activityStarted throws", async () => {
+    const { fields } = makeFields();
+    const { scope } = makeScope();
+    const refused = new Error("start refused");
+    const events: string[] = [];
+    const tx = await observeTransaction(
+      async () => scope,
+      [
+        mw({
+          name: "first",
+          activityStarted(activity) {
+            if (activity.kind === "statement") throw refused;
+          },
+          activityEnded(activity) {
+            events.push(`first:ended:${activity.kind}`);
+          },
+          activityFinalized(activity) {
+            events.push(`first:finalized:${activity.kind}`);
+          },
+        }),
+        mw({
+          name: "second",
+          activityStarted(activity) {
+            events.push(`second:started:${activity.kind}`);
+          },
+          activityEnded(activity) {
+            events.push(`second:ended:${activity.kind}`);
+          },
+          activityFinalized(activity) {
+            events.push(`second:finalized:${activity.kind}`);
+          },
+        }),
+      ],
+      fields
+    );
+    await expect(tx.execute(plan)).rejects.toBe(refused);
+    expect(scope.execute).not.toHaveBeenCalled();
+    expect(scope.rollback).toHaveBeenCalledTimes(1);
+    await expect(tx.commit()).rejects.toThrow("aborted");
+    // `first` threw, so it counts as started and gets the statement's `activityEnded`. `second`
+    // never started, so it gets neither the statement's `activityEnded` nor its
+    // `activityFinalized`. The transaction started both, so both still get the transaction's.
+    expect(events).toEqual([
+      "second:started:transaction",
+      "first:ended:statement",
+      "first:ended:transaction",
+      "second:ended:transaction",
+      "first:finalized:statement",
+      "first:finalized:transaction",
+      "second:finalized:transaction",
+    ]);
+  });
+
+  it("ends and finalizes every middleware when beforeEncode throws, since all of them started", async () => {
+    const { fields } = makeFields();
+    const { scope } = makeScope();
+    const refused = new Error("refused");
+    const events: string[] = [];
+    const tx = await observeTransaction(
+      async () => scope,
+      [
+        mw({
+          name: "first",
+          beforeEncode() {
+            throw refused;
+          },
+        }),
+        mw({
+          name: "second",
+          activityEnded(activity) {
+            if (activity.kind === "statement") events.push("second:ended:statement");
+          },
+          activityFinalized(activity) {
+            if (activity.kind === "statement") events.push("second:finalized:statement");
+          },
+        }),
+      ],
+      fields
+    );
+    await expect(tx.execute(plan)).rejects.toBe(refused);
+    await expect(tx.commit()).rejects.toThrow("aborted");
+    expect(events).toEqual(["second:ended:statement", "second:finalized:statement"]);
+  });
+
   it("calls onRow for statements that return rows, not for writes", async () => {
     const { fields } = makeFields();
     const { scope } = makeScope();
