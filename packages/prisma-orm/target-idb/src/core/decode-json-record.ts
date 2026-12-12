@@ -101,7 +101,13 @@ function mapFields(
       }
       return value;
     };
-    if (value === null || value === undefined) continue;
+    if (value === undefined) continue;
+    if (value === null) {
+      // The spread above drops non-enumerable fields. A supplied null is a value,
+      // not an absent field, so write it back to keep an explicit clear on the wire.
+      out[key] = null;
+      continue;
+    }
     if (field.many) {
       if (!Array.isArray(value)) {
         out[key] = value;

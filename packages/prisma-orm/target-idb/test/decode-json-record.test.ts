@@ -108,6 +108,13 @@ describe("encodeJsonRecord", () => {
     expect(decodeJsonRecord(typed, "Asset", present)).toEqual(present);
   });
 
+  it("keeps a supplied non-enumerable null and leaves absent fields absent", () => {
+    const cleared = Object.defineProperty({}, "name", { value: null });
+    expect(validateRecord(typed, "Asset", cleared, { partial: true })).toEqual({ ok: true });
+    expect(encodeJsonRecord(typed, "Asset", cleared)).toStrictEqual({ name: null });
+    expect(Object.hasOwn(encodeJsonRecord(typed, "Asset", {}), "name")).toBe(false);
+  });
+
   it("passes a record through for a model or field name that only Object.prototype has", () => {
     const record = { id: 1n };
     expect(encodeJsonRecord(typed, "constructor", record)).toBe(record);
