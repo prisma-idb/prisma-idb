@@ -18,7 +18,7 @@ An outbox payload has the shape of the model at the time of the edit. After a mi
 ## Decision
 
 - **A hook on the extension space.** `IdbExtensionSpace` has an optional `onTransformRecords(tx, op, modelName, onDone)`. It runs after the store applies a `transformRecords` op, in the same upgrade transaction and before the next op.
-- **`target-idb` stays outbox-agnostic.** `openAndUpgrade` takes one optional callback, `onTransformRecords(tx, op, onDone)`. `client-idb` supplies it. It resolves the model at each app operation using the stored renames and the head contract, then runs each extension's hook in turn. It skips operations from extension stores.
+- **`target-idb` stays outbox-agnostic.** `openAndUpgrade` takes one optional callback, `onTransformRecords(tx, op, onDone, opIndex)`. The callback receives a copy of the operation, so `opIndex` is its position in `ops`. `client-idb` supplies it. It resolves the model at each app operation using the stored renames and the head contract, then runs each extension's hook in turn. It skips operations from extension stores.
 - **The sync extension rewrites matching events.** Its hook walks the outbox store with a cursor and rewrites an event only if `!synced && entityType === model`. That covers pending events and events the server rejected for good (`retryable === false`):
   - `create`: transform `payload` in `full` mode, the same mode that rewrites a stored record.
   - `update`: transform `payload.patch` in `patch` mode. `payload.key` is untouched. In `patch` mode a missing field stays missing, and a patch emptied by `removeFields` stays queued as a no-op update.
