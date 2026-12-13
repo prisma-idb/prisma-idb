@@ -16,7 +16,7 @@ Prisma's SQL compatibility source keeps foreign keys and their actions when it h
 - **Relations.** `storage.relations[name].ignored: true` marks a hidden relation. PSL marks an ignored relation, the backrelation of an ignored owner, and relations of or to an ignored model. An ignored backrelation by itself leaves the owner accessible.
 - **Pairing.** Backrelations look for an owning relation by name, then fall back to the target model. An empty relation name counts as unnamed.
 - **Generated client.** The emitted types carry both flags. `include()` and nested writes exclude hidden relations from their relation types and reject them at runtime. Writes through visible models still apply foreign-key checks and referential actions.
-- **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation.
+- **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation — when both schemas produce valid contracts. A visible singular backrelation is still unsupported: removing the only `@ignore` from a to-one field without join fields fails contract generation with `IDB_MISSING_RELATION_ATTRIBUTE`.
 - **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
 
 ## Restrictions
