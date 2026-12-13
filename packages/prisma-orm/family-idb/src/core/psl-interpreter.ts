@@ -25,7 +25,7 @@ import type {
   IdbModelNode,
   IdbRelationNode,
 } from "./contract-definition";
-import { createIdbAttributeBinder, idbDataTypeSupport } from "./psl-binder";
+import { createIdbAttributeBinder, idbDataTypeSupport, ignoredReferenceMessages } from "./psl-binder";
 import { idbGeneratorFunctionRegistry, idbGeneratorNode } from "./generator-functions";
 import type { IdbAttributeBinder, IdbDefaultValue } from "./psl-binder";
 import { PslDefinitionSourceMap } from "./psl-definition-source-map";
@@ -229,6 +229,9 @@ function collectIgnoredDeclarations(
   const modelsByName = new Map(models.map((model) => [model.name, model]));
   const ignoredModels = new Set(models.filter((model) => attributes.isModelIgnored(model)).map((model) => model.name));
   for (const model of models) {
+    // An excluded model is projected out, and its attributes are unread. Binding
+    // its relation fields would report argument errors the projection never reads.
+    if (excludedModelNames.has(model.name)) continue;
     const fields = Object.values(model.fields).filter((field) => attributes.isFieldIgnored(field));
     fieldsByModel.set(model.name, new Set(fields.map((field) => field.name)));
     for (const field of Object.values(model.fields)) {
@@ -356,7 +359,7 @@ function interpretModel(
     for (const name of ignoredKeyFields) {
       diagnostics.push({
         code: "IDB_IGNORED_FIELD_REFERENCED",
-        message: `Field "${model.name}.${name}" is marked @ignore, but the primary key of model "${model.name}" uses it, and a model needs its key. Remove @ignore from the field, or mark the model @@ignore.`,
+        message: ignoredReferenceMessages.key(model.name, name),
         sourceId,
         span: model.fields[name]?.span ?? model.span,
       });
@@ -434,7 +437,7 @@ function interpretModel(
       for (const name of ignoredIndexFields) {
         diagnostics.push({
           code: "IDB_IGNORED_FIELD_REFERENCED",
-          message: `Field "${model.name}.${name}" is marked @ignore, but an index of model "${model.name}" uses it, and the field is not in the contract. Remove @ignore from the field, or remove the field from the index.`,
+          message: ignoredReferenceMessages.index(model.name, name),
           sourceId,
           span: index.span,
         });
@@ -472,7 +475,7 @@ function interpretModel(
       if (unique) {
         diagnostics.push({
           code: "IDB_IGNORED_FIELD_REFERENCED",
-          message: `Field "${model.name}.${field.name}" is marked @ignore, but @unique requires the field in the contract. Remove @ignore or remove @unique.`,
+          message: ignoredReferenceMessages.unique(model.name, field.name),
           sourceId,
           span: unique,
         });
@@ -496,11 +499,17 @@ function interpretModel(
     if (fieldAttributes.failed) continue;
 
     // A singular backrelation (a to-one field without foreign-key fields) has no
-    // representation here. When it or its owning relation is `@ignore`, the
-    // client would hide it anyway, so it is left out instead of refused.
+    // representation here. When it or its owning relation is `@ignore`, or when
+    // either model is `@@ignore`, the client would hide it anyway, so it is left
+    // out instead of refused. An owning relation itself keeps its foreign key.
     if (!field.list && modelNames.has(field.typeName) && fieldAttributes.relation?.value.fields === undefined) {
       const relationName = fieldAttributes.relation?.value.name;
-      if (ignoredFieldNames.has(field.name) || ignored.isOwnerIgnored(field.typeName, model.name, relationName))
+      if (
+        ignoredFieldNames.has(field.name) ||
+        ignored.models.has(model.name) ||
+        ignored.models.has(field.typeName) ||
+        ignored.isOwnerIgnored(field.typeName, model.name, relationName)
+      )
         continue;
     }
 

@@ -2165,7 +2165,7 @@ describe("@ignore and @@ignore", () => {
         "model Item {\n  id String @id @ignore\n  name String\n}",
         [
           "IDB_IGNORED_FIELD_REFERENCED",
-          'Field "Item.id" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field, or mark the model @@ignore.',
+          'Field "Item.id" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
         ],
       ],
       [
@@ -2173,7 +2173,7 @@ describe("@ignore and @@ignore", () => {
         "model Item {\n  a String\n  b String @ignore\n  @@id([a, b])\n}",
         [
           "IDB_IGNORED_FIELD_REFERENCED",
-          'Field "Item.b" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field, or mark the model @@ignore.',
+          'Field "Item.b" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
         ],
       ],
       [
@@ -2342,6 +2342,36 @@ describe("@ignore and @@ignore", () => {
       expect(hidden(models["Profile"]!)).toEqual(["user"]);
     });
 
+    it("leaves out a singular backrelation of an @@ignore model", () => {
+      const { models } = modelsOf(
+        "model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n  @@ignore\n}"
+      );
+      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["Profile"]!.relations)).toEqual(["user"]);
+    });
+
+    it("leaves out a singular backrelation inside an @@ignore model", () => {
+      const { models } = modelsOf(
+        "model User {\n  id String @id\n  profile Profile?\n  @@ignore\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n}"
+      );
+      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["Profile"]!.relations)).toEqual(["user"]);
+    });
+
+    it("refuses a singular backrelation when nothing is ignored", () => {
+      expect(
+        codes(
+          "model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n}",
+          projection
+        )
+      ).toEqual([
+        [
+          "IDB_MISSING_RELATION_ATTRIBUTE",
+          'Field "User.profile" has model type "Profile" but no @relation attribute. Add @relation(fields: [...], references: [...]).',
+        ],
+      ]);
+    });
+
     it("refuses an @@ignore model without a key, because its object store stays", () => {
       expect(codes("model Log {\n  msg String\n  @@ignore\n}", projection)).toEqual([
         [
@@ -2439,6 +2469,14 @@ describe("@ignore combined with @idb.exclude", () => {
   ];
   const excluded = "@@idb.exclude";
   const ignored = "@@ignore";
+  const indexRef = [
+    "IDB_IGNORED_FIELD_REFERENCED",
+    'Field "Item.s" is marked @ignore, but an index of model "Item" uses it, and the field is not in the contract. Remove @ignore from the field, or remove the field from the index.',
+  ];
+  const uniqueRef = [
+    "IDB_IGNORED_FIELD_REFERENCED",
+    'Field "Item.s" is marked @ignore, but @unique requires the field in the contract. Remove @ignore or remove @unique.',
+  ];
 
   it.each([
     ["an @ignore field with arguments", excluded, "s String @ignore(1)", [syntax("ignore", tooMany)]],
@@ -2507,10 +2545,43 @@ describe("@ignore combined with @idb.exclude", () => {
       "n Int @default(1.5)",
       [syntax("idb.exclude", tooMany)],
     ],
+    ["an @ignore field in an index", `@@index([s])\n  ${excluded}`, "s String @ignore", [indexRef]],
+    ["an @ignore field in a unique index", `@@unique([s])\n  ${excluded}`, "s String @ignore", [indexRef]],
+    ["@unique on an @ignore field", excluded, "s String @unique @ignore", [uniqueRef]],
   ])("reports %s the same in both projections", (_, modelAttributes, field, expected) => {
     const schema = `model Item {\n  id String @id\n  ${field}\n  ${modelAttributes}\n}`;
     expect(diagnostics(schema, "full")).toEqual(expected);
     expect(diagnostics(schema, "client")).toEqual(expected);
+  });
+
+  it("refuses an @ignore primary-key field the same in both projections", () => {
+    const schema = `model Item {\n  id String @id @ignore\n  name String\n  ${excluded}\n}`;
+    const ignoredId = [
+      "IDB_IGNORED_FIELD_REFERENCED",
+      'Field "Item.id" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
+    ];
+    expect(diagnostics(schema, "full")).toEqual([ignoredId]);
+    expect(diagnostics(schema, "client")).toEqual([ignoredId]);
+  });
+
+  it("refuses an @ignore field in a compound key the same in both projections", () => {
+    const schema = `model Item {\n  a String\n  b String @ignore\n  @@id([a, b])\n  ${excluded}\n}`;
+    expect(diagnostics(schema, "full")).toEqual([
+      [
+        "IDB_IGNORED_FIELD_REFERENCED",
+        'Field "Item.b" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
+      ],
+    ]);
+    expect(diagnostics(schema, "client")).toEqual(diagnostics(schema, "full"));
+  });
+
+  it("does not read an excluded model's relation arguments in the client projection", () => {
+    const schema =
+      "model User {\n  id String @id\n}\nmodel Post {\n  id String @id\n  author User @relation(fields: 1, references: [id])\n  @@idb.exclude\n}";
+    const full = diagnostics(schema, "full");
+    expect(full).toHaveLength(1);
+    expect(full[0]![0]).toBe("PSL_INVALID_ATTRIBUTE_SYNTAX");
+    expect(diagnostics(schema, "client")).toEqual([]);
   });
 });
 
