@@ -275,3 +275,75 @@ describe("referential actions through hidden relations", () => {
     expect(await allRows(db, "drafts")).toEqual([{ id: "d1", authorSlug: "alicia" }]);
   });
 });
+
+describe("a singular backrelation left out by @ignore keeps delete enforcement", () => {
+  // The shape the PSL interpreter emits for a singular backrelation it leaves
+  // out: the parent has a hidden 1:N entry and no field of its own, and the
+  // child keeps the FK-side relation with its declared action.
+  const contract = defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      User: {
+        store: "users",
+        key: "id",
+        fields: { id: "String" },
+        relations: {
+          profile: { to: "Profile", cardinality: "1:N", on: { local: ["id"], target: ["userId"] }, ignored: true },
+          address: { to: "Address", cardinality: "1:N", on: { local: ["id"], target: ["userId"] }, ignored: true },
+        },
+      },
+      Profile: {
+        store: "profiles",
+        key: "id",
+        fields: { id: "String", userId: "String" },
+        relations: {
+          user: {
+            to: "User",
+            cardinality: "N:1",
+            on: { local: ["userId"], target: ["id"] },
+            onDelete: "cascade",
+            ignored: true,
+          },
+        },
+        ignored: true,
+      },
+      Address: {
+        store: "addresses",
+        key: "id",
+        fields: { id: "String", userId: "String" },
+        relations: {
+          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, ignored: true },
+        },
+        ignored: true,
+      },
+    },
+  });
+
+  let db: IDBDatabase;
+  let orm: Record<string, LooseAccessor | undefined>;
+
+  beforeEach(async () => {
+    const name = `ignored-singular-backrelation-${++counter}`;
+    db = await openDb(name, contract);
+    orm = idbOrm({ contract, executor: new TestExecutor(createIDBRuntimeDriver(name).create()) }) as unknown as Record<
+      string,
+      LooseAccessor | undefined
+    >;
+  });
+  afterEach(() => db.close());
+
+  it("cascades a delete into the model of a left-out singular backrelation", async () => {
+    await orm["users"]!.create({ id: "u1" });
+    await putRow(db, "profiles", { id: "p1", userId: "u1" });
+    await orm["users"]!.delete("u1");
+    expect(await allRows(db, "profiles")).toEqual([]);
+  });
+
+  it("restricts a delete when the left-out singular backrelation's model declares no action", async () => {
+    await orm["users"]!.create({ id: "u1" });
+    await putRow(db, "addresses", { id: "a1", userId: "u1" });
+    await expect(orm["users"]!.delete("u1")).rejects.toThrow(/Cannot delete User.*child records.*address/i);
+    expect(await allRows(db, "addresses")).toEqual([{ id: "a1", userId: "u1" }]);
+  });
+});

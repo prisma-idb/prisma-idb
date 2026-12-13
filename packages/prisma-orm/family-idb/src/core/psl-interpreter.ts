@@ -498,10 +498,12 @@ function interpretModel(
     const fieldAttributes = attributes.field(model, field);
     if (fieldAttributes.failed) continue;
 
-    // A singular backrelation (a to-one field without foreign-key fields) has no
-    // representation here. When it or its owning relation is `@ignore`, or when
-    // either model is `@@ignore`, the client would hide it anyway, so it is left
-    // out instead of refused. An owning relation itself keeps its foreign key.
+    // A singular backrelation (a to-one field without foreign-key fields) has
+    // no field of its own here. When it or its owning relation is `@ignore`, or
+    // when either model is `@@ignore`, the client would hide it anyway, so the
+    // field is left out instead of refused. The second pass keeps a hidden
+    // parent-side relation entry, so delete enforcement still finds the child
+    // rows. An owning relation itself keeps its foreign key.
     if (!field.list && modelNames.has(field.typeName) && fieldAttributes.relation?.value.fields === undefined) {
       const relationName = fieldAttributes.relation?.value.name;
       if (
@@ -1107,17 +1109,50 @@ export function lowerPslDocumentToIdbContractDefinition(
     }
   }
 
-  // Second pass: resolve backrelation list fields
+  // Second pass: resolve backrelation fields
   for (const model of allModels) {
     const interp = interpretedByName.get(model.name);
     if (!interp) continue;
 
     for (const field of Object.values(model.fields)) {
-      if (!field.list || !modelNames.has(field.typeName)) continue;
+      if (!modelNames.has(field.typeName)) continue;
+      const relation = attributes.field(model, field).relation?.value;
+
+      if (!field.list) {
+        // A singular backrelation the first pass left out — it, one of its
+        // models, or its owner is `@ignore`/`@@ignore` — keeps a hidden
+        // parent-side entry. Delete enforcement reads the deleted model's
+        // relations to find child rows, so without the entry a Cascade would
+        // orphan them and a Restrict would not block the delete. The FK side
+        // keeps the declared action.
+        if (relation?.fields !== undefined) continue; // an FK-side relation, handled by the first pass
+        const omitted =
+          ignored.fieldsByModel.get(model.name)?.has(field.name) === true ||
+          ignored.models.has(model.name) ||
+          ignored.models.has(field.typeName) ||
+          ignored.isOwnerIgnored(field.typeName, model.name, relation?.name);
+        if (!omitted) continue;
+        const targetInterp = interpretedByName.get(field.typeName);
+        if (!targetInterp) continue;
+        const fk =
+          targetInterp.fksByPair.get(relationPairKey(field.typeName, model.name, relation?.name)) ??
+          targetInterp.fksByTarget.get(model.name);
+        if (fk === undefined) continue;
+        interp.definition.relations.push({
+          name: field.name,
+          to: field.typeName,
+          cardinality: "1:N",
+          localFields: fk.targetFields,
+          targetFields: fk.localFields,
+          ignored: true,
+        });
+        sourceMap.set(["models", model.name, "relations", field.name], field.span);
+        continue;
+      }
+
       // Already warned about and dropped by the first pass — don't also
       // report it as an unresolved backrelation.
       if (excludedModelNames.has(field.typeName)) continue;
-      const relation = attributes.field(model, field).relation?.value;
       const pair = relationPairKey(field.typeName, model.name, relation?.name);
       // An ignored owner hides its backrelation too. Ignoring the backrelation alone leaves the owner visible.
       const hidden =

@@ -2311,16 +2311,22 @@ describe("@ignore and @@ignore", () => {
       const { models } = modelsOf(
         "model User {\n  id String @id\n  profile Profile? @ignore\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n}"
       );
-      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["User"]!.relations)).toEqual(["profile"]);
+      expect(models["User"]!.relations["profile"]).toMatchObject({
+        cardinality: "1:N",
+        on: { localFields: ["id"], targetFields: ["userId"] },
+      });
+      expect(hidden(models["User"]!)).toEqual(["profile"]);
       expect(Object.keys(models["Profile"]!.relations)).toEqual(["user"]);
       expect(hidden(models["Profile"]!)).toEqual([]);
     });
 
-    it("hides an @ignore one-to-one owner and leaves out its singular backrelation", () => {
+    it("hides an @ignore one-to-one owner and its singular backrelation", () => {
       const { models } = modelsOf(
         "model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id]) @ignore\n}"
       );
-      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["User"]!.relations)).toEqual(["profile"]);
+      expect(hidden(models["User"]!)).toEqual(["profile"]);
       expect(Object.keys(models["Profile"]!.relations)).toEqual(["user"]);
       expect(hidden(models["Profile"]!)).toEqual(["user"]);
     });
@@ -2334,27 +2340,39 @@ describe("@ignore and @@ignore", () => {
       expect(hidden(models["Post"]!)).toEqual(["author"]);
     });
 
-    it("leaves out an unnamed singular backrelation of a named @ignore owner", () => {
+    it("hides an unnamed singular backrelation of a named @ignore owner", () => {
       const { models } = modelsOf(
         'model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation("Owns", fields: [userId], references: [id]) @ignore\n}'
       );
-      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["User"]!.relations)).toEqual(["profile"]);
+      expect(hidden(models["User"]!)).toEqual(["profile"]);
       expect(hidden(models["Profile"]!)).toEqual(["user"]);
     });
 
-    it("leaves out a singular backrelation of an @@ignore model", () => {
+    it("hides a named singular backrelation by pairing it with its named owner", () => {
+      const { models } = modelsOf(
+        'model User {\n  id String @id\n  profile Profile? @relation("Owns") @ignore\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation("Owns", fields: [userId], references: [id])\n}'
+      );
+      expect(Object.keys(models["User"]!.relations)).toEqual(["profile"]);
+      expect(models["User"]!.relations["profile"]).toMatchObject({ on: { targetFields: ["userId"] } });
+      expect(hidden(models["User"]!)).toEqual(["profile"]);
+    });
+
+    it("hides a singular backrelation of an @@ignore model", () => {
       const { models } = modelsOf(
         "model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n  @@ignore\n}"
       );
-      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["User"]!.relations)).toEqual(["profile"]);
+      expect(hidden(models["User"]!)).toEqual(["profile"]);
       expect(Object.keys(models["Profile"]!.relations)).toEqual(["user"]);
     });
 
-    it("leaves out a singular backrelation inside an @@ignore model", () => {
+    it("hides a singular backrelation inside an @@ignore model", () => {
       const { models } = modelsOf(
         "model User {\n  id String @id\n  profile Profile?\n  @@ignore\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n}"
       );
-      expect(models["User"]!.relations).toEqual({});
+      expect(Object.keys(models["User"]!.relations)).toEqual(["profile"]);
+      expect(hidden(models["User"]!)).toEqual(["profile"]);
       expect(Object.keys(models["Profile"]!.relations)).toEqual(["user"]);
     });
 
