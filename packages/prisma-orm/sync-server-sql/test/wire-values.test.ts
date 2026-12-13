@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { encodeWireKey, encodeWireValues, reviveWireKey, reviveWireValues } from "../src/core/wire-values";
+import {
+  decodeStoredNumericKey,
+  encodeWireKey,
+  encodeWireValues,
+  reviveWireKey,
+  reviveWireValues,
+} from "../src/core/wire-values";
 import { testContract } from "./helpers";
 
 describe("encodeWireValues", () => {
@@ -56,5 +62,24 @@ describe("field names that only Object.prototype has", () => {
     });
     expect(encodeWireKey(testContract, "BigItem", "toString", 1n)).toBe(1n);
     expect(reviveWireKey(testContract, "BigItem", "toString", "1")).toBe("1");
+  });
+});
+
+describe("decodeStoredNumericKey on a Float key", () => {
+  it("restores finite text keys as numbers", () => {
+    expect(decodeStoredNumericKey(testContract, "FloatItem", "id", "1.5")).toBe(1.5);
+    expect(decodeStoredNumericKey(testContract, "FloatItem", "id", "-2")).toBe(-2);
+  });
+
+  it("keeps ±Infinity as the text the field codec decodes", () => {
+    // The wire form of an infinite Float key is text, and revival refuses it as a number.
+    expect(decodeStoredNumericKey(testContract, "FloatItem", "id", "Infinity")).toBe("Infinity");
+    expect(decodeStoredNumericKey(testContract, "FloatItem", "id", "-Infinity")).toBe("-Infinity");
+  });
+
+  it.each(["NaN", "abc", "1e3", " 5 "])("refuses %j, which is no ordinary wire number", (text) => {
+    expect(() => decodeStoredNumericKey(testContract, "FloatItem", "id", text)).toThrow(
+      expect.objectContaining({ code: "KEYPATH_VALIDATION_FAILURE" })
+    );
   });
 });

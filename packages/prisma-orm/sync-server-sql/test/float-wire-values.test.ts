@@ -11,7 +11,7 @@ import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { decodeJsonRecord, encodeJsonRecord } from "@prisma-idb/target-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import type { SyncServerContract } from "@prisma-idb/sync-server";
-import { encodeWireValues, reviveWireValues } from "../src/core/wire-values";
+import { encodeWireKey, encodeWireValues, reviveWireValues } from "../src/core/wire-values";
 
 const client = defineContract({
   family: idbFamilyPack,
@@ -46,6 +46,16 @@ function server(codecId: string): SyncServerContract {
 }
 
 const cases = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1.5];
+
+it.each([
+  [0.1, 0.10000000149011612],
+  [1.5, 1.5],
+  [Infinity, "Infinity"],
+  [-Infinity, "-Infinity"],
+  [NaN, "NaN"],
+])("encodes float4 SQL key %s for comparison with wire keys", (key, wireKey) => {
+  expect(encodeWireKey(server("pg/float4@1"), "Reading", "value", key)).toBe(wireKey);
+});
 
 describe.each(["pg/float8@1", "pg/float4@1", "pg/float@1", "sql/float@1"])("Float columns with %s", (codecId) => {
   it.each(cases)("decodes %s pushed by the client", (value) => {

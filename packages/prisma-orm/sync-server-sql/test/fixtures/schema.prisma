@@ -10,6 +10,7 @@ model User {
   floatItems       FloatItem[]
   privateNotes     PrivateNote[]
   boards           Board[]
+  float4Items      Float4Item[]
   mappedNotes      MappedNote[]
   mappedBoards     MappedBoard[]
   jsonItems        JsonItem[]
@@ -195,6 +196,37 @@ model FloatItem {
   ownerId String
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   readings Float[]
+}
+
+model NumericTenant {
+  id   Int @id
+  name String
+  items NumericItem[]
+}
+
+model NumericItem {
+  id      Int @id
+  ownerId Int
+  owner   NumericTenant @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name    String
+}
+
+model Float4Item {
+  id       Float(storage: float4) @id
+  ownerId  String
+  owner    User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name     String
+  children FloatChild[] @relation("FloatChildren")
+  preferredBy FloatChild? @relation("FloatPreference")
+}
+
+model FloatChild {
+  id          String @id
+  parentId    Float(storage: float4)
+  parent      Float4Item @relation("FloatChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  preferredId Float(storage: float4)? @unique
+  preferred   Float4Item? @relation("FloatPreference", fields: [preferredId], references: [id])
+  measurement Float(storage: float4)
 }
 
 model MappedNote {
