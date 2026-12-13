@@ -70,6 +70,11 @@ On the wire, `BigInt` is a decimal string, `Bytes` is base64 and `DateTime` is a
 - **`Json` columns.** They follow the same rules as client `Json` writes. A row whose `json` or `jsonb` value JSON can't represent, such as a number beyond the double range, fails every pull page that includes it until you fix the row.
 - **Range deletes.** The server refuses a delete whose key is a client range (`{ lower, upper, ... }`) with a non-retryable `KEYPATH_VALIDATION_FAILURE`.
 
+A finite `Float` travels as a JSON number. The exact strings `"Infinity"`, `"-Infinity"` and `"NaN"` carry non-finite values through the codec. Decoded values still pass through record and key validation.
+
+- **Refused input.** The server refuses numeric strings such as `"5"` and JSON number literals that overflow during parsing.
+- **Upgrade order.** Deploy the Float-infinity wire support on the SQL server and upgrade every pulling client to a version that accepts Float infinities before you write them to synced fields. Older clients reject these rows and advance their pull cursor past them. The storage hash stays the same, so contract checking doesn't block them.
+
 ## `buildPullQueries(logs, { scopeKey })`
 
 Takes changelog rows, each `{ changelogId, model, key }`, and returns one `{ changelogId, model, check }` per row, with `"unknown-model"`, `"root"` or `"scoped"` ownership checks. The SQL adapter validates each key when it resolves the record.
