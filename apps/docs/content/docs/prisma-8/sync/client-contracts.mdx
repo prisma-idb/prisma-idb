@@ -51,6 +51,8 @@ Each side reads the schema differently:
   | `"client"`         | Left out                           | Left out              | Kept and hidden; a singular backrelation field is left out, its hidden entry stays |
   | Omitted (`"full"`) | Kept                               | Left out              | Kept and hidden; a singular backrelation field is left out, its hidden entry stays |
 
+  Exclusion takes precedence: a model marked both `@@ignore` and `@@idb.exclude` is left out of the `"client"` contract. The ignore behavior applies only to declarations that survive projection.
+
 - **The server** can't use the IndexedDB family: a Postgres contract comes from the SQL family, and its parser rejects the unknown `idb` attributes. So `defineConfig` from `@prisma-idb/sync-server/postgres` removes the attributes from the schema text, adds a `Changelog` model, and passes the result to the SQL family, all in memory. Nothing extra is written to disk.
 
 The two sides are separate projects that happen to share a schema. Each has its own contract, its own migrations folder and its own migration history. The browser's client never sees the server's contract.
