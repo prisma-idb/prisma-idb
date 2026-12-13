@@ -6,7 +6,7 @@ import type { IdbExtensionSpace } from "@prisma-idb/family-idb/control";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
-import { transformRecordsOp } from "@prisma-idb/target-idb/migration";
+import { dropObjectStoreOp, transformRecordsOp } from "@prisma-idb/target-idb/migration";
 import { createAutoMigratingIdbClient, createManagedAutoIdbClient } from "../src/exports/client-auto";
 import { buildContractSpaceFixture, buildExtensionContractSpaceFixture } from "./_contract-space-fixture";
 
@@ -133,6 +133,53 @@ describe("auto-migration extension transform hooks", () => {
       // The extension's own transform on "metadata" never reaches a hook. The three app ops arrive with the
       // model each had when it ran, though the head contract only names "User".
       expect(seen).toEqual(["users:Member", "users:Member", "users:User"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("names a field transform after an explicit rename even when a later op drops the store", async () => {
+    const baseline = buildContractSpaceFixture([app]);
+    const migration = baseline.migrations[0]!;
+    const ops = [
+      ...migration.ops,
+      transformRecordsOp("users", { renameModel: { from: "User", to: "Member" } }),
+      transformRecordsOp("users", { renameFields: { label: "name" } }),
+      dropObjectStoreOp("users"),
+    ];
+    const space = {
+      ...baseline,
+      migrations: [
+        {
+          ...migration,
+          ops,
+          metadata: { ...migration.metadata, migrationHash: computeMigrationHash(migration.metadata, ops) },
+        },
+      ],
+    };
+    const seen: string[] = [];
+    const hooks: IdbExtensionSpace[] = [
+      {
+        spaceId: "metadata",
+        contractSpace: metadataSpace,
+        onTransformRecords: (_tx, op, model, done) => {
+          seen.push(`${op.storeName}:${model}`);
+          done();
+        },
+      },
+    ];
+    const client = await createAutoMigratingIdbClient({
+      contractSpace: space,
+      extensions: hooks,
+      dbName: "hooks-dropped-store",
+      factory: new IDBFactory(),
+    });
+    try {
+      // A device that skips the rename release and the drop release runs all three ops in one
+      // upgrade. The store no longer exists at the head contract, so the backward scan cannot
+      // seed a name; the rename's destination still names the field transform that ran while
+      // the store existed.
+      expect(seen).toEqual(["users:Member", "users:Member"]);
     } finally {
       await client.close();
     }

@@ -316,6 +316,24 @@ function createTransformRecordsCallback(
       const source = op.renameModel?.from;
       if (typeof source === "string") modelByStore.set(op.storeName, source);
     }
+    // The head contract seeds names only for stores that survive to the end. A transform the
+    // backward scan left unnamed still takes the destination of the nearest rename below it in
+    // the same store lifetime: a device that skips the rename release and a later release that
+    // drops the store runs both ops in one upgrade, and the queued edits already carry the
+    // renamed model by the time the transform runs.
+    for (let index = 0; index < appOps.length; index += 1) {
+      const op = appOps[index]!;
+      if (op.kind !== "transformRecords" || modelByIndex.has(appStart + index)) continue;
+      for (let prev = index - 1; prev >= 0; prev -= 1) {
+        const before = appOps[prev]!;
+        if (before.storeName !== op.storeName) continue;
+        if (before.kind === "createObjectStore" || before.kind === "dropObjectStore") break;
+        if (before.kind === "transformRecords" && before.renameModel !== undefined) {
+          modelByIndex.set(appStart + index, before.renameModel.to);
+          break;
+        }
+      }
+    }
   }
   return (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void, opIndex: number): void => {
     const modelName = modelByIndex.get(opIndex);
