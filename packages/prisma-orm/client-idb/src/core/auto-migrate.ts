@@ -248,6 +248,16 @@ async function applyPendingMigrations(input: Parameters<typeof autoMigrate>[0], 
     },
   } as IDBFactory;
   try {
+    // The app space's ops sit at `[appStart, appStart + appOps.length)` in the combined list.
+    let appStart = 0;
+    let appOps: readonly IdbDdlOp[] = [];
+    for (const space of orderedPending) {
+      if (space.spaceId === APP_SPACE_ID) {
+        appOps = space.ops;
+        break;
+      }
+      appStart += space.ops.length;
+    }
     await openAndUpgrade({
       factory: trackingFactory,
       dbName,
@@ -258,7 +268,12 @@ async function applyPendingMigrations(input: Parameters<typeof autoMigrate>[0], 
         storageHash: space.storageHash,
         invariants: space.invariants,
       })),
-      onTransformRecords: createTransformRecordsCallback(input.contractSpace.contractJson, input.extensions ?? []),
+      onTransformRecords: createTransformRecordsCallback(
+        input.contractSpace.contractJson,
+        input.extensions ?? [],
+        appOps,
+        appStart
+      ),
     });
   } catch (error) {
     if (!upgradeStarted && (error as { name?: unknown } | null)?.name === "VersionError") return false;
@@ -269,14 +284,59 @@ async function applyPendingMigrations(input: Parameters<typeof autoMigrate>[0], 
 
 /**
  * Build the `openAndUpgrade` callback that runs extension hooks after a `transformRecords` op.
- * Hooks see app model names, so they never learn the app's store naming. A store with no app
- * model, such as an extension's own store, skips the hooks.
+ * Each hook sees the app model name at the end of that operation, even if a later
+ * migration renames it again.
  */
-function createTransformRecordsCallback(contract: Contract, extensions: ReadonlyArray<IdbExtensionSpace>) {
-  const models = Object.keys(domainModelsAtDefaultNamespace(contract.domain));
+function createTransformRecordsCallback(
+  contract: Contract,
+  extensions: ReadonlyArray<IdbExtensionSpace>,
+  appOps: readonly IdbDdlOp[],
+  appStart: number
+) {
   const hooks = extensions.flatMap((extension) => (extension.onTransformRecords ? [extension.onTransformRecords] : []));
-  return (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void): void => {
-    const modelName = models.find((model) => getStoreName(contract as IdbContract, model) === op.storeName);
+  // Keyed by position in the combined op list: the upgrade hands the callback a copy of each op.
+  const modelByIndex = new Map<number, string>();
+  if (hooks.length > 0) {
+    const modelByStore = new Map(
+      Object.keys(domainModelsAtDefaultNamespace(contract.domain)).map((model) => [
+        getStoreName(contract as IdbContract, model),
+        model,
+      ])
+    );
+    // A stored rename names its own destination. Infer names for field transforms only within the same store lifetime.
+    for (let index = appOps.length - 1; index >= 0; index -= 1) {
+      const op = appOps[index]!;
+      if (op.kind === "createObjectStore" || op.kind === "dropObjectStore") {
+        modelByStore.delete(op.storeName);
+        continue;
+      }
+      if (op.kind !== "transformRecords") continue;
+      const model = op.renameModel?.to ?? modelByStore.get(op.storeName);
+      if (model !== undefined) modelByIndex.set(appStart + index, model);
+      const source = op.renameModel?.from;
+      if (typeof source === "string") modelByStore.set(op.storeName, source);
+    }
+    // The head contract seeds names only for stores that survive to the end. A transform the
+    // backward scan left unnamed still takes the destination of the nearest rename below it in
+    // the same store lifetime: a device that skips the rename release and a later release that
+    // drops the store runs both ops in one upgrade, and the queued edits already carry the
+    // renamed model by the time the transform runs.
+    for (let index = 0; index < appOps.length; index += 1) {
+      const op = appOps[index]!;
+      if (op.kind !== "transformRecords" || modelByIndex.has(appStart + index)) continue;
+      for (let prev = index - 1; prev >= 0; prev -= 1) {
+        const before = appOps[prev]!;
+        if (before.storeName !== op.storeName) continue;
+        if (before.kind === "createObjectStore" || before.kind === "dropObjectStore") break;
+        if (before.kind === "transformRecords" && before.renameModel !== undefined) {
+          modelByIndex.set(appStart + index, before.renameModel.to);
+          break;
+        }
+      }
+    }
+  }
+  return (tx: IDBTransaction, op: TransformRecordsOp, onDone: (error?: unknown) => void, opIndex: number): void => {
+    const modelName = modelByIndex.get(opIndex);
     if (modelName === undefined) {
       onDone();
       return;

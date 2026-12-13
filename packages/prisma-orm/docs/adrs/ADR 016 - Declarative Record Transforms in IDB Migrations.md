@@ -66,6 +66,8 @@ export type TransformRecordsOp = MigrationPlanOperation & {
   readonly renameFields?: Readonly<Record<string, string>>;
   /** Fields to delete. */
   readonly removeFields?: readonly string[];
+  /** Model names on both sides of a same-store rename. */
+  readonly renameModel?: { readonly from: string; readonly to: string };
 };
 ```
 
@@ -171,6 +173,8 @@ The planner writes `migration.ts`, `ops.json`, and `migration.json` with unresol
 For app migrations, run `npx prisma-idb migration contract-space` after regenerating the package. Commit the scaffold, emitted operations, metadata, snapshot, and bundled contract space together.
 
 To preserve a renamed field, update the schema, emit the contract, and run `pnpm exec prisma-idb migration plan --name rename-field --rename Model.old:Model.new`. The planner generates `renameFields`. If you already have a scaffold, replace its planned removal and addition with `renameFields: { newName: "oldName" }`. Keep unrelated transforms in the same operation. Primary-key fields must keep their names.
+
+For a model that keeps its store, pass `--rename Old:New`. The planner stores both names in `renameModel` so extensions can move model-keyed data.
 
 See [Author a field change](../../../../apps/docs/content/docs/prisma-8/field-changes.mdx) for the app workflow.
 
