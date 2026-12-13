@@ -175,10 +175,8 @@ describe("auto-migration extension transform hooks", () => {
       factory: new IDBFactory(),
     });
     try {
-      // A device that skips the rename release and the drop release runs all three ops in one
-      // upgrade. The store no longer exists at the head contract, so the backward scan cannot
-      // seed a name; the rename's destination still names the field transform that ran while
-      // the store existed.
+      // The head contract maps "users" to "User", but the backward scan clears that mapping
+      // when it reaches the drop. The earlier rename supplies "Member" for the field transform.
       expect(seen).toEqual(["users:Member", "users:Member"]);
     } finally {
       await client.close();
