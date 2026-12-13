@@ -226,7 +226,7 @@ export function assertFloat4KeyFits(contract: SyncServerContract, model: string,
   }
 }
 
-// Integer codecs have a signed range. Float codecs accept finite wire numbers.
+// Integer codecs have a signed range. Float codecs accept finite wire numbers and ±Infinity text.
 const numericKeyLimits = new Map<string, number | null>([
   ["sql/int@1", 2 ** 31],
   ["pg/int@1", 2 ** 31],
@@ -257,10 +257,11 @@ export function decodeStoredNumericKey(
   const value = Number(key);
   // Changelog writes use the ordinary string representation of a wire number.
   const outsideRange = limit !== null && (!Number.isSafeInteger(value) || value < -limit || value >= limit);
-  if (!Number.isFinite(value) || String(value) !== key || outsideRange) {
+  if (Number.isNaN(value) || String(value) !== key || outsideRange) {
     throw new WireValidationError("KEYPATH_VALIDATION_FAILURE", "Invalid numeric changelog key");
   }
   // A historical push may have logged the input before PostgreSQL rounded it.
   assertFloat4KeyFits(contract, model, keyField, value);
-  return value;
+  // ±Infinity stays text: the field codec decodes it on revive and refuses it as a number.
+  return Number.isFinite(value) ? value : key;
 }
