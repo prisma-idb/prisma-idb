@@ -31,7 +31,7 @@ model Session {
 
 ### Ignore attributes in shared schemas
 
-In every IndexedDB projection, an `@ignore` scalar leaves the contract. An `@@ignore` model or `@ignore` relation stays in the contract and the client hides it. The sync server strips IDB exclusion attributes and passes the ignore attributes through to SQL.
+In every IndexedDB projection, an `@ignore` scalar leaves the contract. An `@@ignore` model or `@ignore` relation stays in the contract and the client hides it. A singular backrelation — a to-one field without `fields:` — has no representation, so an ignored one is left out while its owning relation keeps the foreign key. The sync server strips IDB exclusion attributes and passes the ignore attributes through to SQL.
 
 | Declaration                                    | SQL contract in Prisma 8 rc.24            |
 | ---------------------------------------------- | ----------------------------------------- |
@@ -46,10 +46,10 @@ Each side reads the schema differently:
 
 - **The browser** reads it through the IndexedDB family, with `prismaIdbContract(path, { projection: "client" })`. The projection decides what `@idb.exclude` and `@@idb.exclude` leave out:
 
-  | Projection         | `@idb.exclude` and `@@idb.exclude` | `@ignore` on a scalar | `@@ignore` and `@ignore` on a relation |
-  | ------------------ | ---------------------------------- | --------------------- | -------------------------------------- |
-  | `"client"`         | Left out                           | Left out              | Kept, and the client hides them        |
-  | Omitted (`"full"`) | Kept                               | Left out              | Kept, and the client hides them        |
+  | Projection         | `@idb.exclude` and `@@idb.exclude` | `@ignore` on a scalar | `@@ignore` and `@ignore` on a relation               |
+  | ------------------ | ---------------------------------- | --------------------- | ---------------------------------------------------- |
+  | `"client"`         | Left out                           | Left out              | Kept and hidden; a singular backrelation is left out |
+  | Omitted (`"full"`) | Kept                               | Left out              | Kept and hidden; a singular backrelation is left out |
 
 - **The server** can't use the IndexedDB family: a Postgres contract comes from the SQL family, and its parser rejects the unknown `idb` attributes. So `defineConfig` from `@prisma-idb/sync-server/postgres` removes the attributes from the schema text, adds a `Changelog` model, and passes the result to the SQL family, all in memory. Nothing extra is written to disk.
 

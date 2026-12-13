@@ -22,7 +22,7 @@ Prisma's SQL compatibility source keeps foreign keys and their actions when it h
 ## Restrictions
 
 - **Ignored scalars.** A relation needs its join fields, even if the relation is hidden. An ignored join field fails with `IDB_IGNORED_FIELD_REFERENCED`. The SQL compatibility source can keep an ignored relation's foreign key because it preserves the underlying column.
-- **Singular backrelations.** The contract omits a singular backrelation when that field or its owner is ignored. It continues to enforce the owning foreign key.
+- **Singular backrelations.** The contract omits a singular backrelation when that field or its owner is ignored, or when either model is `@@ignore`. It continues to enforce the owning foreign key.
 - **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key. Field type and index checks still apply to ignored models.
 
 ## Alternatives considered
