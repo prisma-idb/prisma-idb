@@ -39,7 +39,8 @@ export function encodeWireKey(contract: SyncServerContract, model: string, keyFi
   const field = fields && Object.hasOwn(fields, keyField) ? fields[keyField] : undefined;
   const codecId = field?.type.kind === "scalar" ? nativeJsonCodecs[field.type.codecId] : undefined;
   const codec = codecId ? idbCodecLookup.get(codecId) : undefined;
-  return codec && key != null ? codecValueToJson(codec, key) : canonicalFloat4Key(contract, model, keyField, key);
+  const canonicalKey = canonicalFloat4Key(contract, model, keyField, key);
+  return codec && canonicalKey != null ? codecValueToJson(codec, canonicalKey) : canonicalKey;
 }
 
 /**
