@@ -22,7 +22,7 @@ export type {
   IdbRowComparator,
   IdbMarkerRecord,
 } from "../core/plan-body";
-export { MARKER_STORE_NAME } from "../core/plan-body";
+export { MARKER_STORE_NAME, OUT_OF_LINE_KEY } from "../core/plan-body";
 /** A custom driver can omit connection generations if its connection never changes. */
 export type IdbRuntimeDriverInstance = Omit<BuiltInIdbRuntimeDriver, "connectionGeneration"> & {
   readonly connectionGeneration?: number;

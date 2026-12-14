@@ -98,10 +98,34 @@ export type IndexDef = {
 };
 
 /** The fields, storage layout, relations, and projection rules of one model. */
-export type ModelDef<EnumName extends string = never> = {
+export type ModelDef<EnumName extends string = never> = ModelDefBody<EnumName> &
+  (
+    | {
+        /** The primary key field, or an ordered list of fields for a compound primary key. */
+        readonly key: IdbKeyPath;
+        /**
+         * Hides the model and its relations from the client. Its store, rows and
+         * referential actions stay in IndexedDB, and its rows stay local.
+         */
+        readonly ignored?: boolean;
+      }
+    | {
+        /**
+         * An `ignored: true` model may omit its key, like a PSL `@@ignore` model without
+         * `@id` or `@@id`. Its store then keeps rows under keys IndexedDB generates.
+         */
+        readonly key?: IdbKeyPath;
+        /**
+         * Hides the model and its relations from the client. Its store, rows and
+         * referential actions stay in IndexedDB, and its rows stay local.
+         */
+        readonly ignored: true;
+      }
+  );
+
+/** Everything in a {@link ModelDef} except its key and `ignored` flag. */
+type ModelDefBody<EnumName extends string> = {
   readonly store: string;
-  /** The primary key field, or an ordered list of fields for a compound primary key. */
-  readonly key: IdbKeyPath;
   /** All scalar fields on the model. Use `"Type"` for non-nullable, `"Type?"` for nullable. */
   readonly fields: Record<string, FieldSpec<EnumName>>;
   readonly indexes?: Record<string, IndexDef>;
@@ -132,11 +156,6 @@ export type ModelDef<EnumName extends string = never> = {
   readonly exclude?: boolean;
   /** Server-only fields on an otherwise-synced model — dropped in client projection. See ADR 012. */
   readonly excludeFields?: readonly string[];
-  /**
-   * Hides the model and its relations from the client. Its store, rows and
-   * referential actions stay in IndexedDB, and its rows stay local.
-   */
-  readonly ignored?: boolean;
 };
 
 /** Family and target metadata together with the models and enums to build. */
@@ -258,9 +277,11 @@ function projectModelsForClient(
     }
 
     const { store, key, indexes, ignored } = def;
+    // `def` already pairs a missing `key` with `ignored: true`; picking its
+    // properties one by one hides that pairing from the type checker.
     result[modelName] = {
       store,
-      key,
+      ...(key === undefined ? {} : { key }),
       ...(indexes === undefined ? {} : { indexes }),
       ...(ignored === undefined ? {} : { ignored }),
       ...modelDefaults,
@@ -269,7 +290,7 @@ function projectModelsForClient(
       relations,
       declaredFields: Object.keys(def.fields),
       relationFields: Object.keys(def.relations ?? {}),
-    };
+    } as ProjectedModelDef;
   }
 
   return result;
@@ -644,7 +665,7 @@ function lowerModel(
           },
         }
       : {}),
-    key: def.key,
+    key: def.key ?? [],
     // Same as PSL: the request is retained so validation can reject a misplaced one.
     autoIncrement: autoIncrementFields.length > 0,
     ...(autoIncrementFields.length > 0 ? { autoIncrementFields } : {}),

@@ -73,7 +73,7 @@ function encodeKey(contract: IdbContract, model: string, key: unknown): unknown 
   if (typeof keyPath === "string") return encodeJsonFieldValue(contract, model, keyPath, key);
   if (!Array.isArray(key)) return key;
   return key.map((part, index) => {
-    const field = keyPath[index];
+    const field = keyPath?.[index];
     return field === undefined ? part : encodeJsonFieldValue(contract, model, field, part);
   });
 }
