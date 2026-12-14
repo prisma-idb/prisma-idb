@@ -1,5 +1,5 @@
 import { INT32_RANGE, isIntegerIn } from "@prisma/orm-framework/components/codec";
-import { keyPathFields, sameJoinPairs } from "@prisma-idb/target-idb/pack";
+import { keyPathFields, sameFieldSet, sameJoinPairs } from "@prisma-idb/target-idb/pack";
 import { isDecimalString } from "@prisma-idb/target-idb/runtime";
 import type { IdbKeyPath } from "@prisma-idb/target-idb/pack";
 import { foreignKeyIndexes } from "./foreign-key-indexes";
@@ -517,6 +517,32 @@ function excludedInverse(model: IdbModelNode, relation: IdbRelationNode, definit
   );
 }
 
+/**
+ * Whether something settles which side of a `1:1` holds the foreign key: a
+ * reciprocal `N:1` or `1:N` relation with the same join coordinates, or the
+ * join being one side's primary key. Mirrors the runtime classification
+ * (`oneToOneSide` in the client); anything else gets no enforcement.
+ */
+function settlesOneToOneSide(
+  model: IdbModelNode,
+  relation: IdbRelationNode,
+  target: IdbModelNode | undefined
+): boolean {
+  if (
+    target?.relations.some(
+      (inverse) =>
+        inverse.to === model.modelName &&
+        (inverse.cardinality === "N:1" || inverse.cardinality === "1:N") &&
+        sameJoinPairs(inverse.localFields, inverse.targetFields, relation.targetFields, relation.localFields)
+    )
+  )
+    return true;
+  return (
+    sameFieldSet(relation.localFields, keyPathFields(model.key)) ||
+    (target !== undefined && sameFieldSet(relation.targetFields, keyPathFields(target.key)))
+  );
+}
+
 /** Validate relation field exclusions and conflicting reciprocal referential actions. */
 function validateRelations(model: IdbModelNode, definition: IdbContractDefinition, report: Report): void {
   const at = ["models", model.modelName];
@@ -544,6 +570,26 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
         `Relation "${model.modelName}.${relation.name}" must declare the same non-zero number of local and target fields.`,
         relationAt
       );
+    }
+    const arityMatches =
+      relation.localFields.length === relation.targetFields.length && relation.localFields.length > 0;
+    if (relation.cardinality === "1:1" && arityMatches && !relationHasExclusion(model, relation, definition)) {
+      const repeated =
+        new Set(relation.localFields).size !== relation.localFields.length ||
+        new Set(relation.targetFields).size !== relation.targetFields.length;
+      if (repeated) {
+        report(
+          "IDB_INVALID_RELATION",
+          `Relation "${model.modelName}.${relation.name}" is one-to-one and repeats a field in its join. The runtime cannot classify a repeated-field join, so it would enforce nothing. Use distinct fields on both sides.`,
+          relationAt
+        );
+      } else if (!settlesOneToOneSide(model, relation, target)) {
+        report(
+          "IDB_INVALID_RELATION",
+          `Relation "${model.modelName}.${relation.name}" is one-to-one, but no reciprocal N:1 or 1:N relation and no primary-key join tells the runtime which side holds the foreign key. The runtime would enforce nothing. Declare a reciprocal relation, or join on one model's primary key.`,
+          relationAt
+        );
+      }
     }
     for (const inverse of target?.relations ?? []) {
       if (
