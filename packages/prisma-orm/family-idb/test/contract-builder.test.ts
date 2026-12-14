@@ -1427,6 +1427,47 @@ describe("defineContract — SetNull on a 1:1 relation", () => {
   });
 });
 
+describe("defineContract — SetNull on a 1:N relation", () => {
+  const define = (authorId: "String" | "String?") =>
+    defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            posts: {
+              to: "Post",
+              cardinality: "1:N",
+              on: { local: ["id"], target: ["authorId"] },
+              onDelete: "setNull",
+            },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId },
+          relations: {
+            author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } },
+          },
+        },
+      },
+    });
+
+  it("rejects SetNull when the child's foreign key is required", () => {
+    expect(() => define("String")).toThrow(
+      'IDB_INVALID_RELATION: Relation "User.posts" declares onDelete: SetNull, but its foreign key has a required field, which can\'t be set to null. Make the foreign key optional or choose another action.'
+    );
+  });
+
+  it("accepts SetNull when the child's foreign key is optional", () => {
+    expect(() => define("String?")).not.toThrow();
+  });
+});
+
 describe("defineContract — the owning side of a one-to-one", () => {
   function define(unique: boolean) {
     return defineContract({
