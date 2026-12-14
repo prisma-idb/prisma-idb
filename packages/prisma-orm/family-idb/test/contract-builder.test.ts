@@ -343,6 +343,84 @@ describe("defineContract — to-one relation nullability", () => {
   });
 });
 
+describe("defineContract — one-to-one side classification", () => {
+  it("rejects a 1:1 with no reciprocal and no primary-key join, which the runtime cannot classify", () => {
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Profile: {
+            store: "profiles",
+            key: "id",
+            fields: { id: "String", userId: "String" },
+            relations: { user: { to: "User", cardinality: "1:1", on: { local: ["userId"], target: ["userId"] } } },
+          },
+          User: {
+            store: "users",
+            key: "id",
+            fields: { id: "String", userId: "String" },
+            indexes: { byUserId: { keyPath: "userId", unique: true } },
+          },
+        },
+      })
+    ).toThrow(/which side holds the foreign key/);
+  });
+
+  it("rejects a 1:1 that repeats a field in its join", () => {
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Profile: {
+            store: "profiles",
+            key: "id",
+            fields: { id: "String", x: "String", y: "String" },
+            relations: { user: { to: "User", cardinality: "1:1", on: { local: ["x", "x"], target: ["u", "u"] } } },
+          },
+          User: {
+            store: "users",
+            key: "id",
+            fields: { id: "String", u: "String" },
+            indexes: { byU: { keyPath: "u", unique: true } },
+          },
+        },
+      })
+    ).toThrow(/repeats a field in its join/);
+  });
+
+  it("accepts a 1:1 whose direction a reciprocal 1:N relation settles", () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Profile: {
+          store: "profiles",
+          key: "id",
+          fields: { id: "String", userId: "String" },
+          relations: { user: { to: "User", cardinality: "1:1", on: { local: ["userId"], target: ["userId"] } } },
+        },
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", userId: "String" },
+          indexes: { byUserId: { keyPath: "userId", unique: true } },
+          relations: {
+            profile: { to: "Profile", cardinality: "1:N", on: { local: ["userId"], target: ["userId"] } },
+          },
+        },
+      },
+    });
+
+    const models = domainModelsAtDefaultNamespace(contract.domain) as Record<
+      string,
+      { relations: Record<string, object> }
+    >;
+    expect(models["Profile"]!.relations["user"]).toMatchObject({ cardinality: "1:1" });
+  });
+});
+
 describe("defineContract — enums in the client projection", () => {
   const input = {
     family: idbFamilyPack,
