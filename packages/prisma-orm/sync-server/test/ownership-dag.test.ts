@@ -5,7 +5,9 @@ import {
   cyclicContract,
   kanbanClientContract,
   kanbanContract,
+  kanbanContractWithCleanAndIgnoredPaths,
   kanbanContractWithIgnored,
+  kanbanContractWithIgnoredPath,
 } from "./helpers";
 
 describe("createSyncServer ownership graph", () => {
@@ -45,6 +47,22 @@ describe("createSyncServer ownership graph", () => {
 
   it("counts an @ignore owning relation as an ownership path", () => {
     const server = createSyncServer({ ...kanbanContractWithIgnored(), rootModel: "User" });
+    const [result] = server.validatePush(
+      [{ id: "e1", model: "Note", operation: "delete", payload: { id: "n1" }, wireKey: "n1" }],
+      { scopeKey: "u1" }
+    );
+    expect(result?.check).toMatchObject({ kind: "scoped" });
+  });
+
+  it("throws when a client model can only reach the root through an ignored model's rows", () => {
+    const { contract, clientContract } = kanbanContractWithIgnoredPath();
+    expect(() => createSyncServer({ contract, clientContract, rootModel: "User" })).toThrow(
+      /can only reach root model "User" through an ignored model/
+    );
+  });
+
+  it("accepts a client model that has a clean path alongside one through an ignored model", () => {
+    const server = createSyncServer({ ...kanbanContractWithCleanAndIgnoredPaths(), rootModel: "User" });
     const [result] = server.validatePush(
       [{ id: "e1", model: "Note", operation: "delete", payload: { id: "n1" }, wireKey: "n1" }],
       { scopeKey: "u1" }

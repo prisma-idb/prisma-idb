@@ -23,8 +23,9 @@ export interface OwnershipDag {
 /**
  * Builds the ownership DAG from the full server-side contract, walking
  * `model.relations` for every domain model. Throws if the graph has a
- * cycle, or if any *client* model (a model that survives ADR 012's
- * projection) has no chain of owning relations back to `rootModel`.
+ * cycle, if any *client* model (a model that survives ADR 012's
+ * projection) has no chain of owning relations back to `rootModel`, or if a
+ * client model's only chain runs through an ignored model's rows.
  *
  * Server-only models (present in `contract` but not `clientContract`) are
  * exempt from the reachability requirement — they can never appear in an
@@ -71,9 +72,25 @@ export function buildOwnershipDag(
   }
 
   validateAcyclic(edges);
-  validateClientReachability(edges, clientModels, rootModel);
+  const reverseEdges = reverseEdgeMap(edges);
+  validateClientReachability(reverseEdges, clientModels, rootModel);
+  validateNavigableOwnership(reverseEdges, clientModels, rootModel, contract);
 
   return { rootModel, edges, clientModels };
+}
+
+/** Maps each model to the models that own a foreign key to it. */
+function reverseEdgeMap(edges: ReadonlyMap<string, ReadonlySet<string>>): Map<string, Set<string>> {
+  const reverseEdges = new Map<string, Set<string>>();
+  for (const modelName of edges.keys()) {
+    reverseEdges.set(modelName, new Set());
+  }
+  for (const [modelName, targets] of edges) {
+    for (const target of targets) {
+      reverseEdges.get(target)?.add(modelName);
+    }
+  }
+  return reverseEdges;
 }
 
 /** Rejects relation cycles before ownership paths are used to authorize requests. */
@@ -100,20 +117,10 @@ function validateAcyclic(edges: ReadonlyMap<string, ReadonlySet<string>>): void 
 
 /** Ensures every client model can reach the authenticated root through owning relations. */
 function validateClientReachability(
-  edges: ReadonlyMap<string, ReadonlySet<string>>,
+  reverseEdges: ReadonlyMap<string, ReadonlySet<string>>,
   clientModels: ReadonlySet<string>,
   rootModel: string
 ): void {
-  const reverseEdges = new Map<string, Set<string>>();
-  for (const modelName of edges.keys()) {
-    reverseEdges.set(modelName, new Set());
-  }
-  for (const [modelName, targets] of edges) {
-    for (const target of targets) {
-      reverseEdges.get(target)?.add(modelName);
-    }
-  }
-
   const visited = new Set<string>([rootModel]);
   const stack = [rootModel];
   while (stack.length > 0) {
@@ -132,6 +139,44 @@ function validateClientReachability(
       throw new Error(
         `Model "${modelName}" has no path of owning relations back to root model "${rootModel}". ` +
           `Add a relation chain to "${rootModel}", or exclude the model from the client contract if it shouldn't sync.`
+      );
+    }
+  }
+}
+
+/**
+ * Ensures every client model can reach the root without walking an ignored
+ * model's rows. Ignored models never sync, so a parent read through one
+ * returns nothing and the push could never authorize. Server-only models stay
+ * traversable: the app writes their rows directly (ADR 014). Runs after
+ * {@link validateClientReachability}, so truly unreachable models keep the
+ * plain "no path" error.
+ */
+function validateNavigableOwnership(
+  reverseEdges: ReadonlyMap<string, ReadonlySet<string>>,
+  clientModels: ReadonlySet<string>,
+  rootModel: string,
+  contract: SyncServerContract
+): void {
+  const visited = new Set<string>([rootModel]);
+  const stack = [rootModel];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === undefined) continue;
+    if (isIgnoredModel(contract, current)) continue;
+    for (const neighbor of reverseEdges.get(current) ?? []) {
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        stack.push(neighbor);
+      }
+    }
+  }
+
+  for (const modelName of clientModels) {
+    if (!visited.has(modelName)) {
+      throw new Error(
+        `Model "${modelName}" can only reach root model "${rootModel}" through an ignored model's rows, which never sync, so its pushes could never authorize. ` +
+          `Give "${modelName}" an ownership path that avoids ignored models, or exclude "${modelName}" from the client contract.`
       );
     }
   }

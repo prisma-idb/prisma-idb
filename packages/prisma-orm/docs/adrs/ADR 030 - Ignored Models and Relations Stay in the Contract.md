@@ -24,7 +24,7 @@ Prisma's SQL compatibility source keeps foreign keys and their actions when it h
 Rows from `@@ignore` models stay local. The browser queues no outbox event for them, even when `trackedModels` lists the model or a cascade changes its rows.
 
 - **Synced models.** The server selects them from the browser contract. It rejects ignored models as unknown on push, requires no ownership path for them, and rejects an ignored root at startup.
-- **Ownership edges.** The server reads its own contract for relations. The pinned SQL family keeps ignored models and owning relations, so an `@ignore` owning relation can still provide an ownership path.
+- **Ownership edges.** The server reads its own contract for relations. The pinned SQL family keeps ignored models and owning relations, so an `@ignore` owning relation can still provide an ownership path. A client model whose only ownership path runs through an ignored model's rows fails at startup: those rows never sync, so the path could never authorize.
 
 ## Restrictions
 
