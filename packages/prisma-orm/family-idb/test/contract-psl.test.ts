@@ -979,6 +979,32 @@ describe("interpretPslDocumentToIdbContract", () => {
       }
     );
 
+    // @map and @db.* are the only attributes the binder lets through onto a
+    // relation field, so they are the only inputs the second-pass rejection sees.
+    it.each([
+      ['posts Profile[] @map("profile_rows")', "posts", "map"],
+      ["posts Profile[] @db.Text", "posts", "db.Text"],
+      ['profile Profile? @map("owner")', "profile", "map"],
+      ["profile Profile? @db.Text", "profile", "db.Text"],
+    ])("rejects a portable attribute on a backrelation: %s", (field, name, attribute) => {
+      const result = interpret(`
+        model User {
+          id String @id
+          ${field}
+        }
+        model Profile {
+          id String @id
+          user User @relation(fields: [userId], references: [id])
+          userId String @unique
+        }
+      `);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics.map(({ code, message }) => [code, message])).toEqual([
+        ["PSL_UNSUPPORTED_FIELD_ATTRIBUTE", `Backrelation field "User.${name}" does not support "@${attribute}".`],
+      ]);
+    });
+
     it("treats an empty relation name as no name", () => {
       const result = interpret(`
         model User {
