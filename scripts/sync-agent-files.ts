@@ -158,7 +158,7 @@ function rebaseLinks(body: string, fromDir: string, toDir: string): string {
   return body
     .split("\n")
     .map((line) => {
-      const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
       if (fenceMatch) {
         const run = fenceMatch[1];
         // A closing fence carries no info string, per CommonMark.
@@ -231,7 +231,9 @@ function findAgentFiles(dir: string, found: { agents: string[]; claude: string[]
         }
         if (stat.isDirectory()) {
           const real = realpathSync(path);
-          if (!visited.has(real)) {
+          // A link outside the repository must not pull external files into the walk.
+          const fromRoot = relative(root, real);
+          if (!fromRoot.startsWith("..") && !visited.has(real)) {
             visited.add(real);
             findAgentFiles(path, found, visited);
           }
@@ -357,14 +359,16 @@ for (const [link, target] of syncLinks ? links : []) {
   console.log(`linked ${link} -> ${expected}`);
 }
 
-// A CLAUDE.md whose AGENTS.md was renamed or removed would stay behind as a dangling link. Only a link whose
-// target is an AGENTS.md is the script's to remove; any other link may be hand-authored.
+// A CLAUDE.md whose AGENTS.md was renamed or removed would stay behind as a dangling link. The script only
+// creates links beside an AGENTS.md, so a leftover dangles and points at an AGENTS.md; a link that still
+// resolves, or points elsewhere, may be hand-authored.
 const expectedClaude = new Set([...links.keys()].filter((key) => key.endsWith("CLAUDE.md")));
 for (const claude of walked.claude) {
   if (expectedClaude.has(claude)) continue;
   const target = symlinkTarget(join(root, claude));
   if (target === undefined) continue; // a real file holds someone's work
-  if (target.split(/[\\/]/).pop() !== "AGENTS.md") {
+  const dangling = !existsSync(resolve(dirname(join(root, claude)), target));
+  if (target.split(/[\\/]/).pop() !== "AGENTS.md" || !dangling) {
     console.warn(`${claude} is not a generated agent file; leaving it alone`);
     continue;
   }
