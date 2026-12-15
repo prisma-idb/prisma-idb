@@ -1,11 +1,3 @@
----
-description: "Schema authoring, contract validation and migration planning in family-idb and target-idb: keep PSL and TypeScript paths in step, validate before lowering."
-paths: "packages/prisma-orm/{family-idb,target-idb}/src/**"
-globs: "packages/prisma-orm/family-idb/src/**, packages/prisma-orm/target-idb/src/**"
-alwaysApply: false
-applyTo: "packages/prisma-orm/family-idb/src/**,packages/prisma-orm/target-idb/src/**"
----
-
 # Schema authoring and contract validation
 
 A schema reaches the contract through two front ends: PSL (`psl-binder.ts`, then `psl-interpreter.ts`) and TypeScript (`contract-builder.ts`, then `validate-definition.ts`). Both lower to the same contract, and `validate.ts` checks the result. Most review findings in this code were a check that one path or one case got and another didn't.

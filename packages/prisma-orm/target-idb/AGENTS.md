@@ -1,0 +1,1 @@
+../family-idb/AGENTS.md
