@@ -24,6 +24,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -77,10 +78,17 @@ const nestedRules = [
 
 const ruleNames = new Set<string>();
 const ruleFiles = new Set<string>();
+let registryInvalid = false;
 for (const rule of nestedRules) {
-  if (ruleNames.has(rule.name)) problems.push(`nestedRules has two entries named "${rule.name}"`);
+  if (ruleNames.has(rule.name)) {
+    problems.push(`nestedRules has two entries named "${rule.name}"`);
+    registryInvalid = true;
+  }
   ruleNames.add(rule.name);
-  if (ruleFiles.has(rule.file)) problems.push(`nestedRules lists ${rule.file} twice`);
+  if (ruleFiles.has(rule.file)) {
+    problems.push(`nestedRules lists ${rule.file} twice`);
+    registryInvalid = true;
+  }
   ruleFiles.add(rule.file);
   // Smoke check that the glob's first segment still exists. Deeper segments are not checked: the globs are kept
   // verbatim from the rules' old frontmatter, and a moved package is caught by the AGENTS.md consistency check.
@@ -96,6 +104,11 @@ for (const rule of nestedRules) {
   if (!existsSync(join(root, firstSegment))) {
     problems.push(`nested rule "${rule.name}": its globs start at ${firstSegment}/, which does not exist`);
   }
+}
+// A duplicate entry would overwrite the other rule's generated files; stop before touching any file.
+if (registryInvalid) {
+  console.error(problems.map((problem) => `- ${problem}`).join("\n"));
+  process.exit(1);
 }
 
 // The generated copies carry the frontmatter each tool reads — scoping globs, and for Cursor a description of
@@ -190,17 +203,34 @@ function frontmatter(file: string): Map<string, string> | undefined {
   return parseFrontmatter(readFileSync(file, "utf8"));
 }
 
-function findAgentFiles(dir: string, found: { agents: string[]; claude: string[] }): void {
+function findAgentFiles(dir: string, found: { agents: string[]; claude: string[] }, visited: Set<string>): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory() && !skipDirs.has(entry.name)) {
-      findAgentFiles(join(dir, entry.name), found);
-    } else if (
-      (entry.isFile() || entry.isSymbolicLink()) &&
-      (entry.name === "AGENTS.md" || entry.name === "CLAUDE.md")
-    ) {
-      const rel = relative(root, join(dir, entry.name));
-      if (entry.name === "AGENTS.md") found.agents.push(rel);
-      else found.claude.push(rel);
+    if (skipDirs.has(entry.name)) continue;
+    const path = join(dir, entry.name);
+    const isAgentFile = entry.name === "AGENTS.md" || entry.name === "CLAUDE.md";
+    if (entry.isDirectory()) {
+      findAgentFiles(path, found, visited);
+    } else if (entry.isSymbolicLink()) {
+      if (isAgentFile) {
+        found[entry.name === "AGENTS.md" ? "agents" : "claude"].push(relative(root, path));
+      } else {
+        // A symlinked folder can hold agent files; walk through it, guarding against cycles.
+        let stat;
+        try {
+          stat = statSync(path);
+        } catch {
+          continue; // a dangling link holds nothing
+        }
+        if (stat.isDirectory()) {
+          const real = realpathSync(path);
+          if (!visited.has(real)) {
+            visited.add(real);
+            findAgentFiles(path, found, visited);
+          }
+        }
+      }
+    } else if (entry.isFile() && isAgentFile) {
+      found[entry.name === "AGENTS.md" ? "agents" : "claude"].push(relative(root, path));
     }
   }
 }
@@ -211,7 +241,7 @@ const links = new Map<string, string>([
   [".agents/skills", ".claude/skills"],
 ]);
 const walked = { agents: [] as string[], claude: [] as string[] };
-findAgentFiles(root, walked);
+findAgentFiles(root, walked, new Set([realpathSync(root)]));
 const agentsFiles = walked.agents;
 for (const agentsFile of agentsFiles) {
   // The CLAUDE.md beside an AGENTS.md points at that file, so each directory keeps its own instructions.
@@ -274,6 +304,16 @@ function symlinkTarget(path: string): string | undefined {
   }
 }
 
+// Reports in --check mode and removes otherwise; only for paths the script owns.
+function removeStale(path: string, reason: string): void {
+  if (check) {
+    problems.push(`${path} ${reason}; run \`pnpm agents:sync\``);
+  } else {
+    rmSync(join(root, path));
+    console.log(`removed stale ${path}`);
+  }
+}
+
 for (const [link, target] of syncLinks ? links : []) {
   const linkPath = join(root, link);
   const expected = relative(dirname(linkPath), join(root, target));
@@ -298,18 +338,18 @@ for (const [link, target] of syncLinks ? links : []) {
   console.log(`linked ${link} -> ${expected}`);
 }
 
-// A CLAUDE.md whose AGENTS.md was renamed or removed would stay behind as a dangling link. Only the script's own
-// links are touched; a real file at such a path holds someone's work.
+// A CLAUDE.md whose AGENTS.md was renamed or removed would stay behind as a dangling link. Only a link whose
+// target is an AGENTS.md is the script's to remove; any other link may be hand-authored.
 const expectedClaude = new Set([...links.keys()].filter((key) => key.endsWith("CLAUDE.md")));
 for (const claude of walked.claude) {
   if (expectedClaude.has(claude)) continue;
-  if (symlinkTarget(join(root, claude)) === undefined) continue;
-  if (check) {
-    problems.push(`${claude} is a leftover link; its AGENTS.md is gone. Remove it or restore the file.`);
-  } else {
-    rmSync(join(root, claude));
-    console.log(`removed stale ${claude}`);
+  const target = symlinkTarget(join(root, claude));
+  if (target === undefined) continue; // a real file holds someone's work
+  if (target.split(/[\\/]/).pop() !== "AGENTS.md") {
+    console.warn(`${claude} is not a generated agent file; leaving it alone`);
+    continue;
   }
+  removeStale(claude, "is a leftover link; its AGENTS.md is gone");
 }
 
 // The generated Cursor and Copilot files: frontmatter the tool reads, then the canonical rule body.
@@ -389,14 +429,15 @@ for (const { dir, name } of generatedRuleDirs) {
     if (known.has(entry) || preserved.has(entry)) continue;
     const path = join(dir, entry);
     const stat = lstatSync(join(root, path));
-    // Before generated copies existed, these directories held symlinks into .claude/rules; a link pointing
-    // there is leftover debris. Any other link may be hand-authored, so it is reported and left alone.
-    if (stat.isSymbolicLink() && readlinkSync(join(root, path)).includes(".claude/rules")) {
-      if (check) {
-        problems.push(`${path} is a leftover link; run \`pnpm agents:sync\``);
+    // Before generated copies existed, these directories held symlinks into .claude/rules; a link resolving
+    // into that directory is leftover debris. Any other link may be hand-authored, so warn and leave it alone.
+    if (stat.isSymbolicLink()) {
+      const linkTarget = readlinkSync(join(root, path));
+      const resolved = posix.normalize(posix.join(posix.dirname(`${dir}/${entry}`), linkTarget));
+      if (posix.dirname(resolved) === ".claude/rules") {
+        removeStale(path, "is a leftover link from the old rules layout");
       } else {
-        rmSync(join(root, path));
-        console.log(`removed stale ${path}`);
+        console.warn(`${path} is not a generated agent file; leaving it alone`);
       }
       continue;
     }
@@ -404,12 +445,7 @@ for (const { dir, name } of generatedRuleDirs) {
       console.warn(`${path} is not a generated agent file; leaving it alone`);
       continue;
     }
-    if (check) {
-      problems.push(`${path} is stale; run \`pnpm agents:sync\``);
-    } else {
-      rmSync(join(root, path));
-      console.log(`removed stale ${path}`);
-    }
+    removeStale(path, "is stale");
   }
 }
 
