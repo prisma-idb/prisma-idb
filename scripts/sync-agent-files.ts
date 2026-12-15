@@ -72,12 +72,12 @@ const generatedRuleDirs = [
   {
     dir: ".cursor/rules",
     name: (rule: string) => `${rule}.mdc`,
-    frontmatter: (globs: string) => `globs: "${globs}"\nalwaysApply: false`,
+    buildFrontmatter: (globs: string) => `globs: "${globs}"\nalwaysApply: false`,
   },
   {
     dir: ".github/instructions",
     name: (rule: string) => `${rule}.instructions.md`,
-    frontmatter: (globs: string) => `applyTo: "${globs.replaceAll(", ", ",")}"`,
+    buildFrontmatter: (globs: string) => `applyTo: "${globs.replaceAll(", ", ",")}"`,
   },
 ];
 
@@ -193,7 +193,14 @@ if (syncLinks) {
   );
   for (const agentsFile of agentsFiles) {
     if (agentsFile === "AGENTS.md") continue;
-    if (!nestedRealpaths.has(realpathSync(join(root, agentsFile)))) {
+    let realPath: string;
+    try {
+      realPath = realpathSync(join(root, agentsFile));
+    } catch {
+      problems.push(`${agentsFile} is a broken symlink`);
+      continue;
+    }
+    if (!nestedRealpaths.has(realPath)) {
       problems.push(
         `${agentsFile} is not a nestedRules entry; add it to nestedRules in scripts/sync-agent-files.ts with its globs, or remove it`
       );
@@ -235,18 +242,21 @@ for (const [link, target] of syncLinks ? links : []) {
 
 // The generated Cursor and Copilot files: frontmatter the tool reads, then the canonical rule body.
 const generatedFiles = new Map<string, string>();
+// Rules whose canonical file is missing keep their generated copies; see the cleanup loop below.
+const missingRules = new Set<string>();
 for (const rule of nestedRules) {
   const canonical = join(root, rule.file);
   if (!existsSync(canonical)) {
     problems.push(`${rule.file} is missing`);
+    missingRules.add(rule.name);
     continue;
   }
   const body = readFileSync(canonical, "utf8");
-  for (const { dir, name, frontmatter } of generatedRuleDirs) {
+  for (const { dir, name, buildFrontmatter } of generatedRuleDirs) {
     // POSIX-shaped keys: the cleanup below compares them against forward-slash directory literals.
     const path = posix.join(dir, name(rule.name));
     const rebased = rebaseLinks(body, posix.dirname(rule.file), dir);
-    generatedFiles.set(path, `---\n${frontmatter(rule.globs)}\n---\n\n${generatedMarker}\n\n${rebased}`);
+    generatedFiles.set(path, `---\n${buildFrontmatter(rule.globs)}\n---\n\n${generatedMarker}\n\n${rebased}`);
   }
 }
 
@@ -261,18 +271,17 @@ for (const [path, expected] of generatedFiles) {
   // existsSync follows symlinks and writeFileSync writes through them, so only a regular file counts as content.
   const actual = stat?.isFile() ? readFileSync(linkPath, "utf8") : undefined;
   if (actual === expected) continue;
+  // A folder here holds more than the generated file, and the script never removes one.
+  if (stat?.isDirectory()) {
+    problems.push(`${path} is a folder, not a generated file`);
+    continue;
+  }
   if (check) {
     problems.push(`${path} is stale${actual === undefined ? " (missing)" : ""}; run \`pnpm agents:sync\``);
     continue;
   }
   // The path is managed, so replace a leftover link instead of writing through it.
-  if (stat !== undefined && !stat.isFile()) {
-    if (stat.isDirectory()) {
-      problems.push(`${path} is a folder, not a generated file`);
-      continue;
-    }
-    rmSync(linkPath);
-  }
+  if (stat !== undefined) rmSync(linkPath);
   mkdirSync(dirname(linkPath), { recursive: true });
   writeFileSync(linkPath, expected);
   console.log(`wrote ${path}`);
@@ -280,7 +289,7 @@ for (const [path, expected] of generatedFiles) {
 
 // Remove generated files left behind by deleted or renamed rules. Anything else in these directories may be
 // hand-authored, so the script warns about it and leaves it alone.
-for (const { dir } of generatedRuleDirs) {
+for (const { dir, name } of generatedRuleDirs) {
   const dirPath = join(root, dir);
   if (!existsSync(dirPath)) continue;
   const known = new Set(
@@ -289,6 +298,9 @@ for (const { dir } of generatedRuleDirs) {
   for (const entry of readdirSync(dirPath)) {
     if (known.has(entry)) continue;
     const path = join(dir, entry);
+    // A rule whose canonical file is missing keeps its copies: the absence may be temporary, and the
+    // missing canonical file is already reported as a problem.
+    if (nestedRules.some((rule) => missingRules.has(rule.name) && name(rule.name) === entry)) continue;
     const stat = lstatSync(join(root, path));
     if (!(stat.isFile() && readFileSync(join(root, path), "utf8").includes(generatedMarker))) {
       console.warn(`${path} is not a generated agent file; leaving it alone`);
