@@ -152,15 +152,20 @@ function rebaseLinks(body: string, fromDir: string, toDir: string): string {
     const rebased = posix.relative(toDir, target);
     return rebased ? `](${rebased}${hash})` : match;
   };
-  let inFence = false;
+  // A fence opens with three or more of one delimiter character and closes with a run of at least that
+  // length of the same character, per CommonMark.
+  let openFence: string | null = null;
   return body
     .split("\n")
     .map((line) => {
-      if (/^\s*(```|~~~)/.test(line)) {
-        inFence = !inFence;
+      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (fenceMatch) {
+        const run = fenceMatch[1];
+        if (openFence === null) openFence = run;
+        else if (run[0] === openFence[0] && run.length >= openFence.length) openFence = null;
         return line;
       }
-      if (inFence) return line;
+      if (openFence !== null) return line;
       // Rewrite links outside inline-code spans only.
       return line.replace(/(`+[^`]*`+)|\]\(([^()\s]+)\)/g, (match, code: string | undefined, href: string) =>
         code !== undefined ? match : rebaseHref(match, href)
@@ -407,10 +412,16 @@ for (const [path, expected] of generatedFiles) {
     problems.push(`${path} is stale${state}; run \`pnpm agents:sync\``);
     continue;
   }
-  // The path is managed, so replace a leftover link instead of writing through it.
-  if (stat !== undefined) rmSync(linkPath);
-  mkdirSync(dirname(linkPath), { recursive: true });
-  writeFileSync(linkPath, expected);
+  // The path is managed, so replace a leftover link instead of writing through it. A failed write is
+  // reported as a problem rather than left as a stack trace.
+  try {
+    if (stat !== undefined) rmSync(linkPath);
+    mkdirSync(dirname(linkPath), { recursive: true });
+    writeFileSync(linkPath, expected);
+  } catch (error) {
+    problems.push(`${path} could not be written: ${error instanceof Error ? error.message : String(error)}`);
+    continue;
+  }
   console.log(`wrote ${path}`);
 }
 
