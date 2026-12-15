@@ -153,7 +153,8 @@ function rebaseLinks(body: string, fromDir: string, toDir: string): string {
     const hash = hashIndex === -1 ? "" : href.slice(hashIndex);
     const target = posix.normalize(posix.join(fromDir, href.slice(0, hashIndex === -1 ? href.length : hashIndex)));
     const rebased = posix.relative(toDir, target);
-    return rebased ? `](${rebased}${hash})` : match;
+    // An empty relative path means the target is the generated file's own directory.
+    return `](${rebased || "."}${hash})`;
   };
   // A fence opens with three or more of one delimiter character and closes with a run of at least that
   // length of the same character, per CommonMark.
@@ -200,7 +201,8 @@ const skipDirs = new Set([
 ]);
 
 function parseFrontmatter(text: string): Map<string, string> | undefined {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+  // The closing delimiter may sit at end of input, without a trailing newline.
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   if (!match) return undefined;
   const fields = new Map<string, string>();
   for (const line of match[1].split(/\r?\n/)) {
@@ -468,7 +470,16 @@ for (const [path, expected] of generatedFiles) {
 // hand-authored, so the script warns about it and leaves it alone.
 for (const { dir, name } of generatedRuleDirs) {
   const dirPath = join(root, dir);
-  if (!existsSync(dirPath)) continue;
+  let dirStat: Stats;
+  try {
+    dirStat = statSync(dirPath);
+  } catch {
+    continue; // the directory does not exist; there is nothing to clean up
+  }
+  if (!dirStat.isDirectory()) {
+    problems.push(`${dir} is not a directory; generated rule files cannot be synced there`);
+    continue;
+  }
   const known = new Set(
     [...generatedFiles.keys()].filter((key) => posix.dirname(key) === dir).map((key) => posix.basename(key))
   );
