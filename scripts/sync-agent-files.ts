@@ -158,11 +158,14 @@ function rebaseLinks(body: string, fromDir: string, toDir: string): string {
   return body
     .split("\n")
     .map((line) => {
-      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
       if (fenceMatch) {
         const run = fenceMatch[1];
+        // A closing fence carries no info string, per CommonMark.
         if (openFence === null) openFence = run;
-        else if (run[0] === openFence[0] && run.length >= openFence.length) openFence = null;
+        else if (run[0] === openFence[0] && run.length >= openFence.length && fenceMatch[2].trim() === "") {
+          openFence = null;
+        }
         return line;
       }
       if (openFence !== null) return line;
@@ -220,7 +223,7 @@ function findAgentFiles(dir: string, found: { agents: string[]; claude: string[]
         found[entry.name === "AGENTS.md" ? "agents" : "claude"].push(relative(root, path));
       } else {
         // A symlinked folder can hold agent files; walk through it, guarding against cycles.
-        let stat;
+        let stat: Stats;
         try {
           stat = statSync(path);
         } catch {
@@ -270,7 +273,7 @@ function checkoutSupportsSymlinks(): boolean {
 const syncLinks = checkoutSupportsSymlinks();
 if (!syncLinks) {
   console.warn(
-    "Skipping agent file links: this checkout has core.symlinks=false. Enable symlinks to use CLAUDE.md, AGENTS.md, Cursor and Copilot rules."
+    "Skipping agent file links: this checkout has core.symlinks=false. Enable symlinks to create them; the generated Cursor and Copilot rule files are still synced."
   );
 }
 
@@ -314,8 +317,19 @@ function removeStale(path: string, reason: string): void {
   if (check) {
     problems.push(`${path} ${reason}; run \`pnpm agents:sync\``);
   } else {
-    rmSync(join(root, path));
+    rmSync(join(root, path), { force: true });
     console.log(`removed stale ${path}`);
+  }
+}
+
+// Before generated copies existed, Cursor and Copilot rule files were symlinks into .claude/rules; a link
+// resolving into that directory is leftover debris, anything else may be hand-authored.
+function isOldLayoutLink(linkPath: string, posixPath: string): boolean {
+  try {
+    const resolved = posix.normalize(posix.join(posix.dirname(posixPath), readlinkSync(linkPath)));
+    return posix.dirname(resolved) === ".claude/rules";
+  } catch {
+    return false;
   }
 }
 
@@ -405,6 +419,11 @@ for (const [path, expected] of generatedFiles) {
     problems.push(`${path} is a hand-authored file; move its contents into the canonical rule, or remove it`);
     continue;
   }
+  // A symlink at a managed path that is not old-layout debris may be hand-authored.
+  if (stat?.isSymbolicLink() && !isOldLayoutLink(linkPath, path)) {
+    problems.push(`${path} is a hand-authored link; remove it, then rerun`);
+    continue;
+  }
   if (check) {
     let state = "";
     if (stat === undefined) state = " (missing)";
@@ -439,24 +458,24 @@ for (const { dir, name } of generatedRuleDirs) {
   for (const entry of readdirSync(dirPath)) {
     if (known.has(entry) || preserved.has(entry)) continue;
     const path = join(dir, entry);
-    const stat = lstatSync(join(root, path));
-    // Before generated copies existed, these directories held symlinks into .claude/rules; a link resolving
-    // into that directory is leftover debris. Any other link may be hand-authored, so warn and leave it alone.
-    if (stat.isSymbolicLink()) {
-      const linkTarget = readlinkSync(join(root, path));
-      const resolved = posix.normalize(posix.join(posix.dirname(`${dir}/${entry}`), linkTarget));
-      if (posix.dirname(resolved) === ".claude/rules") {
-        removeStale(path, "is a leftover link from the old rules layout");
-      } else {
-        console.warn(`${path} is not a generated agent file; leaving it alone`);
+    try {
+      const stat = lstatSync(join(root, path));
+      if (stat.isSymbolicLink()) {
+        if (isOldLayoutLink(join(root, path), `${dir}/${entry}`)) {
+          removeStale(path, "is a leftover link from the old rules layout");
+        } else {
+          console.warn(`${path} is not a generated agent file; leaving it alone`);
+        }
+        continue;
       }
-      continue;
+      if (!(stat.isFile() && readFileSync(join(root, path), "utf8").includes(generatedMarker))) {
+        console.warn(`${path} is not a generated agent file; leaving it alone`);
+        continue;
+      }
+      removeStale(path, "is stale");
+    } catch (error) {
+      problems.push(`${path} could not be inspected: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (!(stat.isFile() && readFileSync(join(root, path), "utf8").includes(generatedMarker))) {
-      console.warn(`${path} is not a generated agent file; leaving it alone`);
-      continue;
-    }
-    removeStale(path, "is stale");
   }
 }
 
