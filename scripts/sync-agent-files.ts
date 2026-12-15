@@ -30,7 +30,7 @@ import {
 } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join, posix, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const check = process.argv.includes("--check");
@@ -181,7 +181,11 @@ function rebaseLinks(body: string, fromDir: string, toDir: string): string {
     .join("\n");
 }
 
-if (!existsSync(join(root, "AGENTS.md"))) problems.push("AGENTS.md is missing at the repository root");
+// Without the root file there is nothing to link or generate; stop before any file is touched.
+if (!existsSync(join(root, "AGENTS.md"))) {
+  console.error("- AGENTS.md is missing at the repository root");
+  process.exit(1);
+}
 
 // Folders that never hold agent files, so the walk stays fast and never links inside generated or vendored code.
 const skipDirs = new Set([
@@ -245,8 +249,10 @@ function findAgentFiles(dir: string, found: { agents: string[]; claude: string[]
           const real = realpathSync(path);
           // A link outside the repository must not pull external files into the walk.
           const fromRoot = relative(root, real);
+          // `relative` yields an absolute path when the target is on another Windows drive.
+          const outside = fromRoot.startsWith("..") || isAbsolute(fromRoot);
           // A symlinked directory inside itself would loop; siblings pointing at one directory are fine.
-          if (!fromRoot.startsWith("..") && !stack.includes(real)) {
+          if (!outside && !stack.includes(real)) {
             stack.push(real);
             findAgentFiles(path, found, stack);
             stack.pop();
@@ -456,7 +462,9 @@ for (const [path, expected] of generatedFiles) {
   // The path is managed, so replace a leftover link instead of writing through it. A failed write is
   // reported as a problem rather than left as a stack trace.
   try {
-    if (stat !== undefined) rmSync(linkPath);
+    // writeFileSync overwrites a regular file in place; only a leftover symlink must be removed first,
+    // otherwise the write would land in the link's target.
+    if (stat?.isSymbolicLink()) rmSync(linkPath);
     mkdirSync(dirname(linkPath), { recursive: true });
     writeFileSync(linkPath, expected);
   } catch (error) {
