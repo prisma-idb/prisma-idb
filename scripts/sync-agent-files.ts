@@ -67,6 +67,21 @@ const nestedRules = [
   },
 ];
 
+const ruleNames = new Set<string>();
+const ruleFiles = new Set<string>();
+for (const rule of nestedRules) {
+  if (ruleNames.has(rule.name)) problems.push(`nestedRules has two entries named "${rule.name}"`);
+  ruleNames.add(rule.name);
+  if (ruleFiles.has(rule.file)) problems.push(`nestedRules lists ${rule.file} twice`);
+  ruleFiles.add(rule.file);
+  // Smoke check that the glob's first segment still exists. Deeper segments are not checked: the globs are kept
+  // verbatim from the rules' old frontmatter, and a moved package is caught by the AGENTS.md consistency check.
+  const firstSegment = rule.globs.split(",")[0].trim().split("/")[0];
+  if (!existsSync(join(root, firstSegment))) {
+    problems.push(`nested rule "${rule.name}": its globs start at ${firstSegment}/, which does not exist`);
+  }
+}
+
 // The generated copies carry the scoping frontmatter each tool reads; the canonical files carry none.
 const generatedRuleDirs = [
   {
@@ -91,7 +106,8 @@ const generatedMarker =
  * Rewrites relative Markdown links so they resolve from the generated file's directory instead of the canonical
  * file's. Absolute URLs, anchors and root paths stay as they are. Links inside fenced code blocks and inline-code
  * spans are examples, not navigation, and stay untouched. The pattern cannot tell hrefs containing spaces or
- * parentheses from surrounding prose, so it skips them.
+ * parentheses from surrounding prose, so it skips them; reference-style link definitions and angle-bracket
+ * destinations are not rewritten either. No canonical file uses those forms today.
  */
 function rebaseLinks(body: string, fromDir: string, toDir: string): string {
   const rebaseHref = (match: string, href: string): string => {
@@ -252,6 +268,10 @@ for (const rule of nestedRules) {
     continue;
   }
   const body = readFileSync(canonical, "utf8");
+  // The generated copies prepend their own frontmatter; a second block in the body would confuse the tools.
+  if (frontmatter(canonical)) {
+    problems.push(`${rule.file} must not carry frontmatter; the generated copies add their own`);
+  }
   for (const { dir, name, buildFrontmatter } of generatedRuleDirs) {
     // POSIX-shaped keys: the cleanup below compares them against forward-slash directory literals.
     const path = posix.join(dir, name(rule.name));
@@ -277,7 +297,10 @@ for (const [path, expected] of generatedFiles) {
     continue;
   }
   if (check) {
-    problems.push(`${path} is stale${actual === undefined ? " (missing)" : ""}; run \`pnpm agents:sync\``);
+    let state = "";
+    if (stat === undefined) state = " (missing)";
+    else if (stat.isSymbolicLink()) state = " (a leftover link)";
+    problems.push(`${path} is stale${state}; run \`pnpm agents:sync\``);
     continue;
   }
   // The path is managed, so replace a leftover link instead of writing through it.
