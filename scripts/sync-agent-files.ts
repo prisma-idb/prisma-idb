@@ -383,15 +383,15 @@ for (const [link, target] of syncLinks ? links : []) {
 }
 
 // A CLAUDE.md whose AGENTS.md was renamed or removed would stay behind as a dangling link. The script only
-// creates links beside an AGENTS.md, so a leftover dangles and points at an AGENTS.md; a link that still
-// resolves, or points elsewhere, may be hand-authored.
+// creates links beside an AGENTS.md, so its target is exactly "AGENTS.md"; a link to an AGENTS.md elsewhere
+// may be hand-authored.
 const expectedClaude = new Set([...links.keys()].filter((key) => key.endsWith("CLAUDE.md")));
 for (const claude of walked.claude) {
   if (expectedClaude.has(claude)) continue;
   const target = symlinkTarget(join(root, claude));
   if (target === undefined) continue; // a real file holds someone's work
-  const dangling = !existsSync(resolve(dirname(join(root, claude)), target));
-  if (target.split(/[\\/]/).pop() !== "AGENTS.md" || !dangling) {
+  // Not expected and targeting the adjacent name means the adjacent AGENTS.md is gone.
+  if (target !== "AGENTS.md") {
     console.warn(`${claude} is not a generated agent file; leaving it alone`);
     continue;
   }
