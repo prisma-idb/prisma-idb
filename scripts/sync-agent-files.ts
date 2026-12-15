@@ -28,7 +28,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import type { Stats } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, posix, relative, resolve } from "node:path";
 
@@ -118,12 +118,12 @@ const generatedRuleDirs = [
     dir: ".cursor/rules",
     name: (rule: string) => `${rule}.mdc`,
     buildFrontmatter: (globs: string, description: string) =>
-      `description: "${description}"\nglobs: "${globs}"\nalwaysApply: false`,
+      `description: ${yamlScalar(description)}\nglobs: ${yamlScalar(globs)}\nalwaysApply: false`,
   },
   {
     dir: ".github/instructions",
     name: (rule: string) => `${rule}.instructions.md`,
-    buildFrontmatter: (globs: string, _description: string) => `applyTo: "${globs.replaceAll(", ", ",")}"`,
+    buildFrontmatter: (globs: string, _description: string) => `applyTo: ${yamlScalar(globs.replaceAll(", ", ","))}`,
   },
 ];
 
@@ -135,6 +135,9 @@ const generatedMarker =
 
 // A Windows checkout can hand the script CRLF files; generated content is compared and written as LF.
 const normalizeEol = (text: string): string => text.replace(/\r\n/g, "\n");
+
+// YAML double-quoted scalar: escape backslashes and quotes.
+const yamlScalar = (value: string): string => `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 /**
  * Rewrites relative Markdown links so they resolve from the generated file's directory instead of the canonical
@@ -211,13 +214,20 @@ function frontmatter(file: string): Map<string, string> | undefined {
   return parseFrontmatter(readFileSync(file, "utf8"));
 }
 
-function findAgentFiles(dir: string, found: { agents: string[]; claude: string[] }, visited: Set<string>): void {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+function findAgentFiles(dir: string, found: { agents: string[]; claude: string[] }, stack: string[]): void {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    problems.push(`could not list ${relative(root, dir)}: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  for (const entry of entries) {
     if (skipDirs.has(entry.name)) continue;
     const path = join(dir, entry.name);
     const isAgentFile = entry.name === "AGENTS.md" || entry.name === "CLAUDE.md";
     if (entry.isDirectory()) {
-      findAgentFiles(path, found, visited);
+      findAgentFiles(path, found, stack);
     } else if (entry.isSymbolicLink()) {
       if (isAgentFile) {
         found[entry.name === "AGENTS.md" ? "agents" : "claude"].push(relative(root, path));
@@ -233,9 +243,11 @@ function findAgentFiles(dir: string, found: { agents: string[]; claude: string[]
           const real = realpathSync(path);
           // A link outside the repository must not pull external files into the walk.
           const fromRoot = relative(root, real);
-          if (!fromRoot.startsWith("..") && !visited.has(real)) {
-            visited.add(real);
-            findAgentFiles(path, found, visited);
+          // A symlinked directory inside itself would loop; siblings pointing at one directory are fine.
+          if (!fromRoot.startsWith("..") && !stack.includes(real)) {
+            stack.push(real);
+            findAgentFiles(path, found, stack);
+            stack.pop();
           }
         }
       }
@@ -251,7 +263,7 @@ const links = new Map<string, string>([
   [".agents/skills", ".claude/skills"],
 ]);
 const walked = { agents: [] as string[], claude: [] as string[] };
-findAgentFiles(root, walked, new Set([realpathSync(root)]));
+findAgentFiles(root, walked, [realpathSync(root)]);
 const agentsFiles = walked.agents;
 for (const agentsFile of agentsFiles) {
   // The CLAUDE.md beside an AGENTS.md points at that file, so each directory keeps its own instructions.
@@ -328,7 +340,9 @@ function removeStale(path: string, reason: string): void {
 // resolving into that directory is leftover debris, anything else may be hand-authored.
 function isOldLayoutLink(linkPath: string, posixPath: string): boolean {
   try {
-    const resolved = posix.normalize(posix.join(posix.dirname(posixPath), readlinkSync(linkPath)));
+    // A Windows-authored target can use backslashes; the comparison is POSIX-shaped.
+    const link = readlinkSync(linkPath).replaceAll("\\", "/");
+    const resolved = posix.normalize(posix.join(posix.dirname(posixPath), link));
     return posix.dirname(resolved) === ".claude/rules";
   } catch {
     return false;
@@ -377,19 +391,21 @@ for (const claude of walked.claude) {
 
 // The generated Cursor and Copilot files: frontmatter the tool reads, then the canonical rule body.
 const generatedFiles = new Map<string, string>();
-// Rules whose canonical file is missing keep their generated copies; see the cleanup loop below.
-const missingRules = new Set<string>();
+// Rule names whose copies must survive the cleanup below: the canonical file is missing or invalid.
+const keptRules = new Set<string>();
 for (const rule of nestedRules) {
   const canonical = join(root, rule.file);
   if (!existsSync(canonical)) {
     problems.push(`${rule.file} is missing`);
-    missingRules.add(rule.name);
+    keptRules.add(rule.name);
     continue;
   }
   const body = readFileSync(canonical, "utf8");
   // The generated copies prepend their own frontmatter; a second block in the body would confuse the tools.
   if (parseFrontmatter(body)) {
     problems.push(`${rule.file} must not carry frontmatter; the generated copies add their own`);
+    keptRules.add(rule.name);
+    continue;
   }
   for (const { dir, name, buildFrontmatter } of generatedRuleDirs) {
     // POSIX-shaped keys: the cleanup below compares them against forward-slash directory literals.
@@ -456,9 +472,8 @@ for (const { dir, name } of generatedRuleDirs) {
   const known = new Set(
     [...generatedFiles.keys()].filter((key) => posix.dirname(key) === dir).map((key) => posix.basename(key))
   );
-  // A rule whose canonical file is missing keeps its copies: the absence may be temporary, and the
-  // missing canonical file is already reported as a problem.
-  const preserved = new Set(nestedRules.filter((rule) => missingRules.has(rule.name)).map((rule) => name(rule.name)));
+  // A kept rule's copies stay on disk: its canonical file is missing or invalid, already reported as a problem.
+  const preserved = new Set(nestedRules.filter((rule) => keptRules.has(rule.name)).map((rule) => name(rule.name)));
   for (const entry of readdirSync(dirPath)) {
     if (known.has(entry) || preserved.has(entry)) continue;
     const path = join(dir, entry);
