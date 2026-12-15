@@ -1,4 +1,5 @@
 ---
+description: "Architecture decision records in packages/prisma-orm/docs/adrs: format, index and style."
 globs: "packages/prisma-orm/docs/adrs/**"
 alwaysApply: false
 ---

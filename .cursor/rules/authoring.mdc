@@ -1,4 +1,5 @@
 ---
+description: "Schema authoring, contract validation and migration planning in family-idb and target-idb: keep PSL and TypeScript paths in step, validate before lowering."
 globs: "packages/prisma-orm/family-idb/src/**, packages/prisma-orm/target-idb/src/**"
 alwaysApply: false
 ---

@@ -1,4 +1,5 @@
 ---
+description: "Legacy generator (packages/generator): code-block-writer patterns, regeneration, generator config."
 globs: "packages/generator/**, tests/schema-gen/**, tests/schemas/**"
 alwaysApply: false
 ---

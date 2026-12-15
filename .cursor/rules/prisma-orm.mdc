@@ -1,4 +1,5 @@
 ---
+description: "Prisma 8 packages: architecture, package boundaries, upstream parity and build order."
 globs: "packages/prisma-orm/**, apps/prisma-orm-*/**, tests/prisma-idb-cli/**"
 alwaysApply: false
 ---
