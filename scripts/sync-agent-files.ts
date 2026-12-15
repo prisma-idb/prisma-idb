@@ -154,15 +154,34 @@ const skipDirs = new Set([
   "scratchpad",
 ]);
 
-function findAgentsFiles(dir: string, found: string[] = []): string[] {
+function parseFrontmatter(text: string): Map<string, string> | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+  if (!match) return undefined;
+  const fields = new Map<string, string>();
+  for (const line of match[1].split(/\r?\n/)) {
+    const field = /^([\w-]+):\s*(.*)$/.exec(line);
+    if (field) fields.set(field[1], field[2].replace(/^"(.*)"$/, "$1"));
+  }
+  return fields;
+}
+
+function frontmatter(file: string): Map<string, string> | undefined {
+  return parseFrontmatter(readFileSync(file, "utf8"));
+}
+
+function findAgentFiles(dir: string, found: { agents: string[]; claude: string[] }): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory() && !skipDirs.has(entry.name)) {
-      findAgentsFiles(join(dir, entry.name), found);
-    } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name === "AGENTS.md") {
-      found.push(relative(root, join(dir, entry.name)));
+      findAgentFiles(join(dir, entry.name), found);
+    } else if (
+      (entry.isFile() || entry.isSymbolicLink()) &&
+      (entry.name === "AGENTS.md" || entry.name === "CLAUDE.md")
+    ) {
+      const rel = relative(root, join(dir, entry.name));
+      if (entry.name === "AGENTS.md") found.agents.push(rel);
+      else found.claude.push(rel);
     }
   }
-  return found;
 }
 
 // Each entry maps a link path to its target, both relative to the repository root.
@@ -170,7 +189,9 @@ const links = new Map<string, string>([
   [".github/copilot-instructions.md", "AGENTS.md"],
   [".agents/skills", ".claude/skills"],
 ]);
-const agentsFiles = findAgentsFiles(root);
+const walked = { agents: [] as string[], claude: [] as string[] };
+findAgentFiles(root, walked);
+const agentsFiles = walked.agents;
 for (const agentsFile of agentsFiles) {
   // The CLAUDE.md beside an AGENTS.md points at that file, so each directory keeps its own instructions.
   links.set(join(dirname(agentsFile), "CLAUDE.md"), agentsFile);
@@ -256,6 +277,20 @@ for (const [link, target] of syncLinks ? links : []) {
   console.log(`linked ${link} -> ${expected}`);
 }
 
+// A CLAUDE.md whose AGENTS.md was renamed or removed would stay behind as a dangling link. Only the script's own
+// links are touched; a real file at such a path holds someone's work.
+const expectedClaude = new Set([...links.keys()].filter((key) => key.endsWith("CLAUDE.md")));
+for (const claude of walked.claude) {
+  if (expectedClaude.has(claude)) continue;
+  if (symlinkTarget(join(root, claude)) === undefined) continue;
+  if (check) {
+    problems.push(`${claude} is a leftover link; its AGENTS.md is gone. Remove it or restore the file.`);
+  } else {
+    rmSync(join(root, claude));
+    console.log(`removed stale ${claude}`);
+  }
+}
+
 // The generated Cursor and Copilot files: frontmatter the tool reads, then the canonical rule body.
 const generatedFiles = new Map<string, string>();
 // Rules whose canonical file is missing keep their generated copies; see the cleanup loop below.
@@ -269,7 +304,7 @@ for (const rule of nestedRules) {
   }
   const body = readFileSync(canonical, "utf8");
   // The generated copies prepend their own frontmatter; a second block in the body would confuse the tools.
-  if (frontmatter(canonical)) {
+  if (parseFrontmatter(body)) {
     problems.push(`${rule.file} must not carry frontmatter; the generated copies add their own`);
   }
   for (const { dir, name, buildFrontmatter } of generatedRuleDirs) {
@@ -296,6 +331,11 @@ for (const [path, expected] of generatedFiles) {
     problems.push(`${path} is a folder, not a generated file`);
     continue;
   }
+  // An unmarked regular file may hold hand-authored work; only the marker gives the script the right to replace it.
+  if (actual !== undefined && !actual.includes(generatedMarker)) {
+    problems.push(`${path} is a hand-authored file; move its contents into the canonical rule, or remove it`);
+    continue;
+  }
   if (check) {
     let state = "";
     if (stat === undefined) state = " (missing)";
@@ -318,13 +358,24 @@ for (const { dir, name } of generatedRuleDirs) {
   const known = new Set(
     [...generatedFiles.keys()].filter((key) => posix.dirname(key) === dir).map((key) => posix.basename(key))
   );
+  // A rule whose canonical file is missing keeps its copies: the absence may be temporary, and the
+  // missing canonical file is already reported as a problem.
+  const preserved = new Set(nestedRules.filter((rule) => missingRules.has(rule.name)).map((rule) => name(rule.name)));
   for (const entry of readdirSync(dirPath)) {
-    if (known.has(entry)) continue;
+    if (known.has(entry) || preserved.has(entry)) continue;
     const path = join(dir, entry);
-    // A rule whose canonical file is missing keeps its copies: the absence may be temporary, and the
-    // missing canonical file is already reported as a problem.
-    if (nestedRules.some((rule) => missingRules.has(rule.name) && name(rule.name) === entry)) continue;
     const stat = lstatSync(join(root, path));
+    // Before generated copies existed, these directories held symlinks into .claude/rules; a link pointing
+    // there is leftover debris. Any other link may be hand-authored, so it is reported and left alone.
+    if (stat.isSymbolicLink() && readlinkSync(join(root, path)).includes(".claude/rules")) {
+      if (check) {
+        problems.push(`${path} is a leftover link; run \`pnpm agents:sync\``);
+      } else {
+        rmSync(join(root, path));
+        console.log(`removed stale ${path}`);
+      }
+      continue;
+    }
     if (!(stat.isFile() && readFileSync(join(root, path), "utf8").includes(generatedMarker))) {
       console.warn(`${path} is not a generated agent file; leaving it alone`);
       continue;
@@ -336,17 +387,6 @@ for (const { dir, name } of generatedRuleDirs) {
       console.log(`removed stale ${path}`);
     }
   }
-}
-
-function frontmatter(file: string): Map<string, string> | undefined {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(readFileSync(file, "utf8"));
-  if (!match) return undefined;
-  const fields = new Map<string, string>();
-  for (const line of match[1].split(/\r?\n/)) {
-    const field = /^([\w-]+):\s*(.*)$/.exec(line);
-    if (field) fields.set(field[1], field[2].replace(/^"(.*)"$/, "$1"));
-  }
-  return fields;
 }
 
 for (const skill of readdirSync(skillsDir)) {
