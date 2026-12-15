@@ -142,9 +142,10 @@ const yamlScalar = (value: string): string => `"${value.replace(/\\/g, "\\\\").r
 /**
  * Rewrites relative Markdown links so they resolve from the generated file's directory instead of the canonical
  * file's. Absolute URLs, anchors and root paths stay as they are. Links inside fenced code blocks and inline-code
- * spans are examples, not navigation, and stay untouched. The pattern cannot tell hrefs containing spaces or
- * parentheses from surrounding prose, so it skips them; reference-style link definitions and angle-bracket
- * destinations are not rewritten either. No canonical file uses those forms today.
+ * spans are examples, not navigation, and stay untouched; indented code blocks are not tracked, and no canonical
+ * file shows links inside them. The pattern cannot tell hrefs containing spaces or parentheses from surrounding
+ * prose, so it skips them; reference-style link definitions and angle-bracket destinations are not rewritten
+ * either.
  */
 function rebaseLinks(body: string, fromDir: string, toDir: string): string {
   const rebaseHref = (match: string, href: string): string => {
@@ -410,7 +411,8 @@ for (const rule of nestedRules) {
   }
   const body = readFileSync(canonical, "utf8");
   // The generated copies prepend their own frontmatter; a second block in the body would confuse the tools.
-  if (parseFrontmatter(body)) {
+  // An empty field set means the "frontmatter" was only thematic breaks.
+  if ((parseFrontmatter(body)?.size ?? 0) > 0) {
     problems.push(`${rule.file} must not carry frontmatter; the generated copies add their own`);
     keptRules.add(rule.name);
     continue;
@@ -435,7 +437,15 @@ for (const [path, expected] of generatedFiles) {
     stat = undefined;
   }
   // existsSync follows symlinks and writeFileSync writes through them, so only a regular file counts as content.
-  const actual = stat?.isFile() ? normalizeEol(readFileSync(linkPath, "utf8")) : undefined;
+  let actual: string | undefined;
+  if (stat?.isFile()) {
+    try {
+      actual = normalizeEol(readFileSync(linkPath, "utf8"));
+    } catch (error) {
+      problems.push(`${path} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+  }
   if (actual === expected) continue;
   // A folder here holds more than the generated file, and the script never removes one.
   if (stat?.isDirectory()) {
