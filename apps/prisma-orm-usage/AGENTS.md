@@ -1,1 +1,1 @@
-../packages/prisma-orm/AGENTS.md
+../../packages/prisma-orm/AGENTS.md

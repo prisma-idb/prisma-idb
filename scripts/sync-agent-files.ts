@@ -1,20 +1,19 @@
 /**
- * Keeps the agent instruction files for other tools in sync with their canonical
- * Claude Code sources, and validates the sources.
+ * Keeps the agent instruction files that other tools read in sync with their canonical sources, and validates the sources.
  *
  * Canonical sources:
- *   CLAUDE.md                        project instructions
- *   .claude/rules/<name>.md          path-scoped rules
- *   .claude/skills/<name>/SKILL.md   skills
+ *   AGENTS.md                          project instructions, at the repository root
+ *   <dir>/AGENTS.md                    nested, path-scoped rules (some are symlinks to another package's file)
+ *   .claude/skills/<name>/SKILL.md     skills
  *
- * Generated symlinks:
- *   AGENTS.md                                    -> CLAUDE.md
- *   .github/copilot-instructions.md              -> ../CLAUDE.md
- *   .cursor/rules/<name>.mdc                     -> ../../.claude/rules/<name>.md
- *   .github/instructions/<name>.instructions.md  -> ../../.claude/rules/<name>.md
- *   .agents/skills                               -> ../.claude/skills
+ * Generated:
+ *   CLAUDE.md                                        -> AGENTS.md, beside every AGENTS.md file
+ *   .github/copilot-instructions.md                  -> ../AGENTS.md
+ *   .agents/skills                                   -> ../.claude/skills
+ *   .cursor/rules/<name>.mdc                         generated copy of a nested rule, with globs: frontmatter
+ *   .github/instructions/<name>.instructions.md      generated copy of a nested rule, with applyTo: frontmatter
  *
- * Usage: `tsx scripts/sync-agent-files.ts` writes the links; `--check` only reports.
+ * Usage: `tsx scripts/sync-agent-files.ts` writes the files; `--check` only reports.
  */
 import {
   existsSync,
@@ -25,35 +24,102 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const check = process.argv.includes("--check");
 const problems: string[] = [];
 
-const rulesDir = join(root, ".claude/rules");
-const skillsDir = join(root, ".claude/skills");
-const managedRuleDirs = [
-  { dir: ".cursor/rules", name: (rule: string) => `${rule}.mdc` },
-  { dir: ".github/instructions", name: (rule: string) => `${rule}.instructions.md` },
+// Each nested rule: the canonical AGENTS.md file, the name its Cursor and Copilot files use, and the globs that
+// scope it. The globs are the ones the rule's old frontmatter carried.
+const nestedRules = [
+  {
+    file: "packages/prisma-orm/AGENTS.md",
+    name: "prisma-orm",
+    globs: "packages/prisma-orm/**, apps/prisma-orm-*/**, tests/prisma-idb-cli/**",
+  },
+  {
+    file: "packages/prisma-orm/family-idb/AGENTS.md",
+    name: "authoring",
+    globs: "packages/prisma-orm/family-idb/src/**, packages/prisma-orm/target-idb/src/**",
+  },
+  {
+    file: "packages/prisma-orm/runtime-idb/AGENTS.md",
+    name: "idb-runtime",
+    globs:
+      "packages/prisma-orm/driver-idb/src/**, packages/prisma-orm/runtime-idb/src/**, " +
+      "packages/prisma-orm/client-idb/src/**, packages/prisma-orm/adapter-idb/src/**, " +
+      "packages/prisma-orm/sync-extension-idb/src/**",
+  },
+  {
+    file: "packages/prisma-orm/docs/adrs/AGENTS.md",
+    name: "adrs",
+    globs: "packages/prisma-orm/docs/adrs/**",
+  },
+  {
+    file: "packages/generator/AGENTS.md",
+    name: "legacy-generator",
+    globs: "packages/generator/**, tests/schema-gen/**, tests/schemas/**",
+  },
 ];
 
-const rules = readdirSync(rulesDir)
-  .filter((file) => file.endsWith(".md"))
-  .map((file) => file.slice(0, -".md".length));
+// The generated copies carry the scoping frontmatter each tool reads; the canonical files carry none.
+const generatedRuleDirs = [
+  {
+    dir: ".cursor/rules",
+    name: (rule: string) => `${rule}.mdc`,
+    frontmatter: (globs: string) => `globs: "${globs}"\nalwaysApply: false`,
+  },
+  {
+    dir: ".github/instructions",
+    name: (rule: string) => `${rule}.instructions.md`,
+    frontmatter: (globs: string) => `applyTo: "${globs.replaceAll(", ", ",")}"`,
+  },
+];
+
+const skillsDir = join(root, ".claude/skills");
+
+if (!existsSync(join(root, "AGENTS.md"))) problems.push("AGENTS.md is missing at the repository root");
+
+// Folders that never hold agent files, so the walk stays fast and never links inside generated or vendored code.
+const skipDirs = new Set([
+  "node_modules",
+  ".git",
+  ".pnpm-store",
+  "dist",
+  "build",
+  "out",
+  ".turbo",
+  ".next",
+  ".svelte-kit",
+  ".source",
+  ".cache",
+  "vendor",
+  "scratchpad",
+]);
+
+function findAgentsFiles(dir: string, found: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && !skipDirs.has(entry.name)) {
+      findAgentsFiles(join(dir, entry.name), found);
+    } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name === "AGENTS.md") {
+      found.push(relative(root, join(dir, entry.name)));
+    }
+  }
+  return found;
+}
 
 // Each entry maps a link path to its target, both relative to the repository root.
 const links = new Map<string, string>([
-  ["AGENTS.md", "CLAUDE.md"],
-  [".github/copilot-instructions.md", "CLAUDE.md"],
+  [".github/copilot-instructions.md", "AGENTS.md"],
   [".agents/skills", ".claude/skills"],
 ]);
-for (const rule of rules) {
-  for (const { dir, name } of managedRuleDirs) {
-    links.set(join(dir, name(rule)), join(".claude/rules", `${rule}.md`));
-  }
+for (const agentsFile of findAgentsFiles(root)) {
+  // The CLAUDE.md beside an AGENTS.md points at that file, so each directory keeps its own instructions.
+  links.set(join(dirname(agentsFile), "CLAUDE.md"), agentsFile);
 }
 
 /**
@@ -73,7 +139,7 @@ function checkoutSupportsSymlinks(): boolean {
 const syncLinks = checkoutSupportsSymlinks();
 if (!syncLinks) {
   console.warn(
-    "Skipping agent file links: this checkout has core.symlinks=false. Enable symlinks to use AGENTS.md, Cursor and Copilot rules."
+    "Skipping agent file links: this checkout has core.symlinks=false. Enable symlinks to use CLAUDE.md, AGENTS.md, Cursor and Copilot rules."
   );
 }
 
@@ -89,7 +155,10 @@ for (const [link, target] of syncLinks ? links : []) {
   const linkPath = join(root, link);
   const expected = relative(dirname(linkPath), join(root, target));
   const actual = symlinkTarget(linkPath);
-  if (actual === expected) continue;
+  if (actual === expected) {
+    if (!existsSync(join(root, target))) problems.push(`${link} points to ${target}, which does not exist`);
+    continue;
+  }
 
   // A real file or folder here may hold someone's work, so never replace it; only wrong links are repaired.
   if (actual === undefined && existsSync(linkPath)) {
@@ -106,16 +175,52 @@ for (const [link, target] of syncLinks ? links : []) {
   console.log(`linked ${link} -> ${expected}`);
 }
 
-// Remove links left behind by deleted or renamed rules.
-for (const { dir } of syncLinks ? managedRuleDirs : []) {
+// The generated Cursor and Copilot files: frontmatter the tool reads, then the canonical rule body.
+const generatedFiles = new Map<string, string>();
+for (const rule of nestedRules) {
+  const canonical = join(root, rule.file);
+  if (!existsSync(canonical)) {
+    problems.push(`${rule.file} is missing`);
+    continue;
+  }
+  const body = readFileSync(canonical, "utf8");
+  for (const { dir, name, frontmatter } of generatedRuleDirs) {
+    const path = join(dir, name(rule.name));
+    generatedFiles.set(path, `---\n${frontmatter(rule.globs)}\n---\n\n${body}`);
+  }
+}
+
+for (const [path, expected] of generatedFiles) {
+  const actual = existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined;
+  if (actual === expected) continue;
+  if (check) {
+    problems.push(`${path} is stale${actual === undefined ? " (missing)" : ""}; run \`pnpm agents:sync\``);
+    continue;
+  }
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), expected);
+  console.log(`wrote ${path}`);
+}
+
+// Remove generated files left behind by deleted or renamed rules.
+for (const { dir } of generatedRuleDirs) {
   const dirPath = join(root, dir);
   if (!existsSync(dirPath)) continue;
+  const known = new Set(
+    [...generatedFiles.keys()].filter((path) => dirname(path) === dir).map((path) => basename(path))
+  );
   for (const entry of readdirSync(dirPath)) {
+    if (known.has(entry)) continue;
     const path = join(dir, entry);
-    const target = symlinkTarget(join(root, path));
-    if (target === undefined || links.has(path) || !target.includes(".claude/rules/")) continue;
+    const stat = lstatSync(join(root, path));
+    const looksGenerated =
+      stat.isSymbolicLink() || (stat.isFile() && readFileSync(join(root, path), "utf8").startsWith("---\n"));
+    if (!looksGenerated) {
+      problems.push(`${path} is not a generated agent file`);
+      continue;
+    }
     if (check) {
-      problems.push(`${path} links to a rule that no longer exists`);
+      problems.push(`${path} is stale; run \`pnpm agents:sync\``);
     } else {
       rmSync(join(root, path));
       console.log(`removed stale ${path}`);
@@ -134,31 +239,6 @@ function frontmatter(file: string): Map<string, string> | undefined {
   return fields;
 }
 
-function globs(value: string | undefined): string {
-  return (value ?? "")
-    .split(",")
-    .map((glob) => glob.trim())
-    .filter(Boolean)
-    .join(",");
-}
-
-// Each rule carries the scope fields for every tool, and they must agree.
-for (const rule of rules) {
-  const file = `.claude/rules/${rule}.md`;
-  const fields = frontmatter(join(root, file));
-  if (!fields) {
-    problems.push(`${file} has no frontmatter`);
-    continue;
-  }
-  for (const key of ["description", "paths", "globs", "applyTo", "alwaysApply"]) {
-    if (!fields.has(key)) problems.push(`${file} is missing \`${key}\``);
-  }
-  // Claude Code expands braces in `paths`; Cursor and Copilot need the patterns spelled out.
-  if (globs(fields.get("globs")) !== globs(fields.get("applyTo"))) {
-    problems.push(`${file}: \`globs\` and \`applyTo\` must list the same patterns`);
-  }
-}
-
 for (const skill of readdirSync(skillsDir)) {
   const file = `.claude/skills/${skill}/SKILL.md`;
   if (!existsSync(join(root, file))) {
@@ -172,7 +252,7 @@ for (const skill of readdirSync(skillsDir)) {
 
 if (problems.length > 0) {
   console.error(problems.map((problem) => `- ${problem}`).join("\n"));
-  console.error(check ? "\nRun `pnpm agents:sync` to fix the links." : "");
+  console.error(check ? "\nRun `pnpm agents:sync` to fix the files." : "");
   process.exit(1);
 }
 if (check) console.log("Agent files are in sync.");
