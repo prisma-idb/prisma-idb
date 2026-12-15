@@ -22,12 +22,13 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { basename, dirname, join, posix, relative, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const check = process.argv.includes("--check");
@@ -88,17 +89,34 @@ const generatedMarker =
 
 /**
  * Rewrites relative Markdown links so they resolve from the generated file's directory instead of the canonical
- * file's. Absolute URLs, anchors and root paths stay as they are.
+ * file's. Absolute URLs, anchors and root paths stay as they are. Links inside fenced code blocks and inline-code
+ * spans are examples, not navigation, and stay untouched. The pattern cannot tell hrefs containing spaces or
+ * parentheses from surrounding prose, so it skips them.
  */
 function rebaseLinks(body: string, fromDir: string, toDir: string): string {
-  return body.replace(/\]\(([^()\s]+)\)/g, (match, href: string) => {
+  const rebaseHref = (match: string, href: string): string => {
     if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(href)) return match;
     const hashIndex = href.indexOf("#");
     const hash = hashIndex === -1 ? "" : href.slice(hashIndex);
     const target = posix.normalize(posix.join(fromDir, href.slice(0, hashIndex === -1 ? href.length : hashIndex)));
     const rebased = posix.relative(toDir, target);
     return rebased ? `](${rebased}${hash})` : match;
-  });
+  };
+  let inFence = false;
+  return body
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      // Rewrite links outside inline-code spans only.
+      return line.replace(/(`+[^`]*`+)|\]\(([^()\s]+)\)/g, (match, code: string | undefined, href: string) =>
+        code !== undefined ? match : rebaseHref(match, href)
+      );
+    })
+    .join("\n");
 }
 
 if (!existsSync(join(root, "AGENTS.md"))) problems.push("AGENTS.md is missing at the repository root");
@@ -136,7 +154,8 @@ const links = new Map<string, string>([
   [".github/copilot-instructions.md", "AGENTS.md"],
   [".agents/skills", ".claude/skills"],
 ]);
-for (const agentsFile of findAgentsFiles(root)) {
+const agentsFiles = findAgentsFiles(root);
+for (const agentsFile of agentsFiles) {
   // The CLAUDE.md beside an AGENTS.md points at that file, so each directory keeps its own instructions.
   links.set(join(dirname(agentsFile), "CLAUDE.md"), agentsFile);
 }
@@ -160,6 +179,26 @@ if (!syncLinks) {
   console.warn(
     "Skipping agent file links: this checkout has core.symlinks=false. Enable symlinks to use CLAUDE.md, AGENTS.md, Cursor and Copilot rules."
   );
+}
+
+// Every nested AGENTS.md must be one of the nestedRules entries. A new or renamed one would otherwise get only a
+// CLAUDE.md link and no Cursor/Copilot copy, and --check would stay green about the missing scoping. Without
+// symlink support the symlink exposures are checked out as plain text files, so the walk can't tell them apart.
+if (syncLinks) {
+  const nestedRealpaths = new Set(
+    nestedRules
+      .map((rule) => join(root, rule.file))
+      .filter((file) => existsSync(file))
+      .map((file) => realpathSync(file))
+  );
+  for (const agentsFile of agentsFiles) {
+    if (agentsFile === "AGENTS.md") continue;
+    if (!nestedRealpaths.has(realpathSync(join(root, agentsFile)))) {
+      problems.push(
+        `${agentsFile} is not a nestedRules entry; add it to nestedRules in scripts/sync-agent-files.ts with its globs, or remove it`
+      );
+    }
+  }
 }
 
 function symlinkTarget(path: string): string | undefined {
@@ -204,40 +243,55 @@ for (const rule of nestedRules) {
   }
   const body = readFileSync(canonical, "utf8");
   for (const { dir, name, frontmatter } of generatedRuleDirs) {
-    const path = join(dir, name(rule.name));
+    // POSIX-shaped keys: the cleanup below compares them against forward-slash directory literals.
+    const path = posix.join(dir, name(rule.name));
     const rebased = rebaseLinks(body, posix.dirname(rule.file), dir);
     generatedFiles.set(path, `---\n${frontmatter(rule.globs)}\n---\n\n${generatedMarker}\n\n${rebased}`);
   }
 }
 
 for (const [path, expected] of generatedFiles) {
-  const actual = existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined;
+  const linkPath = join(root, path);
+  let stat;
+  try {
+    stat = lstatSync(linkPath);
+  } catch {
+    stat = undefined;
+  }
+  // existsSync follows symlinks and writeFileSync writes through them, so only a regular file counts as content.
+  const actual = stat?.isFile() ? readFileSync(linkPath, "utf8") : undefined;
   if (actual === expected) continue;
   if (check) {
     problems.push(`${path} is stale${actual === undefined ? " (missing)" : ""}; run \`pnpm agents:sync\``);
     continue;
   }
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), expected);
+  // The path is managed, so replace a leftover link instead of writing through it.
+  if (stat !== undefined && !stat.isFile()) {
+    if (stat.isDirectory()) {
+      problems.push(`${path} is a folder, not a generated file`);
+      continue;
+    }
+    rmSync(linkPath);
+  }
+  mkdirSync(dirname(linkPath), { recursive: true });
+  writeFileSync(linkPath, expected);
   console.log(`wrote ${path}`);
 }
 
-// Remove generated files left behind by deleted or renamed rules.
+// Remove generated files left behind by deleted or renamed rules. Anything else in these directories may be
+// hand-authored, so the script warns about it and leaves it alone.
 for (const { dir } of generatedRuleDirs) {
   const dirPath = join(root, dir);
   if (!existsSync(dirPath)) continue;
   const known = new Set(
-    [...generatedFiles.keys()].filter((path) => dirname(path) === dir).map((path) => basename(path))
+    [...generatedFiles.keys()].filter((key) => posix.dirname(key) === dir).map((key) => posix.basename(key))
   );
   for (const entry of readdirSync(dirPath)) {
     if (known.has(entry)) continue;
     const path = join(dir, entry);
     const stat = lstatSync(join(root, path));
-    // Only the script's own outputs are removed. A link or an unmarked file may be someone's work, so the script
-    // reports it instead of deleting it.
-    const owned = stat.isFile() && readFileSync(join(root, path), "utf8").includes(generatedMarker);
-    if (!owned) {
-      problems.push(`${path} is not a generated agent file`);
+    if (!(stat.isFile() && readFileSync(join(root, path), "utf8").includes(generatedMarker))) {
+      console.warn(`${path} is not a generated agent file; leaving it alone`);
       continue;
     }
     if (check) {
