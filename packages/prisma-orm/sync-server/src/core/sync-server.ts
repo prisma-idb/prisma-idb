@@ -5,6 +5,7 @@ import { defaultValidationCodecs } from "./validation-codecs";
 import { resolveAuthorizationPaths, resolveParentReferenceChecks } from "./authorization-paths";
 import type { ParentReferenceCheck } from "./authorization-paths";
 import { buildOwnershipDag } from "./ownership-dag";
+import type { SyncRootModelName } from "./contract-names";
 import type { OwnershipDag, SyncServerContract } from "./ownership-dag";
 
 /** An outbox event pending push, transport-agnostic (no browser types). */
@@ -256,20 +257,36 @@ export function buildPullQueries(
 }
 
 /** Binds full and projected contracts to an authenticated ownership root. */
-export interface CreateSyncServerOptions {
+export interface CreateSyncServerOptions<
+  TContract extends SyncServerContract = SyncServerContract,
+  TClientContract extends SyncServerContract = SyncServerContract,
+> {
   /** The full server-side contract (ADR 012) — includes client-excluded models. Any family. */
-  readonly contract: SyncServerContract;
+  readonly contract: TContract;
   /** The client-projected contract (ADR 012) — defines the synced models and fields to validate. Any family. */
-  readonly clientContract: SyncServerContract;
-  readonly rootModel: string;
+  readonly clientContract: TClientContract;
+  /**
+   * The model that owns every synced record. It must name a model in both
+   * contracts. With emitted contract types, any other name is a type error;
+   * untyped contracts accept any string and the check happens at startup.
+   */
+  readonly rootModel: NoInfer<SyncRootModelName<TContract, TClientContract>>;
   /** @default defaultGetKeyField (IDB-shaped storage.keyPath) */
   readonly getKeyField?: GetKeyField;
   /** Native application types; unsupported validators throw at construction. */
   readonly codecLookup?: ValidationCodecLookup;
 }
 
+/**
+ * Type-only key that carries a sync server's client contract type. It has no
+ * runtime value, so `SyncServer` objects never hold this property.
+ */
+declare const syncServerClientContract: unique symbol;
+
 /** Pure validation, ownership checks, and projection bound to one client contract. */
-export interface SyncServer {
+export interface SyncServer<TClientContract extends SyncServerContract = SyncServerContract> {
+  /** Type-only: lets other packages infer the client contract type. Never set at runtime. */
+  readonly [syncServerClientContract]?: TClientContract;
   readonly rootModel: string;
   /** The storage hash of the emitted client contract, including extension stores (ADR 015). */
   readonly clientStorageHash: string;
@@ -291,7 +308,10 @@ export interface SyncServer {
  * Builds the ownership DAG once (throws on a broken schema — see
  * `buildOwnershipDag`) and returns a `SyncServer` bound to it.
  */
-export function createSyncServer(options: CreateSyncServerOptions): SyncServer {
+export function createSyncServer<
+  TContract extends SyncServerContract = SyncServerContract,
+  TClientContract extends SyncServerContract = SyncServerContract,
+>(options: CreateSyncServerOptions<TContract, TClientContract>): SyncServer<TClientContract> {
   const dag = buildOwnershipDag(options.contract, options.clientContract, options.rootModel);
   const clientFields = new Map(
     Object.entries(domainModelsAtDefaultNamespace(options.clientContract.domain)).map(([name, model]) => [
