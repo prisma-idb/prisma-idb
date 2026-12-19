@@ -1,5 +1,82 @@
 # @prisma-idb/sync-server-sql
 
+## 0.12.0
+
+### Minor Changes
+
+- [#398](https://github.com/prisma-idb/prisma-idb/pull/398) [`d5e1761`](https://github.com/prisma-idb/prisma-idb/commit/d5e176191e3d219451e981af380ce07ba3cb0d4a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Upgrade to Prisma `8.0.0-rc.24` (`prisma` CLI `8.0.0-rc.34`, `@prisma/cli-engine` `0.10.0`).
+
+  - IDB codecs follow the new codec model: each data type reads and spells its own JSON form, and `codecValueToJson` and `codecValueFromJson` from `@prisma-idb/target-idb/runtime` replace a codec's `encodeJson` and `decodeJson`.
+  - Value objects live in storage, as Prisma now stores them. `decodeJsonRecord` takes the whole contract instead of its domain.
+  - The CLI migration runner refuses with `MIGRATION.IDB_CLI_UNSUPPORTED`, replacing `IDB-RUNNER-CLI-UNSUPPORTED`.
+  - The Postgres sync config uses Prisma's own `DateTime`, which is now `timestamptz(3)` read as a JavaScript `Date`. An existing server database needs a one-time migration of each `DateTime` column to `timestamptz(3)`; see "Upgrade a database created before 0.10" in the sync server docs. The injected `Changelog.id` uses `@onCreate(uuid(7))`, because SQL `@default` now sets database defaults only.
+  - Postgres clients take `contract: contractFromJson<Contract>(json)` in place of `contractJson`.
+
+- [#427](https://github.com/prisma-idb/prisma-idb/pull/427) [`b9ca13e`](https://github.com/prisma-idb/prisma-idb/commit/b9ca13ea8a196e34314d62498dafb07e7dcb46de) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Pass the top-level SQL client to `pull` and `resolvePullRecord`. A custom client must open a top-level transaction and honor `{ isolationLevel: "RepeatableRead" }`. A Prisma transaction scope cannot open the required snapshot.
+
+  A pull now reads its changelog page, the rows and their ownership chains in one transaction, at `REPEATABLE READ` on PostgreSQL. Custom pulls through `resolvePullRecord` and records returned with rejected pushes use the same isolation. Before, each read was a separate statement, so a write committed during the pull could pair a row with an ownership graph that never existed at the same time.
+
+  The reads in that transaction run one after another, and hold one connection for the page. The number of queries grows with the page size and the number of ownership hops. The default page size is 50. Lower `pullLimit` (or `limit`) if pages are slow or you have a small connection pool.
+
+- [#430](https://github.com/prisma-idb/prisma-idb/pull/430) [`c417c0c`](https://github.com/prisma-idb/prisma-idb/commit/c417c0c3bf1c248929a0a15047e0943b4bb7b673) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createSqlSyncAdapter` and `createSqlSync` now require a PostgreSQL contract and throw at startup for other targets. The adapter uses PostgreSQL's public schema, codecs and transaction locks.
+
+- [#517](https://github.com/prisma-idb/prisma-idb/pull/517) [`3bb54d3`](https://github.com/prisma-idb/prisma-idb/commit/3bb54d3fb05b43e723ee0905d86e6ec62166ffc5) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createSqlSync` and `createSqlSyncAdapter` now check `writePolicies` against the contract types, and `createSqlSync` also checks `rootModel`.
+
+  - With emitted contract types, each `writePolicies` key must be a model in the client contract, and each `writableFields` entry must be a field of that model. In an inline object, a misspelled name no longer compiles. A model that exists only on the server also fails in `createSqlSync`, and in `createSqlSyncAdapter` when you pass a typed client `syncServer`.
+  - `createSqlSync` requires `rootModel` to name a model in both contracts.
+  - `createSqlSyncAdapter` reads the client contract type from `syncServer`. Without `syncServer`, policies use the server contract's names.
+  - If you declare policies in a separate variable, add `satisfies ModelWritePolicies<typeof clientContract>` to the declaration. TypeScript doesn't check extra keys on a separate variable otherwise. A policy annotated as `ModelWritePolicy` now fails to compile against a typed contract, because its fields widen to `string`; use `satisfies` instead of the annotation.
+  - Contracts typed as the plain `SyncServerContract` still accept any string. Adapter construction still throws when a policy names a model absent from the server contract, or lists a `writableFields` entry that is not a field of its model.
+
+### Patch Changes
+
+- [#434](https://github.com/prisma-idb/prisma-idb/pull/434) [`9076d17`](https://github.com/prisma-idb/prisma-idb/commit/9076d1704286c734975ca685adfcfcf959def635) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createSqlSync` sends non-finite PostgreSQL `Float` values as exact text on the sync wire, and refuses overflowing JSON number literals.
+
+  - **Wire form.** Fields, keys and list members use `"Infinity"`, `"-Infinity"` and `"NaN"` for non-finite values. Finite values stay JSON numbers.
+  - **Refused input.** The server refuses a JSON number literal that overflows to infinity, and numeric strings such as `"5"`, before validation or a changelog write.
+  - **Upgrade order.** Deploy this server change and upgrade every pulling client to a version that accepts Float infinities before you write them to synced fields. Older clients reject these rows and permanently advance their cursor past them, even though the storage hash matches.
+
+- [#432](https://github.com/prisma-idb/prisma-idb/pull/432) [`0b8bba2`](https://github.com/prisma-idb/prisma-idb/commit/0b8bba21b19826062fd2944a784cde07ec098112) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Numeric tenant keys match their string scope keys, and a PostgreSQL `float4` key keeps the exact value the client stores.
+
+  - **Scope keys.** A numeric root key matches the scope string that spells it, so key `7` matches scope `"7"`.
+  - **Pull.** The server restores numeric keys from changelog text before it reads records, and sends numbers so IndexedDB can apply creates, updates and deletes. A `float4` primary key and the foreign keys that reference it carry the same exact value in pulled and rejected-push records.
+  - **Push.** The server rejects a `float4` primary key that PostgreSQL would round. For a finite key that would round to another `float4` value, a rejected push returns `record: null`. The client then removes its rejected local key, and the server doesn't read or change the rounded row.
+  - **Upgrade: changelog keys.** Existing entries work when they use the canonical string for the stored key. Pull skips a legacy `float4` entry whose recorded key would round, such as `"0.1"`, and advances the cursor. Before you upgrade, reconcile these keys against PostgreSQL and correct the stored scope keys of affected `float4` roots.
+  - **Upgrade: clients already past them.** Reconcile the affected IndexedDB rows and foreign keys from current server data, or rebuild those clients from a corrected history.
+  - **PostgreSQL setting.** Keep `extra_float_digits` at 1 or higher.
+
+- [#502](https://github.com/prisma-idb/prisma-idb/pull/502) [`c1702e5`](https://github.com/prisma-idb/prisma-idb/commit/c1702e5accdf93181338f267263905658c227e72) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A retried push now waits for its first request, so it no longer reports a failure for a write that request applied, as long as every server takes the new event lock.
+
+  - Each push now takes a PostgreSQL advisory lock on its event id before it checks whether the event already applied. A retry that arrives while the first request is still running waits for it to finish, then returns `success: true` if the first request committed.
+  - Before, a retried delete or ownership change could find its row already gone or moved and return a non-retryable `SCOPE_VIOLATION`, so the client marked a write the server kept as failed.
+  - The lock covers only servers that take it. During a rolling deploy from an older version, that race can still happen.
+  - A push in a REPEATABLE READ or SERIALIZABLE transaction now fails when it takes the event lock, before it checks the changelog.
+
+- [#428](https://github.com/prisma-idb/prisma-idb/pull/428) [`2f3e771`](https://github.com/prisma-idb/prisma-idb/commit/2f3e771dbf46a78dddba28de6cb1e59b0090b69a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A synced model whose primary key is mapped to another column, such as `id String @id @map("user_id")`, now syncs. `sqlGetKeyField` returned the column name, so push and pull looked the key up under `user_id` in records and ORM queries that use the field name `id`. It now returns the field name.
+
+  The sync server checks the key resolver for every synced model at startup. Unsupported compound keys fail when the server is created, and the error says to exclude the model from the client contract, or, for the sync root model, to give it a single-field primary key.
+
+- [#429](https://github.com/prisma-idb/prisma-idb/pull/429) [`ab4ab49`](https://github.com/prisma-idb/prisma-idb/commit/ab4ab493be00cd4c2b2fed93a4ce6737d32fd2e7) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Sync now refuses an ownership relation that joins its parent on a column other than the parent's primary key, for every operation and for pulls. Before, `validatePush` refused it only for creates and updates. The SQL adapter's ownership walk reads each parent by primary key using the foreign key's value, so a delete or a pull through such a join could authorize the wrong row when you used the adapter with your own check or server. (`createSqlSyncAdapter` already refused such a contract at startup when you passed it a `syncServer`.)
+
+  `validatePush` and `buildPullQueries` now throw `Unsupported tenant parent join "Profile.user": expected a single-field FK to the parent's key.` for such a relation. The SQL adapter's `applyPushEvent`, `resolvePullRecord`, pull and push reconciliation throw it before they walk ownership, even when you pass your own check or server. `applyPushEvent` still returns `KEYPATH_VALIDATION_FAILURE` first when the event's key differs from the check's key. To fix the error, make the relation reference the parent's single-field primary key.
+
+- [#407](https://github.com/prisma-idb/prisma-idb/pull/407) [`c27c2e6`](https://github.com/prisma-idb/prisma-idb/commit/c27c2e6da96ecd3daeaff87ad8fc35c4e9ce872a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createSqlSync` encodes and revives `BigInt`, `Bytes` and `DateTime` values on its HTTP sync routes, including scalar list elements.
+
+  - **PostgreSQL timestamps.** A timestamp without a time zone, represented as a JavaScript `Date`, works like any other date.
+  - **`Json` and `Jsonb` columns.** The server checks them like client `Json` writes. A row whose value JSON can't represent fails every pull page that includes it with HTTP 500, until you fix the row.
+  - **Rejected push records.** If encoding or serializing a rejected record fails, the push still reports every applied result. The response leaves that record out and the server logs the error.
+  - **Pull logs.** A log that fails to encode or serialize returns HTTP 500 and names the changelog entry.
+
+- [#516](https://github.com/prisma-idb/prisma-idb/pull/516) [`1820926`](https://github.com/prisma-idb/prisma-idb/commit/1820926c9eb0e12243b1be6be0ccd444749c9426) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createSqlSyncAdapter` and `createSqlSync` now throw at construction when a write policy's `writableFields` lists a name that is not a field of its model in the server contract.
+
+  - Before, a misspelled field let the server start, and every push that wrote the intended field returned `write-policy-violation`. Now the server fails to start.
+  - Apps with a stale or misspelled field name in a policy fail to start after upgrading. Correct or remove the name in `writableFields` before you upgrade.
+
+- Updated dependencies [[`89f37da`](https://github.com/prisma-idb/prisma-idb/commit/89f37da3fcf610ab24eaa2b512ec522bab8e9da2), [`ea12f85`](https://github.com/prisma-idb/prisma-idb/commit/ea12f851c39ebbbc4b0ae6ea4ec35834a138cdda), [`ce452a9`](https://github.com/prisma-idb/prisma-idb/commit/ce452a9510d0bee55183cb1a10b19620297f77aa), [`a704570`](https://github.com/prisma-idb/prisma-idb/commit/a7045700eddf6b4341b42dccbc60d0d622984c65), [`c5497d2`](https://github.com/prisma-idb/prisma-idb/commit/c5497d28ed9617a09deb964d6863161bef944f54), [`8002946`](https://github.com/prisma-idb/prisma-idb/commit/8002946a5c744528156003c0a8baa5c7fd7f7ec0), [`e3990c8`](https://github.com/prisma-idb/prisma-idb/commit/e3990c87ad3400f678d34f5273ef060ba0903b8e), [`404a816`](https://github.com/prisma-idb/prisma-idb/commit/404a8168729072d1de68ffe5593b39634961549d), [`b14c595`](https://github.com/prisma-idb/prisma-idb/commit/b14c595e8fed19dda4974c038993f047e8452818), [`142b1c8`](https://github.com/prisma-idb/prisma-idb/commit/142b1c898035f68bfe0b96cc41c7e630ef021f14), [`142b1c8`](https://github.com/prisma-idb/prisma-idb/commit/142b1c898035f68bfe0b96cc41c7e630ef021f14), [`142b1c8`](https://github.com/prisma-idb/prisma-idb/commit/142b1c898035f68bfe0b96cc41c7e630ef021f14), [`587cdff`](https://github.com/prisma-idb/prisma-idb/commit/587cdff582b6b4580d3bb1c072375266858e7185), [`66da188`](https://github.com/prisma-idb/prisma-idb/commit/66da18849081b7cb6ca5fb98b010d551eaf69d7a), [`ef8bf29`](https://github.com/prisma-idb/prisma-idb/commit/ef8bf29bfe1363ba83d6f4469967fc373a127c4b), [`469f227`](https://github.com/prisma-idb/prisma-idb/commit/469f2278eb357afaa2bf5f8a9243646f70a8b804), [`b4495c5`](https://github.com/prisma-idb/prisma-idb/commit/b4495c5285b83d8b116563c72246d9d05e3e513b), [`7efb344`](https://github.com/prisma-idb/prisma-idb/commit/7efb3447687f8bf3cda95225ceb4073432929921), [`24ce30b`](https://github.com/prisma-idb/prisma-idb/commit/24ce30b17656090d1233f83ee749ea2837290e6f), [`0b8bba2`](https://github.com/prisma-idb/prisma-idb/commit/0b8bba21b19826062fd2944a784cde07ec098112), [`05fb7d2`](https://github.com/prisma-idb/prisma-idb/commit/05fb7d2bf717c258fd847630ce2f002c0ea4a2d5), [`2807f86`](https://github.com/prisma-idb/prisma-idb/commit/2807f86a9bbb583f697b2baf49a77b9f655e4af6), [`5697d8c`](https://github.com/prisma-idb/prisma-idb/commit/5697d8cea94c49a2e782d3272c660c38e3e17b04), [`d5e1761`](https://github.com/prisma-idb/prisma-idb/commit/d5e176191e3d219451e981af380ce07ba3cb0d4a), [`34d8322`](https://github.com/prisma-idb/prisma-idb/commit/34d83229dfa7b2a909a92b2e4d8066f2930d7edf), [`c417c0c`](https://github.com/prisma-idb/prisma-idb/commit/c417c0c3bf1c248929a0a15047e0943b4bb7b673), [`2f3e771`](https://github.com/prisma-idb/prisma-idb/commit/2f3e771dbf46a78dddba28de6cb1e59b0090b69a), [`66bbd88`](https://github.com/prisma-idb/prisma-idb/commit/66bbd88ce9db12d0fa086ca78333ff33cf97a33b), [`1742b9c`](https://github.com/prisma-idb/prisma-idb/commit/1742b9c819b4512effa8f9e6f398e3422f1c78d4), [`ab4ab49`](https://github.com/prisma-idb/prisma-idb/commit/ab4ab493be00cd4c2b2fed93a4ce6737d32fd2e7), [`923dd11`](https://github.com/prisma-idb/prisma-idb/commit/923dd1186369d6711f2dc57cd796ced53bc4c59c), [`c27c2e6`](https://github.com/prisma-idb/prisma-idb/commit/c27c2e6da96ecd3daeaff87ad8fc35c4e9ce872a), [`c27c2e6`](https://github.com/prisma-idb/prisma-idb/commit/c27c2e6da96ecd3daeaff87ad8fc35c4e9ce872a), [`f50b91a`](https://github.com/prisma-idb/prisma-idb/commit/f50b91a5681688ba795951a6d2a412e0735b24a0), [`8574aa6`](https://github.com/prisma-idb/prisma-idb/commit/8574aa6896c1e2ba33fdb212d9dbfd1915cd50b5)]:
+  - @prisma-idb/sync-extension-idb@0.14.0
+  - @prisma-idb/target-idb@0.18.0
+  - @prisma-idb/sync-server@0.10.0
+
 ## 0.11.0
 
 ### Minor Changes
