@@ -59,7 +59,7 @@ The first argument lists root keys. `tx` is typed as the ORM client restricted t
 
 The callback may return a promise-like ORM query result directly, as in `db.transaction(["users"], (tx) => tx.users.all())`. This follows the upstream SQL transaction callback's `PromiseLike` result type. An `async` wrapper is optional.
 
-The caller lists models, not stores. The transaction also opens the stores those models need: related models for FK checks and `include`, the cascade graph for deletes (`collectDeleteStoreNames`), and the `onUpdate` cascade graph (`collectOnUpdateClosureStoreNames`). An operation that needs any other store fails with an error that names it.
+The caller lists models, not stores. The transaction also opens the stores those models need: related models for FK checks, `include` and nested writes, including the stores of the `onUpdate` actions a nested connect or disconnect runs on a child (`collectRelatedStoreNames`), the cascade graph for deletes (`collectDeleteStoreNames`), and the `onUpdate` action graph (`collectOnUpdateClosureStoreNames`). An operation that needs any other store fails with an error that names it.
 
 Sync tracking needs no extra code. The sync client builds the transaction on its sync executor, so the scope is the `SyncInterceptingTransactionScope`. It records an outbox event for each tracked write in the same transaction, and notifies `outboxwrite` listeners once after the commit. `SyncIdbClient.withTransaction()` runs on the raw runtime and records nothing.
 

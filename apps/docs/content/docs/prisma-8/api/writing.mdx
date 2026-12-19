@@ -235,6 +235,8 @@ Without them, deleting a user who still has todos fails:
 Cannot delete User 'user_1': child records exist on relation 'todos'. Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in Todo.
 ```
 
+The client applies the actions to every many-to-one foreign key, whether or not the parent declares the inverse relation. That includes a PSL one-to-one relation declared only on the side that holds the foreign key, and a back-relation removed with `@ignore`. In the example, the error shows `todos` if `User` declares that inverse relation. If only `Todo.user` is declared, the error shows `Todo.user`.
+
 Both actions default to `NoAction`, as in Postgres, so a synced app's client and server refuse the same changes. `NoAction` passes when an earlier action of the same write gave another row the values the children reference, for example a `SetDefault` that moves another row onto a key the update gave up. An update only triggers `onUpdate` when a referenced value actually changes.
 
 #### Order of actions
