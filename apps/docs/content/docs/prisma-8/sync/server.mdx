@@ -25,14 +25,22 @@ import { sqlGetKeyField } from "@prisma-idb/sync-server-sql";
 const syncServer = createSyncServer({ contract, clientContract, rootModel: "User", getKeyField: sqlGetKeyField });
 ```
 
-| Option           | Description                                                                                                           |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `contract`       | The server's full contract, including models excluded from the browser.                                               |
-| `clientContract` | The browser's contract. Only its models are synced.                                                                   |
-| `rootModel`      | The model that owns everything, usually `User`. The signed-in user's id is compared with its primary key.             |
-| `getKeyField`    | Finds a model's primary-key field. The default reads an IndexedDB contract. Pass `sqlGetKeyField` for a SQL contract. |
+| Option           | Description                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `contract`       | The server's full contract, including models excluded from the browser.                                                                    |
+| `clientContract` | The browser's contract. Only its models are synced.                                                                                        |
+| `rootModel`      | The model that owns everything, usually `User`. It must exist in both contracts. The signed-in user's id is compared with its primary key. |
+| `getKeyField`    | Finds a model's primary-key field. The default reads an IndexedDB contract. Pass `sqlGetKeyField` for a SQL contract.                      |
 
 Import each contract's `.json` and cast it to its generated `Contract` type. Id fields in the contract have branded types, so the raw JSON doesn't type-check without the cast.
+
+The contract types also check `rootModel` at compile time:
+
+- **Generated contract types.** `rootModel` must name a model present in both contracts. A misspelled name, or a model that exists only in the server contract, is a type error.
+- **Plain `Contract` types.** `rootModel` accepts any string, and `createSyncServer` checks it at startup.
+- **Returned server.** `SyncServer<TClientContract>` keeps the client contract type, so code that receives the server can infer the client model names.
+
+`@prisma-idb/sync-server` exports the helper types `SyncModelName`, `SyncFieldName`, `SyncRootModelName` and `SyncModelsOf`, which give the model and field names of a contract type.
 
 `createSyncServer` throws at startup if the ownership relations form a cycle, or a synced model has no path to `rootModel` through relations that own a foreign key. A many-to-one relation always owns its foreign key. A one-to-one relation owns it on the side whose table declares the foreign key, such as `UserProfile.user` with `userId String @unique`.
 

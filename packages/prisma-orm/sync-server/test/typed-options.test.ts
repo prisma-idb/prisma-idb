@@ -92,5 +92,11 @@ describe("typed createSyncServer options", () => {
     });
     expect(syncServer.rootModel).toBe("User");
     expect(Object.getOwnPropertySymbols(syncServer)).toEqual([]);
+
+    // A copy has no declared SyncServer type to read the type argument from,
+    // so this needs the structural client contract property.
+    const copy = { ...syncServer };
+    expect(copy.rootModel).toBe("User");
+    expectTypeOf<ClientOf<typeof copy>>().toEqualTypeOf<ClientContract>();
   });
 });
