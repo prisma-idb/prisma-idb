@@ -37,6 +37,8 @@ for (const { check } of checks) {
 }
 ```
 
+With generated contract types, `rootModel` must name a model in both contracts, or the call doesn't compile. Plain `Contract` types accept any string, and `createSyncServer` checks it at startup.
+
 3. Run the returned checks in your adapter before writing the record and changelog entry. Use one transaction for all three operations.
 
 The ownership graph follows many-to-one relations and SQL one-to-one relations from the side that declares the foreign key.
@@ -106,11 +108,11 @@ Other families can extend the exported `defaultValidationCodecs` with a `codecLo
 
 ## Entry points
 
-| Import                             | Contains                                                                                                                                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@prisma-idb/sync-server`          | `createSyncServer`, with `validatePush`, `buildPullQueries` and `projectRecord`. Also `buildOwnershipDag`, `resolveAuthorizationPaths`, `resolveParentReferenceChecks` and `defaultGetKeyField`. |
-| `@prisma-idb/sync-server/postgres` | `defineConfig`: a Postgres config that reads the shared schema, removes the `idb` attributes and adds the `Changelog` model.                                                                     |
-| `@prisma-idb/sync-server/schema`   | `sqlContractWithSync` for custom schema configuration, and the text transforms `prepareSqlSchemaWithSync` and `injectChangelogModelSql`.                                                         |
+| Import                             | Contains                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@prisma-idb/sync-server`          | `createSyncServer`, with `validatePush`, `buildPullQueries` and `projectRecord`. Also `buildOwnershipDag`, `resolveAuthorizationPaths`, `resolveParentReferenceChecks` and `defaultGetKeyField`. The types `SyncModelName`, `SyncFieldName`, `SyncRootModelName` and `SyncModelsOf` give a contract type's model and field names. |
+| `@prisma-idb/sync-server/postgres` | `defineConfig`: a Postgres config that reads the shared schema, removes the `idb` attributes and adds the `Changelog` model.                                                                                                                                                                                                      |
+| `@prisma-idb/sync-server/schema`   | `sqlContractWithSync` for custom schema configuration, and the text transforms `prepareSqlSchemaWithSync` and `injectChangelogModelSql`.                                                                                                                                                                                          |
 
 The schema helpers can build contracts for custom adapters. The bundled SQL sync adapter requires PostgreSQL.
 

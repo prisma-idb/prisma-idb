@@ -1,4 +1,5 @@
 export type { OwnershipDag, SyncServerContract } from "../core/ownership-dag";
+export type { SyncFieldName, SyncModelName, SyncModelsOf, SyncRootModelName } from "../core/contract-names";
 export { buildOwnershipDag } from "../core/ownership-dag";
 
 export type { ParentReferenceCheck } from "../core/authorization-paths";
