@@ -12,12 +12,19 @@ type ServerContract = Contract;
 type ServerDomain = ServerContract["domain"];
 type ServerNamespace = ServerDomain["namespaces"]["public"];
 
-/** A minimal client projection for these tests: the fixture contract without Changelog and PrivateNote. */
+type ServerBoard = ServerNamespace["models"]["Board"];
+
+/**
+ * A minimal client projection for these tests: the fixture contract without
+ * Changelog and PrivateNote, and with Board's server-only `ownerId` field removed.
+ */
 type ClientContract = Omit<ServerContract, "domain"> & {
   readonly domain: Omit<ServerDomain, "namespaces"> & {
     readonly namespaces: {
       readonly public: Omit<ServerNamespace, "models"> & {
-        readonly models: Omit<ServerNamespace["models"], "Changelog" | "PrivateNote">;
+        readonly models: Omit<ServerNamespace["models"], "Changelog" | "PrivateNote" | "Board"> & {
+          readonly Board: Omit<ServerBoard, "fields"> & { readonly fields: Omit<ServerBoard["fields"], "ownerId"> };
+        };
       };
     };
   };
@@ -54,6 +61,9 @@ function typeOnlyCalls(): void {
 
   // @ts-expect-error "titel" is not a field of Board.
   createSqlSync({ ...base, rootModel: "User", writePolicies: { Board: { ...policy, writableFields: ["titel"] } } });
+
+  // @ts-expect-error ownerId is a Board field only in the server contract.
+  createSqlSync({ ...base, rootModel: "User", writePolicies: { Board: { ...policy, writableFields: ["ownerId"] } } });
 
   // @ts-expect-error Changelog exists only in the server contract, and clients never write it.
   createSqlSync({ ...base, rootModel: "User", writePolicies: { Changelog: { operations: [], writableFields: [] } } });
@@ -101,9 +111,16 @@ function typeOnlyCalls(): void {
     // @ts-expect-error PrivateNote is not in the sync server's client contract.
     writePolicies: { PrivateNote: privateNotePolicy },
   });
+  createSqlSyncAdapter({
+    contract: server,
+    syncServer: typedSyncServer,
+    // @ts-expect-error ownerId is not a Board field in the sync server's client contract.
+    writePolicies: { Board: { ...policy, writableFields: ["ownerId"] } },
+  });
 
   // Without a sync server, policy names come from the server contract.
   createSqlSyncAdapter({ contract: server, writePolicies: { PrivateNote: privateNotePolicy } });
+  createSqlSyncAdapter({ contract: server, writePolicies: { Board: { ...policy, writableFields: ["ownerId"] } } });
   // @ts-expect-error "Boards" is not a model in the server contract.
   createSqlSyncAdapter({ contract: server, writePolicies: { Boards: policy } });
 
@@ -118,9 +135,7 @@ describe("typed sync-server-sql options", () => {
     expectTypeOf<keyof ModelWritePolicies<ClientContract>>().toEqualTypeOf<
       Exclude<keyof ServerNamespace["models"], "Changelog" | "PrivateNote">
     >();
-    expectTypeOf<NonNullable<ModelWritePolicies<ClientContract>["Board"]>>().toEqualTypeOf<
-      ModelWritePolicy<"id" | "ownerId">
-    >();
+    expectTypeOf<NonNullable<ModelWritePolicies<ClientContract>["Board"]>>().toEqualTypeOf<ModelWritePolicy<"id">>();
     expectTypeOf<ModelWritePolicies>().toEqualTypeOf<Readonly<Record<string, ModelWritePolicy | undefined>>>();
   });
 });
