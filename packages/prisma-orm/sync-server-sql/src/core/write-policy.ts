@@ -1,15 +1,23 @@
+import type { SyncFieldName, SyncModelName, SyncServerContract } from "@prisma-idb/sync-server";
 import type { SqlPushEvent } from "./push";
 
 /** Limits client writes to a model's listed operations and fields. */
-export interface ModelWritePolicy {
+export interface ModelWritePolicy<TField extends string = string> {
   /** Permitted sync operations. An empty list forbids all writes. */
   readonly operations: readonly ("create" | "update" | "delete")[];
   /** Create payload fields and update patch fields. Delete keys are not writes. */
-  readonly writableFields: readonly string[];
+  readonly writableFields: readonly TField[];
 }
 
-/** Policies keyed by contract model name. Omitted models retain ordinary write access. */
-export type ModelWritePolicies = Readonly<Record<string, ModelWritePolicy | undefined>>;
+/**
+ * Policies keyed by client-contract model name, because writes come from
+ * clients. Each policy lists fields of its model in the client contract.
+ * Omitted models retain ordinary write access. An untyped contract accepts
+ * any model and field name.
+ */
+export type ModelWritePolicies<TClientContract extends SyncServerContract = SyncServerContract> = Readonly<{
+  [M in SyncModelName<TClientContract>]?: ModelWritePolicy<SyncFieldName<TClientContract, M>> | undefined;
+}>;
 
 /** Recognizes a field map without treating null or arrays as records. */
 function isRecord(value: unknown): value is Record<string, unknown> {

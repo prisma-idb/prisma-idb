@@ -11,17 +11,21 @@ import type { SqlSyncAdapter } from "./create-adapter";
 export type SqlSyncResolver<T> = T | ((request: Request) => T | Promise<T>);
 
 /** Creates SQL sync endpoints with the default SQL key resolver and batch limits. */
-export interface CreateSqlSyncOptions extends Pick<
-  CreateSyncServerOptions,
-  "contract" | "clientContract" | "rootModel"
-> {
+export interface CreateSqlSyncOptions<
+  TContract extends SyncServerContract = SyncServerContract,
+  TClientContract extends SyncServerContract = SyncServerContract,
+> extends Pick<CreateSyncServerOptions<TContract, TClientContract>, "contract" | "clientContract" | "rootModel"> {
   readonly db: SqlSyncResolver<object>;
   /** Resolve from the authenticated session, never from the request body or URL. */
   readonly scopeKey: SqlSyncResolver<string>;
   readonly maxBatchSize?: number;
   readonly pullLimit?: number;
-  /** Per-model client operation and field allowlists, checked before any batch writes. */
-  readonly writePolicies?: ModelWritePolicies;
+  /**
+   * Per-model client operation and field allowlists, checked before any batch
+   * writes. Keyed by client-contract model name, with that model's
+   * client-contract field names.
+   */
+  readonly writePolicies?: NoInfer<ModelWritePolicies<TClientContract>>;
 }
 
 /** Fetch-compatible endpoints. In Hono, pass `c.req.raw` as the request. */
@@ -147,7 +151,10 @@ async function handlePull(
  * Resolvers must authenticate requests and reject unauthenticated callers.
  * Unexpected errors reject so the application's error middleware can handle them.
  */
-export function createSqlSync(options: CreateSqlSyncOptions): SqlSync {
+export function createSqlSync<
+  TContract extends SyncServerContract = SyncServerContract,
+  TClientContract extends SyncServerContract = SyncServerContract,
+>(options: CreateSqlSyncOptions<TContract, TClientContract>): SqlSync {
   const syncServer = createSyncServer({
     contract: options.contract,
     clientContract: options.clientContract,

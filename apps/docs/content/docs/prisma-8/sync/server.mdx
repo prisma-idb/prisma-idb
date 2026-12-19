@@ -120,7 +120,14 @@ The second step matters because ownership can change after a push. Say Alice cre
 
 Returned pull and rejected-push records contain only top-level fields from the client contract. Authorization uses the full server row before projection, so server-only ownership foreign keys still work. Projection happens before wire encoding.
 
-`createSqlSyncAdapter({ contract, syncServer, getKeyField?, contractCheck? })` from `@prisma-idb/sync-server-sql` binds the server contract and ownership graph once at startup. `getKeyField` defaults to `sqlGetKeyField`. `applyPush`, `pull` and `resolvePullRecord` require `syncServer`. The other methods work without it. The package also exports `sqlGetKeyField`, `DEFAULT_MAX_PUSH_BATCH_SIZE` (1000) and `DEFAULT_PULL_LIMIT` (50), plus the adapter's option, input and result types.
+`createSqlSyncAdapter({ contract, syncServer?, getKeyField?, contractCheck?, writePolicies? })` from `@prisma-idb/sync-server-sql` binds the server contract and ownership graph once at startup. It takes these options besides `contract`:
+
+- **`syncServer`**: required by `applyPush`, `pull` and `resolvePullRecord`. The other methods work without it.
+- **`getKeyField`**: defaults to `sqlGetKeyField`.
+- **`contractCheck`**: whether `applyPush` and `pull` require the client's storage hash to match. Defaults to `"required"`.
+- **`writePolicies`**: uses model and field names from the client contract of `syncServer`, or from `contract` when there is no `syncServer`. See [Write policies](#write-policies).
+
+The package also exports `sqlGetKeyField`, `DEFAULT_MAX_PUSH_BATCH_SIZE` (1000) and `DEFAULT_PULL_LIMIT` (50), plus the adapter's option, input and result types.
 
 | Member                                                                   | Result                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -160,6 +167,8 @@ These are sync adapter restrictions. Prisma schemas can otherwise reference [non
 
 `createSqlSync({ contract, clientContract, rootModel, db, scopeKey, maxBatchSize?, pullLimit?, writePolicies? })` creates the server and SQL adapter with SQL key resolution and default batch limits. It returns `push(request)` and `pull(request)`. Both return a standard `Response`.
 
+With emitted contract types, `rootModel` must name a model in both contracts, so any other name is a type error. `writePolicies` uses client-contract model and field names; [Write policies](#write-policies) explains which names TypeScript checks.
+
 `db` and `scopeKey` accept a value or a resolver `(request: Request) => value | Promise<value>`. Resolve the scope from the authenticated session. Reject unauthenticated requests in the resolver or middleware. The scope resolver runs before the database resolver. Neither route reads the scope from the body or URL.
 
 Push reads `{ storageHash, events }` from JSON. Pull reads `storageHash` and the exclusive cursor `since` from the query string. A different hash returns HTTP 409 with `{ ok: false, reason: "contract-mismatch", expected }` before any database operation. Missing or malformed request fields return HTTP 400. An absent or empty `since` starts from the beginning.
@@ -186,19 +195,36 @@ app.get("/api/sync/pull", (c) => handlers.pull(c.req.raw));
 
 ### Write policies
 
-`createSqlSync` and `createSqlSyncAdapter` accept `writePolicies`, keyed by contract model name:
+`createSqlSync` and `createSqlSyncAdapter` accept `writePolicies`. Clients send the writes, so policies use client-contract names:
+
+- Each key is a model in the client contract. For `createSqlSyncAdapter`, that is the client contract of `syncServer`, or `contract` when there is no `syncServer`.
+- Each `writableFields` entry is a field of that model in the client contract.
 
 ```ts
 writePolicies: {
   User: {
     operations: ["update"],
-    writableFields: ["name", "image", "autoUpdate"],
+    writableFields: ["name"],
   },
 }
 ```
 
-This example allows User profile updates. It forbids User creation, deletion, and writes to other fields, including future fields.
-Adapter construction throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+This example allows updates to a user's name. It forbids User creation, deletion, and writes to other fields, including future fields.
+
+With emitted contract types, TypeScript checks policy names. How much it checks depends on where you write the policies:
+
+- **Inline object.** A misspelled model or field is a type error. In `createSqlSync`, and in `createSqlSyncAdapter` when you pass a typed client `syncServer`, a model that exists only on the server is also a type error. Without `syncServer`, the adapter checks names against the server contract, so a server-only model compiles.
+- **Separate variable.** TypeScript checks extra keys only on an inline object. Declare the variable with `satisfies ModelWritePolicies<typeof clientContract>` to get the same checks. A policy annotated as plain `ModelWritePolicy` has `string` fields and doesn't compile against a typed contract.
+- **Untyped contracts.** Contracts typed as the plain `SyncServerContract` accept any string. Adapter construction still throws if a policy names a model absent from the server contract, or lists a `writableFields` entry that is not a field of its model.
+
+```ts
+import type { ModelWritePolicies } from "@prisma-idb/sync-server-sql";
+
+const writePolicies = {
+  User: { operations: ["update"], writableFields: ["name"] },
+} satisfies ModelWritePolicies<typeof clientContract>;
+```
+
 Models without a policy retain ordinary write access, subject to ownership and contract validation.
 Both allowlists are required for each configured model. An empty `operations` list forbids all writes.
 
