@@ -312,7 +312,7 @@ The browser implementation has three main seams. `sync-executor.ts` appends outb
 
 `sync-server-sql` exports `createSqlSyncAdapter({ contract, syncServer, writePolicies })`. Its `applyPush` and `pull` methods own route orchestration. It has no free-standing push, pull or authorization functions: the adapter is the only way in. `sqlGetKeyField` finds a primary key in a SQL contract.
 
-Write policies are keyed by client-contract model and field names, because clients send the writes. `SyncServer` carries its client contract type, so the adapter takes those names from `syncServer`. Without `syncServer`, it uses the names in `contract`. `createSqlSync` passes both contracts through, so its `rootModel` and `writePolicies` are checked the same way. Untyped contracts accept any name, and the adapter still checks policy models against the server contract at startup.
+Write policies are keyed by client-contract model and field names, because clients send the writes. `SyncServer` carries its client contract type, so the adapter takes those names from `syncServer`. Without `syncServer`, it uses the names in `contract`. `createSqlSync` passes both contracts through, so its `rootModel` and `writePolicies` are checked the same way. Untyped contracts accept any name, and the adapter still checks policy models and `writableFields` against the server contract at startup.
 
 | Module in `sync-server-sql/src/core/`                 | Responsibility                                                                                       |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

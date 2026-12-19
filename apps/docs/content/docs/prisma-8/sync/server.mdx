@@ -120,7 +120,7 @@ The second step matters because ownership can change after a push. Say Alice cre
 
 Returned pull and rejected-push records contain only top-level fields from the client contract. Authorization uses the full server row before projection, so server-only ownership foreign keys still work. Projection happens before wire encoding.
 
-`createSqlSyncAdapter({ contract, syncServer, getKeyField?, contractCheck?, writePolicies? })` from `@prisma-idb/sync-server-sql` binds the server contract and ownership graph once at startup. It takes these options besides `contract`:
+`createSqlSyncAdapter({ contract, syncServer?, getKeyField?, contractCheck?, writePolicies? })` from `@prisma-idb/sync-server-sql` binds the server contract and ownership graph once at startup. It takes these options besides `contract`:
 
 - **`syncServer`**: required by `applyPush`, `pull` and `resolvePullRecord`. The other methods work without it.
 - **`getKeyField`**: defaults to `sqlGetKeyField`.
