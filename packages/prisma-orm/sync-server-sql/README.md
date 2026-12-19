@@ -45,7 +45,7 @@ The lower-level `adapter.applyPush` and `adapter.pull` remain available for cust
 
 ## Protect server-owned fields
 
-Pass `writePolicies` to `createSqlSync` or `createSqlSyncAdapter`. Use contract model and field names.
+Pass `writePolicies` to `createSqlSync` or `createSqlSyncAdapter`. Clients send the writes, so key each policy by a client-contract model name and list that model's client-contract fields. `createSqlSyncAdapter` reads the client contract from `syncServer`, or uses `contract` when there is no `syncServer`.
 
 ```ts
 const handlers = createSqlSync({
@@ -61,7 +61,9 @@ const handlers = createSqlSync({
 ```
 
 This policy permits profile updates and rejects User creates, deletes, and updates to any other field, including future fields.
-Adapter construction throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+
+With emitted contract types, a misspelled `rootModel`, policy model or field is a type error, and so is a model that exists only on the server. Contracts typed as the plain `SyncServerContract` accept any string. For those, adapter construction still throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+
 Models without a policy keep their ordinary write behavior. Ownership and contract validation still apply.
 For each configured model, both allowlists are required. An empty `operations` list forbids all writes.
 

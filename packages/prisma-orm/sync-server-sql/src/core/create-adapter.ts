@@ -17,8 +17,11 @@ import type { ModelWritePolicies } from "./write-policy";
 import { violatesWritePolicy } from "./write-policy";
 
 /** Binds SQL execution to its contract, ownership server, and contract-check policy. */
-export interface CreateSqlSyncAdapterOptions {
-  readonly contract: SyncServerContract;
+export interface CreateSqlSyncAdapterOptions<
+  TContract extends SyncServerContract = SyncServerContract,
+  TClientContract extends SyncServerContract = TContract,
+> {
+  readonly contract: TContract;
   /** @default sqlGetKeyField */
   readonly getKeyField?: GetKeyField;
   /**
@@ -26,7 +29,7 @@ export interface CreateSqlSyncAdapterOptions {
    * `applyPush`, `pull` and `resolvePullRecord` methods, which authorize
    * records and project returned rows to client-contract fields.
    */
-  readonly syncServer?: SyncServer;
+  readonly syncServer?: SyncServer<TClientContract>;
   /**
    * Whether `applyPush` and `pull` require the client's storage hash
    * to match the server's (ADR 015). Pass `"off"` only if your deploys already
@@ -34,8 +37,12 @@ export interface CreateSqlSyncAdapterOptions {
    * @default "required"
    */
   readonly contractCheck?: ContractCheck;
-  /** Rejects a whole push batch if any event violates its model's policy. */
-  readonly writePolicies?: ModelWritePolicies;
+  /**
+   * Rejects a whole push batch if any event violates its model's policy.
+   * Model and field names come from the client contract of `syncServer`, or
+   * from `contract` when there is no `syncServer`.
+   */
+  readonly writePolicies?: NoInfer<ModelWritePolicies<TClientContract>>;
 }
 
 /** SQL push and pull operations bound to one contract and ownership configuration. */
@@ -79,14 +86,14 @@ export interface SqlSyncAdapter {
  * shape `createSyncServer` (`@prisma-idb/sync-server`) already uses —
  * built once per app, not per request.
  */
-export function createSqlSyncAdapter(options: CreateSqlSyncAdapterOptions): SqlSyncAdapter {
-  const {
-    contract,
-    getKeyField = sqlGetKeyField,
-    syncServer,
-    contractCheck = "required",
-    writePolicies = {},
-  } = options;
+export function createSqlSyncAdapter<
+  TContract extends SyncServerContract = SyncServerContract,
+  TClientContract extends SyncServerContract = TContract,
+>(options: CreateSqlSyncAdapterOptions<TContract, TClientContract>): SqlSyncAdapter {
+  const { contract, getKeyField = sqlGetKeyField, contractCheck = "required" } = options;
+  // The runtime works on model and field names as plain strings.
+  const syncServer: SyncServer | undefined = options.syncServer;
+  const writePolicies: ModelWritePolicies = options.writePolicies ?? {};
   // Model access assumes PostgreSQL's `public` schema and its codecs. Other SQL targets
   // are refused here rather than failing later, on the first push or pull.
   if (contract.target !== "postgres") {

@@ -1,0 +1,104 @@
+import { describe, expect, expectTypeOf, it } from "vitest";
+import type { SyncServer, SyncServerContract } from "@prisma-idb/sync-server";
+import { createSqlSync, createSqlSyncAdapter } from "../src/exports/index";
+import type { ModelWritePolicies, ModelWritePolicy } from "../src/exports/index";
+import type { Contract } from "./fixtures/schema.generated.d";
+
+// These tests are checked by `tsc` through `pnpm check`. Vitest does not
+// type-check, so each bad call carries a `@ts-expect-error` directive that
+// fails the check if the call starts to compile.
+
+type ServerContract = Contract;
+type ServerDomain = ServerContract["domain"];
+type ServerNamespace = ServerDomain["namespaces"]["public"];
+
+/** The fixture contract without its server-only models, as `testClientContract` projects it. */
+type ClientContract = Omit<ServerContract, "domain"> & {
+  readonly domain: Omit<ServerDomain, "namespaces"> & {
+    readonly namespaces: {
+      readonly public: Omit<ServerNamespace, "models"> & {
+        readonly models: Omit<ServerNamespace["models"], "Changelog" | "PrivateNote">;
+      };
+    };
+  };
+};
+
+declare const server: ServerContract;
+declare const client: ClientContract;
+declare const plain: SyncServerContract;
+declare const typedSyncServer: SyncServer<ClientContract>;
+declare const db: object;
+
+const policy = { operations: ["update"], writableFields: ["name"] } as const;
+
+// Never called: createSqlSync needs a database, and these calls exist only for the type checker.
+function typeOnlyCalls(): void {
+  const base = { contract: server, clientContract: client, db, scopeKey: "u1" } as const;
+
+  createSqlSync({
+    ...base,
+    rootModel: "User",
+    writePolicies: { User: policy, Board: { ...policy, writableFields: [] } },
+  });
+
+  // @ts-expect-error "Usr" is not a model in either contract.
+  createSqlSync({ ...base, rootModel: "Usr" });
+
+  // @ts-expect-error PrivateNote exists only in the server contract.
+  createSqlSync({ ...base, rootModel: "PrivateNote" });
+
+  // @ts-expect-error "Boards" is not a client model.
+  createSqlSync({ ...base, rootModel: "User", writePolicies: { Boards: policy } });
+
+  // @ts-expect-error "titel" is not a field of Board.
+  createSqlSync({ ...base, rootModel: "User", writePolicies: { Board: { ...policy, writableFields: ["titel"] } } });
+
+  // @ts-expect-error Changelog exists only in the server contract, and clients never write it.
+  createSqlSync({ ...base, rootModel: "User", writePolicies: { Changelog: { operations: [], writableFields: [] } } });
+
+  // Untyped contracts accept any name; the adapter checks policy models at startup.
+  createSqlSync({
+    contract: plain,
+    clientContract: plain,
+    db,
+    scopeKey: "u1",
+    rootModel: "Anything",
+    writePolicies: { Anything: { operations: ["create"], writableFields: ["anyField"] } },
+  });
+
+  // With a typed sync server, policy names come from its client contract.
+  createSqlSyncAdapter({ contract: server, syncServer: typedSyncServer, writePolicies: { User: policy } });
+  // @ts-expect-error "Boards" is not a model in the sync server's client contract.
+  createSqlSyncAdapter({ contract: server, syncServer: typedSyncServer, writePolicies: { Boards: policy } });
+  createSqlSyncAdapter({
+    contract: server,
+    syncServer: typedSyncServer,
+    // @ts-expect-error "titel" is not a field of Board.
+    writePolicies: { Board: { ...policy, writableFields: ["titel"] } },
+  });
+  // @ts-expect-error PrivateNote is not in the sync server's client contract.
+  createSqlSyncAdapter({ contract: server, syncServer: typedSyncServer, writePolicies: { PrivateNote: policy } });
+
+  // Without a sync server, policy names come from the server contract.
+  createSqlSyncAdapter({ contract: server, writePolicies: { PrivateNote: { ...policy, writableFields: ["title"] } } });
+  // @ts-expect-error "Boards" is not a model in the server contract.
+  createSqlSyncAdapter({ contract: server, writePolicies: { Boards: policy } });
+
+  createSqlSyncAdapter({ contract: plain, writePolicies: { Anything: { operations: [], writableFields: ["x"] } } });
+}
+
+describe("typed sync-server-sql options", () => {
+  it("derives policy keys and fields from the client contract type", () => {
+    expectTypeOf<keyof ModelWritePolicies<ClientContract>>().toEqualTypeOf<
+      Exclude<keyof ServerNamespace["models"], "Changelog" | "PrivateNote">
+    >();
+    expectTypeOf<NonNullable<ModelWritePolicies<ClientContract>["Board"]>>().toEqualTypeOf<
+      ModelWritePolicy<"id" | "ownerId">
+    >();
+    expectTypeOf<ModelWritePolicies>().toEqualTypeOf<Readonly<Record<string, ModelWritePolicy | undefined>>>();
+  });
+
+  it("keeps the type-only calls out of the runtime suite", () => {
+    expect(typeOnlyCalls).toBeTypeOf("function");
+  });
+});

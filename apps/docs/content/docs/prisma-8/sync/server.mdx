@@ -160,6 +160,8 @@ These are sync adapter restrictions. Prisma schemas can otherwise reference [non
 
 `createSqlSync({ contract, clientContract, rootModel, db, scopeKey, maxBatchSize?, pullLimit?, writePolicies? })` creates the server and SQL adapter with SQL key resolution and default batch limits. It returns `push(request)` and `pull(request)`. Both return a standard `Response`.
 
+With emitted contract types, `rootModel` must name a model in both contracts, and `writePolicies` must use client-contract model and field names. Any other name is a type error. See [Write policies](#write-policies).
+
 `db` and `scopeKey` accept a value or a resolver `(request: Request) => value | Promise<value>`. Resolve the scope from the authenticated session. Reject unauthenticated requests in the resolver or middleware. The scope resolver runs before the database resolver. Neither route reads the scope from the body or URL.
 
 Push reads `{ storageHash, events }` from JSON. Pull reads `storageHash` and the exclusive cursor `since` from the query string. A different hash returns HTTP 409 with `{ ok: false, reason: "contract-mismatch", expected }` before any database operation. Missing or malformed request fields return HTTP 400. An absent or empty `since` starts from the beginning.
@@ -186,7 +188,10 @@ app.get("/api/sync/pull", (c) => handlers.pull(c.req.raw));
 
 ### Write policies
 
-`createSqlSync` and `createSqlSyncAdapter` accept `writePolicies`, keyed by contract model name:
+`createSqlSync` and `createSqlSyncAdapter` accept `writePolicies`. Clients send the writes, so policies use client-contract names:
+
+- Each key is a model in the client contract. For `createSqlSyncAdapter`, that is the client contract of `syncServer`, or `contract` when there is no `syncServer`.
+- Each `writableFields` entry is a field of that model in the client contract.
 
 ```ts
 writePolicies: {
@@ -198,7 +203,9 @@ writePolicies: {
 ```
 
 This example allows User profile updates. It forbids User creation, deletion, and writes to other fields, including future fields.
-Adapter construction throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+
+With emitted contract types, a misspelled policy model or field, or a model that exists only on the server, is a type error. Contracts typed as the plain `SyncServerContract` accept any string. For those, adapter construction still throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+
 Models without a policy retain ordinary write access, subject to ownership and contract validation.
 Both allowlists are required for each configured model. An empty `operations` list forbids all writes.
 
