@@ -1,11 +1,3 @@
----
-description: "Legacy generator (packages/generator): code-block-writer patterns, regeneration, generator config."
-paths: "packages/generator/**, tests/schema-gen/**, tests/schemas/**"
-globs: "packages/generator/**, tests/schema-gen/**, tests/schemas/**"
-alwaysApply: false
-applyTo: "packages/generator/**,tests/schema-gen/**,tests/schemas/**"
----
-
 # Legacy generator
 
 `@prisma-idb/idb-client-generator` reads Prisma's DMMF and writes a typed IndexedDB client. It is stable and published; prefer fixes over new surface.

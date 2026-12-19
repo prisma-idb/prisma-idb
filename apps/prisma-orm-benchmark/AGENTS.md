@@ -1,0 +1,1 @@
+../../packages/prisma-orm/AGENTS.md

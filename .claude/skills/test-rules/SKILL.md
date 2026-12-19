@@ -1,14 +1,11 @@
 ---
-description: "Writing and reviewing tests: when a test is worth adding, which level, and how to keep it robust."
-paths: "**/*.test.ts, **/*.test-d.ts, **/*.spec.ts, **/test/**, **/tests/**"
-globs: "**/*.test.ts, **/*.test-d.ts, **/*.spec.ts, **/test/**, **/tests/**"
-alwaysApply: false
-applyTo: "**/*.test.ts,**/*.test-d.ts,**/*.spec.ts,**/test/**,**/tests/**"
+name: test-rules
+description: Rules for writing and editing test files anywhere in the repo. Load before you create or change a test.
 ---
 
 # Tests
 
-Before adding or reviewing a test, use the `testing` skill ([SKILL.md](../skills/testing/SKILL.md)). The short version:
+Before adding or reviewing a test, use the `testing` skill ([SKILL.md](../testing/SKILL.md)). The short version:
 
 - Name the realistic regression the test catches. If you can't, don't write it.
 - Extend an existing test before adding a new one. Zero new tests is a valid outcome when you say why.

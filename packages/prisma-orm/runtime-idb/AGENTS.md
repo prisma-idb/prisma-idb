@@ -1,11 +1,3 @@
----
-description: "IndexedDB runtime code: transaction lifetime, no stray await, what every write path must check, browser-safe APIs."
-paths: "packages/prisma-orm/{driver-idb,runtime-idb,client-idb,adapter-idb,sync-extension-idb}/src/**"
-globs: "packages/prisma-orm/driver-idb/src/**, packages/prisma-orm/runtime-idb/src/**, packages/prisma-orm/client-idb/src/**, packages/prisma-orm/adapter-idb/src/**, packages/prisma-orm/sync-extension-idb/src/**"
-alwaysApply: false
-applyTo: "packages/prisma-orm/driver-idb/src/**,packages/prisma-orm/runtime-idb/src/**,packages/prisma-orm/client-idb/src/**,packages/prisma-orm/adapter-idb/src/**,packages/prisma-orm/sync-extension-idb/src/**"
----
-
 # IndexedDB runtime code
 
 ## Transactions commit when you stop using them

@@ -1,17 +1,9 @@
----
-description: "Prisma 8 packages: architecture, package boundaries, upstream parity and build order."
-paths: "packages/prisma-orm/**, apps/prisma-orm-*/**, tests/prisma-idb-cli/**"
-globs: "packages/prisma-orm/**, apps/prisma-orm-*/**, tests/prisma-idb-cli/**"
-alwaysApply: false
-applyTo: "packages/prisma-orm/**,apps/prisma-orm-*/**,tests/prisma-idb-cli/**"
----
-
 # Prisma 8 packages
 
 ## Know the design before changing it
 
-- [ARCHITECTURE.md](../../packages/prisma-orm/docs/ARCHITECTURE.md) explains the two planes, how a query runs, query planning, and how a schema change reaches the browser. Read the section for the area you change.
-- Check the [ADR index](../../packages/prisma-orm/docs/adrs/INDEX.md) for decisions in your area. Don't contradict an accepted ADR without asking. A new cross-cutting decision needs a new ADR (`write-adr` skill).
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the two planes, how a query runs, query planning, and how a schema change reaches the browser. Read the section for the area you change.
+- Check the [ADR index](docs/adrs/INDEX.md) for decisions in your area. Don't contradict an accepted ADR without asking. A new cross-cutting decision needs a new ADR (`write-adr` skill).
 - When a change alters a documented shape (contract, public type, CLI output, sync payload), update ARCHITECTURE.md, the package README and the docs site in the same change.
 
 ## Planes and boundaries

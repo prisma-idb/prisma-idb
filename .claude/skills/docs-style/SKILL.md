@@ -1,9 +1,6 @@
 ---
-description: "Writing style for Markdown, MDX docs, READMEs and ADRs; docs site navigation."
-paths: "**/*.md, **/*.mdx"
-globs: "**/*.md, **/*.mdx"
-alwaysApply: false
-applyTo: "**/*.md,**/*.mdx"
+name: docs-style
+description: Writing style for Markdown, MDX docs, changesets, comments and error messages. Load before you write or edit any of them.
 ---
 
 # Writing docs
@@ -21,7 +18,7 @@ Diátaxis names four kinds of documentation. Each answers a different reader nee
 | Reference   | Look up a fact while working     | A neutral description that mirrors the product's structure | Instruction, opinion, history         |
 | Explanation | Understand why it works this way | Context, reasons and alternatives, with a bounded scope    | Steps and exhaustive technical detail |
 
-In this repository, API pages under `apps/docs/content/docs/prisma-8/api` are mostly reference, and [ARCHITECTURE.md](../../packages/prisma-orm/docs/ARCHITECTURE.md) and the ADRs are explanation. A changeset is a short release note: reference for the people who upgrade.
+In this repository, API pages under `apps/docs/content/docs/prisma-8/api` are mostly reference, and [ARCHITECTURE.md](../../../packages/prisma-orm/docs/ARCHITECTURE.md) and the ADRs are explanation. A changeset is a short release note: reference for the people who upgrade.
 
 ## Shape the text
 
