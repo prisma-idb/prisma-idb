@@ -46,13 +46,14 @@
                 }
               },
               "storage": {
-                "keyPath": "id",
-                "relations": {
-                  "user": {
+                "foreignKeys": [
+                  {
                     "onDelete": "setNull",
-                    "onUpdate": "cascade"
+                    "onUpdate": "cascade",
+                    "relation": "user"
                   }
-                },
+                ],
+                "keyPath": "id",
                 "storeName": "profile"
               }
             },

@@ -31,7 +31,7 @@ const contract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "cascade" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
@@ -39,7 +39,7 @@ const contract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
       relations: {
-        author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } },
+        author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] }, onDelete: "cascade" },
       },
     },
     Tag: {

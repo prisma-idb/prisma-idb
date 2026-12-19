@@ -78,12 +78,13 @@
               }
             },
             "storage": {
-              "keyPath": "id",
-              "relations": {
-                "user": {
-                  "onDelete": "cascade"
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "user"
                 }
-              },
+              ],
+              "keyPath": "id",
               "storeName": "board"
             }
           },
@@ -147,12 +148,13 @@
               }
             },
             "storage": {
-              "keyPath": "id",
-              "relations": {
-                "board": {
-                  "onDelete": "cascade"
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "board"
                 }
-              },
+              ],
+              "keyPath": "id",
               "storeName": "todo"
             }
           },

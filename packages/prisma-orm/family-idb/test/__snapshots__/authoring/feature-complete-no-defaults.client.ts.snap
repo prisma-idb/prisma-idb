@@ -68,12 +68,13 @@
                 }
               },
               "storage": {
-                "keyPath": "id",
-                "relations": {
-                  "author": {
-                    "onDelete": "cascade"
+                "foreignKeys": [
+                  {
+                    "onDelete": "cascade",
+                    "relation": "author"
                   }
-                },
+                ],
+                "keyPath": "id",
                 "storeName": "posts"
               }
             },

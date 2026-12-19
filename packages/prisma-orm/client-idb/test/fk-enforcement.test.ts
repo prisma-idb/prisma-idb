@@ -171,12 +171,6 @@ describe("delete — restrict (default)", () => {
 
 // ── cascade ───────────────────────────────────────────────────────────────────
 
-/** A users store with the unique slug index that the slug fixtures reference. */
-const slugUsers = { keyPath: "id", unique: { bySlug: "slug" } };
-
-/** A users store with the unique (orgId, id) index that the compound fixtures reference. */
-const orgScopedUsers = { keyPath: "id", unique: { byOrgId: ["orgId", "id"] } };
-
 const cascadeContract = defineContract({
   family: idbFamilyPack,
   target: idbTargetPack,
@@ -186,13 +180,22 @@ const cascadeContract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "cascade" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
       store: "posts",
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -237,6 +240,21 @@ describe("delete — cascade", () => {
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
+
+  it("falls back to restrict for a contract emitted before actions moved to storage.foreignKeys", async () => {
+    // Older versions stored actions in a `storage.relations` map, which the client no longer reads.
+    const legacy = structuredClone(cascadeContract) as unknown as typeof cascadeContract & {
+      domain: { namespaces: Record<string, { models: Record<string, { storage: Record<string, unknown> }> }> };
+    };
+    const post = legacy.domain.namespaces["__unbound__"]!.models["Post"]!;
+    delete post.storage["foreignKeys"];
+    post.storage["relations"] = { user: { onDelete: "cascade" } };
+    const orm = idbOrm({ contract: legacy, executor });
+    await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
+    await orm["posts"]!.create({ id: "p1", title: "Post 1", authorId: "u1" } as never);
+    await expect(orm["users"]!.delete("u1" as never)).rejects.toThrow(/child records exist/);
+    expect(await getAllRows(db, "posts")).toHaveLength(1);
+  });
 
   it("deletes parent and all children in the same transaction", async () => {
     const orm = idbOrm({ contract: cascadeContract, executor });
@@ -297,13 +315,22 @@ const setNullContract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "setNull" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
       store: "posts",
       key: "id",
       fields: { id: "String", authorId: "String?", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "setNull",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -342,13 +369,22 @@ const noActionContract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "noAction" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
       store: "posts",
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "noAction",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -391,7 +427,6 @@ const setDefaultContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["id"], target: ["authorId"] },
-          onDelete: "setDefault",
         },
       },
     },
@@ -400,6 +435,15 @@ const setDefaultContract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
       fieldDefaults: { authorId: "system" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "setDefault",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -417,7 +461,6 @@ const setDefaultNoDefaultContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["id"], target: ["authorId"] },
-          onDelete: "setDefault",
         },
       },
     },
@@ -426,6 +469,15 @@ const setDefaultNoDefaultContract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
       // no fieldDefaults declared for authorId
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "setDefault",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -478,6 +530,12 @@ describe("delete — setDefault", () => {
 });
 
 // ── scalar FK validation — compound (multi-field) ──────────────────────────────
+
+/** A users store with the unique slug index that the onUpdate fixtures reference. */
+const slugUsers = { keyPath: "id", unique: { bySlug: "slug" } };
+
+/** A users store with the unique (orgId, id) index that the compound fixtures reference. */
+const orgScopedUsers = { keyPath: "id", unique: { byOrgId: ["orgId", "id"] } };
 
 const compoundFkContract = defineContract({
   family: idbFamilyPack,
@@ -611,7 +669,6 @@ const compoundSetDefaultContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["orgId", "id"], target: ["postOrgId", "authorId"] },
-          onDelete: "setDefault",
         },
       },
     },
@@ -620,6 +677,15 @@ const compoundSetDefaultContract = defineContract({
       key: "id",
       fields: { id: "String", postOrgId: "String", authorId: "String", title: "String" },
       fieldDefaults: { postOrgId: "org-S", authorId: "system" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["postOrgId", "authorId"], target: ["orgId", "id"] },
+          onDelete: "setDefault",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -777,7 +843,7 @@ const multiHopCascadeContract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "cascade" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
@@ -785,11 +851,17 @@ const multiHopCascadeContract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
       relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
         comments: {
           to: "Comment",
           cardinality: "1:N",
           on: { local: ["id"], target: ["postId"] },
-          onDelete: "cascade",
         },
       },
     },
@@ -797,6 +869,15 @@ const multiHopCascadeContract = defineContract({
       store: "comments",
       key: "id",
       fields: { id: "String", postId: "String", text: "String" },
+      relations: {
+        post: {
+          to: "Post",
+          cardinality: "N:1",
+          on: { local: ["postId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -835,7 +916,7 @@ const cascadeStopsAtLeafContract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "setNull" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
@@ -843,11 +924,17 @@ const cascadeStopsAtLeafContract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String?", title: "String" },
       relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "setNull",
+          index: false,
+        },
         comments: {
           to: "Comment",
           cardinality: "1:N",
           on: { local: ["id"], target: ["postId"] },
-          onDelete: "cascade",
         },
       },
     },
@@ -855,6 +942,15 @@ const cascadeStopsAtLeafContract = defineContract({
       store: "comments",
       key: "id",
       fields: { id: "String", postId: "String", text: "String" },
+      relations: {
+        post: {
+          to: "Post",
+          cardinality: "N:1",
+          on: { local: ["postId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -896,7 +992,7 @@ const cascadeRestrictInteractionContract = defineContract({
       key: "id",
       fields: { id: "String", name: "String" },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "cascade" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
@@ -904,6 +1000,13 @@ const cascadeRestrictInteractionContract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
       relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
         // no onDelete → defaults to restrict
         comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
       },
@@ -950,12 +1053,18 @@ const selfReferentialCascadeContract = defineContract({
       key: "id",
       fields: { id: "String", managerId: "String?", name: "String" },
       relations: {
+        manager: {
+          to: "Employee",
+          cardinality: "N:1",
+          on: { local: ["managerId"], target: ["id"] },
+          onDelete: "cascade",
+          onUpdate: "cascade",
+          index: false,
+        },
         reports: {
           to: "Employee",
           cardinality: "1:N",
           on: { local: ["id"], target: ["managerId"] },
-          onDelete: "cascade",
-          onUpdate: "cascade",
         },
       },
     },
@@ -988,8 +1097,9 @@ describe("delete — cascade on a self-referential model", () => {
   it("terminates on a mutual-reference cycle instead of hanging or stack-overflowing", async () => {
     const orm = idbOrm({ contract: selfReferentialCascadeContract, executor });
     // x and y point at each other through the same self-relation.
-    await orm["employees"]!.create({ id: "x", managerId: "y", name: "X" } as never);
+    await orm["employees"]!.create({ id: "x", managerId: null, name: "X" } as never);
     await orm["employees"]!.create({ id: "y", managerId: "x", name: "Y" } as never);
+    await orm["employees"]!.where({ id: "x" } as never).update({ managerId: "y" } as never);
 
     await orm["employees"]!.delete("x" as never);
 
@@ -1049,7 +1159,6 @@ const onUpdateCascadeContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["slug"], target: ["authorSlug"] },
-          onUpdate: "cascade",
         },
       },
     },
@@ -1057,6 +1166,15 @@ const onUpdateCascadeContract = defineContract({
       store: "posts",
       key: "id",
       fields: { id: "String", authorSlug: "String", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorSlug"], target: ["slug"] },
+          onUpdate: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1122,7 +1240,6 @@ const onUpdateSetNullContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["slug"], target: ["authorSlug"] },
-          onUpdate: "setNull",
         },
       },
     },
@@ -1130,6 +1247,15 @@ const onUpdateSetNullContract = defineContract({
       store: "posts",
       key: "id",
       fields: { id: "String", authorSlug: "String?", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorSlug"], target: ["slug"] },
+          onUpdate: "setNull",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1171,7 +1297,6 @@ const onUpdateSetDefaultContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["slug"], target: ["authorSlug"] },
-          onUpdate: "setDefault",
         },
       },
     },
@@ -1180,6 +1305,15 @@ const onUpdateSetDefaultContract = defineContract({
       key: "id",
       fields: { id: "String", authorSlug: "String", title: "String" },
       fieldDefaults: { authorSlug: "system" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorSlug"], target: ["slug"] },
+          onUpdate: "setDefault",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1231,6 +1365,7 @@ describe("onUpdate — setDefault", () => {
   it("does not accept the row's own pre-change value as satisfying the default", async () => {
     const orm = idbOrm({ contract: onUpdateSetDefaultContract, executor });
     await orm["users"]!.create({ id: "u1", slug: "system", name: "Coincidence" } as never);
+    await orm["users"]!.create({ id: "u2", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
     await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
@@ -1253,7 +1388,6 @@ const onUpdateRestrictContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["slug"], target: ["authorSlug"] },
-          onUpdate: "restrict",
         },
       },
     },
@@ -1261,6 +1395,15 @@ const onUpdateRestrictContract = defineContract({
       store: "posts",
       key: "id",
       fields: { id: "String", authorSlug: "String", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorSlug"], target: ["slug"] },
+          onUpdate: "restrict",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1316,7 +1459,6 @@ const onUpdateNoActionContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["slug"], target: ["authorSlug"] },
-          onUpdate: "noAction",
         },
       },
     },
@@ -1324,6 +1466,15 @@ const onUpdateNoActionContract = defineContract({
       store: "posts",
       key: "id",
       fields: { id: "String", authorSlug: "String", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorSlug"], target: ["slug"] },
+          onUpdate: "noAction",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1409,11 +1560,23 @@ describe("onUpdate — updateAll / updateCount bulk", () => {
               to: "Post",
               cardinality: "1:N",
               on: { local: ["team", "slug"], target: ["authorTeam", "authorSlug"] },
-              onUpdate: "cascade",
             },
           },
         },
-        Post: { store: "posts", key: "id", fields: { id: "String", authorTeam: "String", authorSlug: "String" } },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorTeam: "String", authorSlug: "String" },
+          relations: {
+            user: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorTeam", "authorSlug"], target: ["team", "slug"] },
+              onUpdate: "cascade",
+              index: false,
+            },
+          },
+        },
       },
     });
     const name = nextDbName();
@@ -1540,7 +1703,6 @@ const onUpdateCompoundContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["orgId", "id"], target: ["postOrgId", "authorId"] },
-          onUpdate: "cascade",
         },
       },
     },
@@ -1548,6 +1710,15 @@ const onUpdateCompoundContract = defineContract({
       store: "posts",
       key: "id",
       fields: { id: "String", postOrgId: "String", authorId: "String", title: "String" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["postOrgId", "authorId"], target: ["orgId", "id"] },
+          onUpdate: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1591,7 +1762,6 @@ const onUpdateMultiHopContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["slug"], target: ["authorSlug"] },
-          onUpdate: "cascade",
         },
       },
     },
@@ -1601,11 +1771,17 @@ const onUpdateMultiHopContract = defineContract({
       fields: { id: "String", authorSlug: "String", title: "String" },
       indexes: { byAuthorSlug: { keyPath: "authorSlug", unique: true } },
       relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorSlug"], target: ["slug"] },
+          onUpdate: "cascade",
+          index: false,
+        },
         comments: {
           to: "Comment",
           cardinality: "1:N",
           on: { local: ["authorSlug"], target: ["postAuthorSlug"] },
-          onUpdate: "cascade",
         },
       },
     },
@@ -1613,6 +1789,15 @@ const onUpdateMultiHopContract = defineContract({
       store: "comments",
       key: "id",
       fields: { id: "String", postAuthorSlug: "String", text: "String" },
+      relations: {
+        post: {
+          to: "Post",
+          cardinality: "N:1",
+          on: { local: ["postAuthorSlug"], target: ["authorSlug"] },
+          onUpdate: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -1653,7 +1838,7 @@ describe("onUpdate — cascade on a self-referential model", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { employees: "id" });
+    db = await openTestDbWithStores(name, { employees: { keyPath: "id", unique: { bySlug: "slug" } } });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1685,11 +1870,17 @@ describe("onUpdate — cascade on a self-referential model", () => {
           fields: { id: "String", slug: "String", managerSlug: "String?" },
           indexes: { bySlug: { keyPath: "slug", unique: true } },
           relations: {
+            manager: {
+              to: "Employee",
+              cardinality: "N:1",
+              on: { local: ["managerSlug"], target: ["slug"] },
+              onUpdate: "cascade",
+              index: false,
+            },
             reports: {
               to: "Employee",
               cardinality: "1:N",
               on: { local: ["slug"], target: ["managerSlug"] },
-              onUpdate: "cascade",
             },
           },
         },
@@ -1758,7 +1949,11 @@ const defaultedFkContract = (() => {
         key: "id",
         fields: { id: "String", authorId: "String", editorId: "String?", title: "String?" },
         relations: {
-          author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } },
+          author: {
+            to: "User",
+            cardinality: "N:1",
+            on: { local: ["authorId"], target: ["id"] },
+          },
           editor: { to: "User", cardinality: "N:1", on: { local: ["editorId"], target: ["id"] } },
           comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
         },
@@ -2067,7 +2262,6 @@ describe("setDefault validation — default references the parent's primary key"
             to: "Post",
             cardinality: "1:N",
             on: { local: ["id"], target: ["authorId"] },
-            onDelete: "setDefault",
           },
         },
       },
@@ -2076,6 +2270,15 @@ describe("setDefault validation — default references the parent's primary key"
         key: "id",
         fields: { id: "String", authorId: "String", title: "String" },
         fieldDefaults: { authorId: "system" },
+        relations: {
+          user: {
+            to: "User",
+            cardinality: "N:1",
+            on: { local: ["authorId"], target: ["id"] },
+            onDelete: "setDefault",
+            index: false,
+          },
+        },
       },
     },
   });
@@ -2178,8 +2381,6 @@ describe("restrict — null in the parent's referenced fields", () => {
             to: "Member",
             cardinality: "1:N",
             on: { local: ["orgId", "handle"], target: ["memberOrgId", "memberHandle"] },
-            onDelete: "restrict",
-            onUpdate: "restrict",
           },
         },
       },
@@ -2187,6 +2388,16 @@ describe("restrict — null in the parent's referenced fields", () => {
         store: "members",
         key: "id",
         fields: { id: "String", memberOrgId: "String?", memberHandle: "String?" },
+        relations: {
+          org: {
+            to: "Org",
+            cardinality: "N:1",
+            on: { local: ["memberOrgId", "memberHandle"], target: ["orgId", "handle"] },
+            onDelete: "restrict",
+            onUpdate: "restrict",
+            index: false,
+          },
+        },
       },
     },
   });

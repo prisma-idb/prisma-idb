@@ -46,6 +46,11 @@
                 }
               },
               "storage": {
+                "foreignKeys": [
+                  {
+                    "relation": "author"
+                  }
+                ],
                 "keyPath": "id",
                 "storeName": "post"
               }

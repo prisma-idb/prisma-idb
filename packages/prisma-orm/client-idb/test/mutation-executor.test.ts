@@ -626,7 +626,7 @@ describe("ORM nested scalar validation", () => {
           key: "id",
           fields: { id: "String", name: "String" },
           relations: {
-            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "setNull" },
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
           },
         },
         Post: {
@@ -634,7 +634,12 @@ describe("ORM nested scalar validation", () => {
           key: "id",
           fields: { id: "String", title: "String", authorId: "String" },
           relations: {
-            author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } },
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setNull",
+            },
           },
         },
       },

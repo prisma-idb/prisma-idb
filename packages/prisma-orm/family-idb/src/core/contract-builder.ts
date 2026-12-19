@@ -57,16 +57,13 @@ const SCALAR_TO_CODEC_ID: Record<PrismaScalarType, string> = {
 
 // ── Input types ───────────────────────────────────────────────────────────────
 
-/** A reference relation and its storage-level referential actions. */
-export type RelationDef = {
+/** The join and storage options every relation shares. */
+type RelationBase = {
   readonly to: string;
-  readonly cardinality: "1:1" | "1:N" | "N:1";
   readonly on: {
     readonly local: readonly string[];
     readonly target: readonly string[];
   };
-  readonly onDelete?: IdbReferentialAction;
-  readonly onUpdate?: IdbReferentialAction;
   /**
    * Whether a to-one (`N:1` / `1:1`) relation can be absent. Defaults to
    * `true` when any `on.local` field is nullable (`"String?"`), `false`
@@ -82,6 +79,23 @@ export type RelationDef = {
    */
   readonly index?: boolean;
 };
+
+/**
+ * A reference relation. Only an `"N:1"` relation, which holds the foreign key,
+ * declares referential actions, as in Prisma. For a one-to-one relation,
+ * declare the side that holds the foreign key as `"N:1"`.
+ */
+export type RelationDef =
+  | (RelationBase & {
+      readonly cardinality: "N:1";
+      readonly onDelete?: IdbReferentialAction;
+      readonly onUpdate?: IdbReferentialAction;
+    })
+  | (RelationBase & {
+      readonly cardinality: "1:1" | "1:N";
+      readonly onDelete?: never;
+      readonly onUpdate?: never;
+    });
 
 /** The key fields and flags of one secondary index. */
 export type IndexDef = {

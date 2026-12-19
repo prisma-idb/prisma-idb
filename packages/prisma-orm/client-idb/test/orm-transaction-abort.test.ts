@@ -225,8 +225,6 @@ describe("db.transaction() — multi-hop onUpdate cascade", () => {
             to: "Post",
             cardinality: "1:N",
             on: { local: ["slug"], target: ["authorSlug"] },
-            onUpdate: "cascade",
-            onDelete: "restrict",
           },
         },
       },
@@ -236,12 +234,18 @@ describe("db.transaction() — multi-hop onUpdate cascade", () => {
         fields: { id: "String", authorSlug: "String" },
         indexes: { byAuthorSlug: { keyPath: "authorSlug", unique: true } },
         relations: {
+          user: {
+            to: "User",
+            cardinality: "N:1",
+            on: { local: ["authorSlug"], target: ["slug"] },
+            onUpdate: "cascade",
+            onDelete: "restrict",
+            index: false,
+          },
           comments: {
             to: "Comment",
             cardinality: "1:N",
             on: { local: ["authorSlug"], target: ["postAuthorSlug"] },
-            onUpdate: "cascade",
-            onDelete: "restrict",
           },
         },
       },
@@ -249,6 +253,16 @@ describe("db.transaction() — multi-hop onUpdate cascade", () => {
         store: "comments",
         key: "id",
         fields: { id: "String", postAuthorSlug: "String" },
+        relations: {
+          post: {
+            to: "Post",
+            cardinality: "N:1",
+            on: { local: ["postAuthorSlug"], target: ["authorSlug"] },
+            onUpdate: "cascade",
+            onDelete: "restrict",
+            index: false,
+          },
+        },
       },
     },
   });

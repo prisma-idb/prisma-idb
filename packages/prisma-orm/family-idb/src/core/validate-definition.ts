@@ -593,7 +593,7 @@ function reportsReference(model: IdbModelNode, relation: IdbRelationNode, target
   );
 }
 
-/** Validate relation field exclusions, referenced-field uniqueness and conflicting reciprocal referential actions. */
+/** Validate relation field exclusions, referenced-field uniqueness and where referential actions are declared. */
 function validateRelations(model: IdbModelNode, definition: IdbContractDefinition, report: Report): void {
   const at = ["models", model.modelName];
   for (const relation of model.relations) {
@@ -634,24 +634,18 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
         );
       }
     }
-    for (const inverse of target?.relations ?? []) {
-      if (
-        inverse.to !== model.modelName ||
-        !sameFields(inverse.localFields, relation.targetFields) ||
-        !sameFields(inverse.targetFields, relation.localFields)
-      )
-        continue;
-      // Report each pair once so reciprocal declarations do not duplicate the same error.
-      if (definition.models.indexOf(model) > definition.models.indexOf(target!)) continue;
-      if (model === target && model.relations.indexOf(relation) >= model.relations.indexOf(inverse)) continue;
-      for (const kind of ["onDelete", "onUpdate"] as const) {
-        if (relation[kind] !== undefined && inverse[kind] !== undefined)
-          report(
-            "IDB_CONFLICTING_RELATION_ACTIONS",
-            `Relation "${model.modelName}.${relation.name}" and its reciprocal "${relation.to}.${inverse.name}" both declare "${kind}". Declare the action on one side only.`,
-            relationAt
-          );
-      }
+    for (const kind of ["onDelete", "onUpdate"] as const) {
+      if (relation[kind] === undefined || relation.cardinality === "N:1") continue;
+      // Either side of a one-to-one relation can hold the foreign key, so name the rule rather than a side.
+      const fix =
+        relation.cardinality === "1:1"
+          ? `Declare the side that holds the foreign key with cardinality "N:1" and put "${kind}" there; this relation can be that side.`
+          : `Declare "${kind}" on the "N:1" relation from "${relation.to}" to "${model.modelName}" instead, and add that relation if it is missing.`;
+      report(
+        "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+        `Relation "${model.modelName}.${relation.name}" declares "${kind}", but only a "N:1" relation, which holds the foreign key, can declare referential actions. ${fix}`,
+        relationAt
+      );
     }
   }
 }
