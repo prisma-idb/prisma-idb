@@ -523,7 +523,77 @@ function excludedInverse(model: IdbModelNode, relation: IdbRelationNode, definit
   );
 }
 
-/** Validate relation field exclusions and conflicting reciprocal referential actions. */
+/** Whether two tuples contain the same distinct fields, regardless of their order. */
+function sameFieldSet(a: readonly string[], b: readonly string[]): boolean {
+  const fields = new Set(a);
+  return (
+    a.length === b.length &&
+    fields.size === a.length &&
+    new Set(b).size === b.length &&
+    b.every((field) => fields.has(field))
+  );
+}
+
+/**
+ * The parent fields a relation's foreign key points at. A `1:N` relation and the parent side
+ * of a shared-primary-key `1:1` relation reference their own fields. Any other relation
+ * references the related model. Returns `undefined` for a parent side referencing its own key.
+ *
+ * A `1:1` over the model's own key is the parent side only when the related model declares
+ * the reciprocal to-one relation. Without it, the relation holds the foreign key, so its
+ * target fields must be unique.
+ */
+function referencedFields(
+  model: IdbModelNode,
+  relation: IdbRelationNode,
+  target: IdbModelNode
+): { readonly model: IdbModelNode; readonly fields: readonly string[] } | undefined {
+  if (relation.cardinality === "1:N") return { model, fields: relation.localFields };
+  const isParentSide =
+    relation.cardinality === "1:1" &&
+    sameFields(keyPathFields(model.key), relation.localFields) &&
+    target.relations.some(
+      (inverse) =>
+        inverse.cardinality !== "1:N" &&
+        inverse.to === model.modelName &&
+        sameFields(inverse.localFields, relation.targetFields) &&
+        sameFields(inverse.targetFields, relation.localFields)
+    );
+  return isParentSide ? undefined : { model: target, fields: relation.targetFields };
+}
+
+/**
+ * Whether `fields` identify at most one row of `model`, as Postgres requires of the columns
+ * a foreign key references. Only the primary key or a unique index on exactly these
+ * fields qualifies, in any order. A `multiEntry` index is unique per array element, not per row.
+ */
+function isUniqueFieldSet(model: IdbModelNode, fields: readonly string[]): boolean {
+  return (
+    sameFieldSet(keyPathFields(model.key), fields) ||
+    model.indexes.some(
+      (index) => index.unique && !index.multiEntry && sameFieldSet(keyPathFields(index.keyPath), fields)
+    )
+  );
+}
+
+/**
+ * Report a non-unique reference once, on the foreign-key side. A `1:N` relation reports it
+ * only when no to-one inverse references the same fields: a parent-side `1:1` inverse
+ * references its own key, so it doesn't count.
+ */
+function reportsReference(model: IdbModelNode, relation: IdbRelationNode, target: IdbModelNode): boolean {
+  if (relation.cardinality !== "1:N") return true;
+  return !target.relations.some(
+    (inverse) =>
+      inverse.cardinality !== "1:N" &&
+      inverse.to === model.modelName &&
+      sameFields(inverse.localFields, relation.targetFields) &&
+      sameFields(inverse.targetFields, relation.localFields) &&
+      referencedFields(target, inverse, model) !== undefined
+  );
+}
+
+/** Validate relation field exclusions, referenced-field uniqueness and conflicting reciprocal referential actions. */
 function validateRelations(model: IdbModelNode, definition: IdbContractDefinition, report: Report): void {
   const at = ["models", model.modelName];
   for (const relation of model.relations) {
@@ -550,6 +620,19 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
         `Relation "${model.modelName}.${relation.name}" must declare the same non-zero number of local and target fields.`,
         relationAt
       );
+    } else if (target) {
+      const reference = referencedFields(model, relation, target);
+      if (
+        reference &&
+        !isUniqueFieldSet(reference.model, reference.fields) &&
+        reportsReference(model, relation, target)
+      ) {
+        report(
+          "IDB_NON_UNIQUE_RELATION_REFERENCE",
+          `Relation "${model.modelName}.${relation.name}" references fields (${reference.fields.join(", ")}) of "${reference.model.modelName}" that are not unique. Reference the primary key of "${reference.model.modelName}", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL).`,
+          relationAt
+        );
+      }
     }
     for (const inverse of target?.relations ?? []) {
       if (

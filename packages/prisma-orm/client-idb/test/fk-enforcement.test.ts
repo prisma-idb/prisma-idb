@@ -81,14 +81,26 @@ function openTestDb(name: string): Promise<IDBDatabase> {
   return openTestDbWithStores(name, { users: "id", posts: "id" });
 }
 
-/** Like {@link openTestDb}, but with an arbitrary set of stores (name → keyPath). Used by multi-hop/self-referential fixtures. */
-function openTestDbWithStores(name: string, stores: Record<string, string | string[]>): Promise<IDBDatabase> {
+type StoreKeyPath = string | string[];
+
+/**
+ * Like {@link openTestDb}, but with an arbitrary set of stores. Each entry is a keyPath, or a
+ * keyPath with the unique indexes the contract declares. Used by multi-hop/self-referential fixtures.
+ */
+function openTestDbWithStores(
+  name: string,
+  stores: Record<string, StoreKeyPath | { keyPath: StoreKeyPath; unique: Record<string, StoreKeyPath> }>
+): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
-      for (const [storeName, keyPath] of Object.entries(stores)) {
-        db.createObjectStore(storeName, { keyPath });
+      for (const [storeName, spec] of Object.entries(stores)) {
+        const { keyPath, unique = {} } = typeof spec === "object" && !Array.isArray(spec) ? spec : { keyPath: spec };
+        const store = db.createObjectStore(storeName, { keyPath });
+        for (const [indexName, indexKeyPath] of Object.entries(unique)) {
+          store.createIndex(indexName, indexKeyPath, { unique: true });
+        }
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -158,6 +170,12 @@ describe("delete — restrict (default)", () => {
 });
 
 // ── cascade ───────────────────────────────────────────────────────────────────
+
+/** A users store with the unique slug index that the slug fixtures reference. */
+const slugUsers = { keyPath: "id", unique: { bySlug: "slug" } };
+
+/** A users store with the unique (orgId, id) index that the compound fixtures reference. */
+const orgScopedUsers = { keyPath: "id", unique: { byOrgId: ["orgId", "id"] } };
 
 const cascadeContract = defineContract({
   family: idbFamilyPack,
@@ -469,6 +487,7 @@ const compoundFkContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", orgId: "String", name: "String" },
+      indexes: { byOrgId: { keyPath: ["orgId", "id"], unique: true } },
     },
     Post: {
       store: "posts",
@@ -511,7 +530,7 @@ describe("scalar FK validation — compound (multi-field)", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDb(name);
+    db = await openTestDbWithStores(name, { users: orgScopedUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
     orm = idbOrm({ contract: compoundFkContract, executor }) as unknown as Record<string, LooseAccessor>;
     await orm["users"]!.create({ id: "u1", orgId: "org-A", name: "Alice" });
@@ -586,6 +605,7 @@ const compoundSetDefaultContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", orgId: "String", name: "String" },
+      indexes: { byOrgId: { keyPath: ["orgId", "id"], unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -610,7 +630,7 @@ describe("delete — setDefault on a compound relation", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDb(name);
+    db = await openTestDbWithStores(name, { users: orgScopedUsers, posts: "id" });
     const executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
     orm = idbOrm({ contract: compoundSetDefaultContract, executor }) as unknown as typeof orm;
     await orm["users"]!.create({ id: "u1", orgId: "org-A", name: "Alice" });
@@ -639,7 +659,7 @@ describe("scalar FK validation — createAll and upsert", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDb(name);
+    db = await openTestDbWithStores(name, { users: orgScopedUsers, posts: "id" });
     const executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
     orm = idbOrm({ contract: compoundFkContract, executor }) as unknown as Record<string, LooseAccessor>;
     await orm["users"]!.create({ id: "u1", orgId: "org-A", name: "Alice" });
@@ -1023,6 +1043,7 @@ const onUpdateCascadeContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", slug: "String", name: "String" },
+      indexes: { bySlug: { keyPath: "slug", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1046,7 +1067,7 @@ describe("onUpdate — cascade", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1095,6 +1116,7 @@ const onUpdateSetNullContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", slug: "String", name: "String" },
+      indexes: { bySlug: { keyPath: "slug", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1118,7 +1140,7 @@ describe("onUpdate — setNull", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1143,6 +1165,7 @@ const onUpdateSetDefaultContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", slug: "String", name: "String" },
+      indexes: { bySlug: { keyPath: "slug", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1167,7 +1190,7 @@ describe("onUpdate — setDefault", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1224,6 +1247,7 @@ const onUpdateRestrictContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", slug: "String", name: "String" },
+      indexes: { bySlug: { keyPath: "slug", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1247,7 +1271,7 @@ describe("onUpdate — restrict", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1286,6 +1310,7 @@ const onUpdateNoActionContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", slug: "String", name: "String" },
+      indexes: { bySlug: { keyPath: "slug", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1309,7 +1334,7 @@ describe("onUpdate — noAction", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1338,6 +1363,7 @@ describe("onUpdate — noAction", () => {
           store: "users",
           key: "id",
           fields: { id: "String", slug: "String", name: "String" },
+          indexes: { bySlug: { keyPath: "slug", unique: true } },
           relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["slug"], target: ["authorSlug"] } } },
         },
         Post: { store: "posts", key: "id", fields: { id: "String", authorSlug: "String", title: "String" } },
@@ -1362,25 +1388,59 @@ describe("onUpdate — updateAll / updateCount bulk", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
 
   it("cascades to each matched row's own children in one updateAll call", async () => {
-    const orm = idbOrm({ contract: onUpdateCascadeContract, executor });
-    await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
-    await orm["users"]!.create({ id: "u2", slug: "bob", name: "Bob" } as never);
-    await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post 1" } as never);
-    await orm["posts"]!.create({ id: "p2", authorSlug: "bob", title: "Post 2" } as never);
+    // The referenced key is (team, slug), so one constant `team` keeps every row unique.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", team: "String", slug: "String" },
+          indexes: { byTeamSlug: { keyPath: ["team", "slug"], unique: true } },
+          relations: {
+            posts: {
+              to: "Post",
+              cardinality: "1:N",
+              on: { local: ["team", "slug"], target: ["authorTeam", "authorSlug"] },
+              onUpdate: "cascade",
+            },
+          },
+        },
+        Post: { store: "posts", key: "id", fields: { id: "String", authorTeam: "String", authorSlug: "String" } },
+      },
+    });
+    const name = nextDbName();
+    const teamDb = await openTestDbWithStores(name, {
+      users: { keyPath: "id", unique: { byTeamSlug: ["team", "slug"] } },
+      posts: "id",
+    });
+    const orm = idbOrm({ contract, executor: new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create()) });
+    try {
+      await orm["users"]!.create({ id: "u1", team: "red", slug: "alice" } as never);
+      await orm["users"]!.create({ id: "u2", team: "blue", slug: "bob" } as never);
+      await orm["posts"]!.create({ id: "p1", authorTeam: "red", authorSlug: "alice" } as never);
+      await orm["posts"]!.create({ id: "p2", authorTeam: "blue", authorSlug: "bob" } as never);
 
-    const updated = await orm["users"]!.where({})
-      .updateAll({ slug: "merged" } as never)
-      .toArray();
+      const updated = await orm["users"]!.where({})
+        .updateAll({ team: "merged" } as never)
+        .toArray();
 
-    expect(updated).toHaveLength(2);
-    const posts = await getAllRows(db, "posts");
-    expect(posts.map((p) => p["authorSlug"]).sort()).toEqual(["merged", "merged"]);
+      expect(updated).toHaveLength(2);
+      const posts = await getAllRows(teamDb, "posts");
+      expect(posts.map((p) => [p["authorTeam"], p["authorSlug"]])).toEqual([
+        ["merged", "alice"],
+        ["merged", "bob"],
+      ]);
+    } finally {
+      teamDb.close();
+    }
   });
 
   it("updateCount returns the count of updated rows and still cascades", async () => {
@@ -1402,7 +1462,7 @@ describe("onUpdate — upsert update arm", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1438,7 +1498,7 @@ describe("onUpdate — upsert update arm", () => {
 describe("onUpdate — parity between update() and upsert()'s update arm", () => {
   it("produce the same cascade result for identical input", async () => {
     const nameA = nextDbName();
-    const dbA = await openTestDbWithStores(nameA, { users: "id", posts: "id" });
+    const dbA = await openTestDbWithStores(nameA, { users: slugUsers, posts: "id" });
     const executorA = new TestExecutorWithTransaction(createIDBRuntimeDriver(nameA).create());
     const ormA = idbOrm({ contract: onUpdateCascadeContract, executor: executorA });
     await ormA["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
@@ -1446,7 +1506,7 @@ describe("onUpdate — parity between update() and upsert()'s update arm", () =>
     await ormA["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
 
     const nameB = nextDbName();
-    const dbB = await openTestDbWithStores(nameB, { users: "id", posts: "id" });
+    const dbB = await openTestDbWithStores(nameB, { users: slugUsers, posts: "id" });
     const executorB = new TestExecutorWithTransaction(createIDBRuntimeDriver(nameB).create());
     const ormB = idbOrm({ contract: onUpdateCascadeContract, executor: executorB });
     await ormB["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
@@ -1474,6 +1534,7 @@ const onUpdateCompoundContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", orgId: "String", name: "String" },
+      indexes: { byOrgId: { keyPath: ["orgId", "id"], unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1497,7 +1558,7 @@ describe("onUpdate — compound (multi-field) relation cascade", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: orgScopedUsers, posts: "id" });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1524,6 +1585,7 @@ const onUpdateMultiHopContract = defineContract({
       store: "users",
       key: "id",
       fields: { id: "String", slug: "String", name: "String" },
+      indexes: { bySlug: { keyPath: "slug", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -1537,6 +1599,7 @@ const onUpdateMultiHopContract = defineContract({
       store: "posts",
       key: "id",
       fields: { id: "String", authorSlug: "String", title: "String" },
+      indexes: { byAuthorSlug: { keyPath: "authorSlug", unique: true } },
       relations: {
         comments: {
           to: "Comment",
@@ -1560,7 +1623,11 @@ describe("onUpdate — multi-hop cascade (User -> Post -> Comment)", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id", comments: "id" });
+    db = await openTestDbWithStores(name, {
+      users: slugUsers,
+      posts: { keyPath: "id", unique: { byAuthorSlug: "authorSlug" } },
+      comments: "id",
+    });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1645,7 +1712,7 @@ describe("upsert — requires a transaction-capable executor", () => {
 
   beforeEach(async () => {
     const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: "id", posts: "id" });
+    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
     executor = new BareTestExecutor(createIDBRuntimeDriver(name).create());
   });
   afterEach(() => db.close());
@@ -1832,7 +1899,7 @@ describe("scalar FK validation — values from defaults and nested writes", () =
 });
 
 /** Opens a fresh DB with `stores`, and returns an ORM + the raw db. */
-async function setup(contract: ReturnType<typeof defineContract>, stores: Record<string, string | string[]>) {
+async function setup(contract: ReturnType<typeof defineContract>, stores: Parameters<typeof openTestDbWithStores>[1]) {
   const name = nextDbName();
   const db = await openTestDbWithStores(name, stores);
   const executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
@@ -1909,6 +1976,7 @@ describe("FK validation — target isn't exactly the parent's primary key", () =
           store: "users",
           key: "id",
           fields: { id: "String", email: "String" },
+          indexes: { byEmail: { keyPath: "email", unique: true } },
           relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["email"], target: ["authorEmail"] } } },
         },
         Post: {
@@ -1919,7 +1987,7 @@ describe("FK validation — target isn't exactly the parent's primary key", () =
         },
       },
     });
-    const { db, orm } = await setup(contract, { users: "id", posts: "id" });
+    const { db, orm } = await setup(contract, { users: { keyPath: "id", unique: { byEmail: "email" } }, posts: "id" });
     await orm["users"]!.create({ id: "u1", email: "a@e.com" });
     await orm["posts"]!.create({ id: "p1", authorEmail: "a@e.com" });
     await expect(orm["posts"]!.create({ id: "p2", authorEmail: "nobody@e.com" })).rejects.toThrow(/FK violation/);
@@ -1935,6 +2003,7 @@ describe("FK validation — target isn't exactly the parent's primary key", () =
           store: "orgs",
           key: ["orgId", "region"],
           fields: { orgId: "String", region: "String" },
+          indexes: { byOrgId: { keyPath: "orgId", unique: true } },
           relations: { members: { to: "Member", cardinality: "1:N", on: { local: ["orgId"], target: ["orgId"] } } },
         },
         Member: {
@@ -1945,7 +2014,10 @@ describe("FK validation — target isn't exactly the parent's primary key", () =
         },
       },
     });
-    const { db, orm } = await setup(contract, { orgs: ["orgId", "region"], members: "id" });
+    const { db, orm } = await setup(contract, {
+      orgs: { keyPath: ["orgId", "region"], unique: { byOrgId: "orgId" } },
+      members: "id",
+    });
     await orm["orgs"]!.create({ orgId: "o1", region: "eu" });
     await orm["members"]!.create({ id: "m1", orgId: "o1" });
     await expect(orm["members"]!.create({ id: "m2", orgId: "nope" })).rejects.toThrow(/FK violation/);
@@ -2100,6 +2172,7 @@ describe("restrict — null in the parent's referenced fields", () => {
         store: "orgs",
         key: "id",
         fields: { id: "String", orgId: "String?", handle: "String?" },
+        indexes: { byOrgHandle: { keyPath: ["orgId", "handle"], unique: true } },
         relations: {
           members: {
             to: "Member",
@@ -2119,7 +2192,10 @@ describe("restrict — null in the parent's referenced fields", () => {
   });
 
   async function seed() {
-    const { db, orm } = await setup(contract, { orgs: "id", members: "id" });
+    const { db, orm } = await setup(contract, {
+      orgs: { keyPath: "id", unique: { byOrgHandle: ["orgId", "handle"] } },
+      members: "id",
+    });
     // Org rows: one fully set, one with a partly null tuple, one fully null.
     await orm["orgs"]!.create({ id: "full", orgId: "A", handle: "h" });
     await orm["orgs"]!.create({ id: "partial", orgId: "A", handle: null });

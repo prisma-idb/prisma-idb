@@ -44,7 +44,17 @@ async function openClient(contract: IdbContract, stores: string[]): Promise<Loos
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.open(dbName, 1);
     req.onupgradeneeded = () => {
-      for (const store of stores) req.result.createObjectStore(store, { keyPath: "id" });
+      // Create each store with the key path and indexes the contract declares.
+      const specs = contract.storage.stores as Record<
+        string,
+        { keyPath: string | string[]; indexes?: Record<string, { keyPath: string | string[]; unique?: boolean }> }
+      >;
+      for (const storeName of stores) {
+        const spec = specs[storeName]!;
+        const store = req.result.createObjectStore(storeName, { keyPath: spec.keyPath });
+        for (const [indexName, index] of Object.entries(spec.indexes ?? {}))
+          store.createIndex(indexName, index.keyPath, { unique: index.unique ?? false });
+      }
     };
     req.onsuccess = () => {
       req.result.close();
@@ -209,6 +219,7 @@ describe("db.transaction() — multi-hop onUpdate cascade", () => {
         store: "users",
         key: "id",
         fields: { id: "String", slug: "String" },
+        indexes: { bySlug: { keyPath: "slug", unique: true } },
         relations: {
           posts: {
             to: "Post",
@@ -223,6 +234,7 @@ describe("db.transaction() — multi-hop onUpdate cascade", () => {
         store: "posts",
         key: "id",
         fields: { id: "String", authorSlug: "String" },
+        indexes: { byAuthorSlug: { keyPath: "authorSlug", unique: true } },
         relations: {
           comments: {
             to: "Comment",

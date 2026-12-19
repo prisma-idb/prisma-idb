@@ -17,23 +17,28 @@ import { idbOrm, type IdbQueryExecutorWithTransaction, type IdbStoreAccessor } f
 const databases: IDBDatabase[] = [];
 let counter = 0;
 
-/** Build the real client over string storage, with optional Decimal indexes. */
-async function setup(indexed: boolean, values: (string | null)[] = ["9", "10", "100", "2.5"], includePeers = false) {
+/** Build the real client over string storage, with optional Decimal indexes and a `Group` parent of category "a". */
+async function openOrm(indexed: boolean, values: (string | null)[], withGroups: boolean) {
   const contract = defineContract({
     family: idbFamilyPack,
     target: idbTargetPack,
     models: {
+      ...(withGroups
+        ? {
+            Group: {
+              store: "groups",
+              key: "id",
+              fields: { id: "String" },
+              relations: {
+                items: { to: "Item", cardinality: "1:N" as const, on: { local: ["id"], target: ["category"] } },
+              },
+            },
+          }
+        : {}),
       Item: {
         store: "items",
         key: "id",
         fields: { id: "String", price: "Decimal?", label: "String", category: "String" },
-        ...(includePeers
-          ? {
-              relations: {
-                peers: { to: "Item", cardinality: "1:N" as const, on: { local: ["category"], target: ["category"] } },
-              },
-            }
-          : {}),
         indexes: indexed
           ? {
               byPrice: { keyPath: "price", unique: false },
@@ -55,6 +60,7 @@ async function setup(indexed: boolean, values: (string | null)[] = ["9", "10", "
         store.createIndex("byCategoryPrice", ["category", "price"]);
       }
       values.forEach((price, i) => store.put({ id: String(i), price, label: price ?? "null", category: "a" }));
+      if (withGroups) req.result.createObjectStore("groups", { keyPath: "id" }).put({ id: "a" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -71,8 +77,12 @@ async function setup(indexed: boolean, values: (string | null)[] = ["9", "10", "
       );
     },
   };
-  const orm = idbOrm({ contract, executor }) as unknown as Record<string, IdbStoreAccessor<never, never>>;
-  return orm["items"]!;
+  return idbOrm({ contract, executor }) as unknown as Record<string, IdbStoreAccessor<never, never>>;
+}
+
+/** Build the real client over string storage, with optional Decimal indexes. */
+async function setup(indexed: boolean, values: (string | null)[] = ["9", "10", "100", "2.5"]) {
+  return (await openOrm(indexed, values, false))["items"]!;
 }
 
 afterEach(() => databases.splice(0).forEach((db) => db.close()));
@@ -179,10 +189,10 @@ describe.each([false, true])("Decimal predicate regressions (indexed: %s)", (ind
   });
 
   it("uses related-model Decimal metadata for refined include ordering", async () => {
-    const items = await setup(indexed, ["9", "10", "100", "2.5"], true);
-    const rows = await items
-      .include("peers" as never, (peers) =>
-        peers
+    const groups = (await openOrm(indexed, ["9", "10", "100", "2.5"], true))["groups"]!;
+    const rows = await groups
+      .include("items" as never, (items) =>
+        items
           .where(() => fieldFilter("price", "gt", "9"))
           .orderBy({ price: "desc" })
           .skip(1)
@@ -190,10 +200,8 @@ describe.each([false, true])("Decimal predicate regressions (indexed: %s)", (ind
       )
       .all()
       .toArray();
-    expect(rows).toHaveLength(4);
-    for (const row of rows) {
-      expect((row["peers"] as Record<string, unknown>[]).map((peer) => peer["price"])).toEqual(["10"]);
-    }
+    expect(rows).toHaveLength(1);
+    expect((rows[0]!["items"] as Record<string, unknown>[]).map((item) => item["price"])).toEqual(["10"]);
   });
 
   it("uses numeric matches for writes and preserves the supplied storage text", async () => {

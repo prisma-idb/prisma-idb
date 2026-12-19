@@ -1,0 +1,5 @@
+{
+  "contract": null,
+  "error": "IDB_NON_UNIQUE_RELATION_REFERENCE: Relation \"Post.author\" references fields (email) of \"User\" that are not unique. Reference the primary key of \"User\", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL).",
+  "hashes": null
+}
