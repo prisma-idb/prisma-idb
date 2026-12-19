@@ -16,7 +16,7 @@ export interface ModelWritePolicy<TField extends string = string> {
  * any model and field name.
  */
 export type ModelWritePolicies<TClientContract extends SyncServerContract = SyncServerContract> = Readonly<{
-  [M in SyncModelName<TClientContract>]?: ModelWritePolicy<SyncFieldName<TClientContract, M>>;
+  [M in SyncModelName<TClientContract>]?: ModelWritePolicy<SyncFieldName<TClientContract, M>> | undefined;
 }>;
 
 /** Recognizes a field map without treating null or arrays as records. */

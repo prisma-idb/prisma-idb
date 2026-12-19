@@ -47,7 +47,7 @@ function typeOnlyCalls(): void {
   createSqlSync({
     ...base,
     rootModel: "User",
-    writePolicies: { User: policy, Board: { ...policy, writableFields: [] } },
+    writePolicies: { User: policy, Board: { ...policy, writableFields: [] }, Todo: undefined },
   });
 
   // @ts-expect-error "Usr" is not a model in either contract.
@@ -85,7 +85,7 @@ function typeOnlyCalls(): void {
   // @ts-expect-error string fields are not the User model's field names.
   createSqlSync({ ...base, rootModel: "User", writePolicies: { User: widened } });
 
-  // Untyped contracts accept any name; the adapter checks policy models at startup.
+  // Untyped contracts accept any name; the adapter checks policy models and fields at startup.
   createSqlSync({
     contract: plain,
     clientContract: plain,
@@ -96,7 +96,11 @@ function typeOnlyCalls(): void {
   });
 
   // With a typed sync server, policy names come from its client contract.
-  createSqlSyncAdapter({ contract: server, syncServer: typedSyncServer, writePolicies: { User: policy } });
+  createSqlSyncAdapter({
+    contract: server,
+    syncServer: typedSyncServer,
+    writePolicies: { User: policy, Board: undefined },
+  });
   // @ts-expect-error "Boards" is not a model in the sync server's client contract.
   createSqlSyncAdapter({ contract: server, syncServer: typedSyncServer, writePolicies: { Boards: policy } });
   createSqlSyncAdapter({
@@ -123,6 +127,11 @@ function typeOnlyCalls(): void {
   createSqlSyncAdapter({ contract: server, writePolicies: { Board: { ...policy, writableFields: ["ownerId"] } } });
   // @ts-expect-error "Boards" is not a model in the server contract.
   createSqlSyncAdapter({ contract: server, writePolicies: { Boards: policy } });
+  createSqlSyncAdapter({
+    contract: server,
+    // @ts-expect-error "titel" is not a field of Board in the server contract.
+    writePolicies: { Board: { ...policy, writableFields: ["titel"] } },
+  });
 
   createSqlSyncAdapter({ contract: plain, writePolicies: { Anything: { operations: [], writableFields: ["x"] } } });
 }
