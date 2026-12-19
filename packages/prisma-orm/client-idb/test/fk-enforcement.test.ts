@@ -1357,20 +1357,32 @@ describe("onUpdate — setDefault", () => {
     expect(posts[0]?.["authorSlug"]).toBe("alice");
   });
 
-  // Regression test: the row being updated is still present in the store
-  // (with its *old* slug) when `validateSetDefaultPatch` scans for a real
-  // row matching the default — without excluding that row's own key, the
-  // scan would find the row about to change away from "system" and wrongly
-  // treat the default as valid.
+  // The post references "system", which is also the default. Changing that
+  // user's slug resets the post to the same "system", which no row holds
+  // once the update is written.
   it("does not accept the row's own pre-change value as satisfying the default", async () => {
+    const orm = idbOrm({ contract: onUpdateSetDefaultContract, executor });
+    await orm["users"]!.create({ id: "u1", slug: "system", name: "Coincidence" } as never);
+    await orm["posts"]!.create({ id: "p1", authorSlug: "system", title: "Post" } as never);
+
+    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
+      /does not reference a real row/i
+    );
+    expect((await getAllRows(db, "users"))[0]?.["slug"]).toBe("system");
+    expect((await getAllRows(db, "posts"))[0]?.["authorSlug"]).toBe("system");
+  });
+
+  it("updates a row that is the default's target when no child references it", async () => {
     const orm = idbOrm({ contract: onUpdateSetDefaultContract, executor });
     await orm["users"]!.create({ id: "u1", slug: "system", name: "Coincidence" } as never);
     await orm["users"]!.create({ id: "u2", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
-      /does not reference a real row/i
-    );
+    // No post references "system", so no default is written or checked.
+    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+
+    expect((await getAllRows(db, "users")).find((u) => u["id"] === "u1")?.["slug"]).toBe("alice2");
+    expect((await getAllRows(db, "posts"))[0]?.["authorSlug"]).toBe("alice");
   });
 });
 
@@ -1432,6 +1444,22 @@ describe("onUpdate — restrict", () => {
     expect(users[0]?.["slug"]).toBe("alice");
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBe("alice");
+  });
+
+  it("aborts a nested update that changes a referenced field", async () => {
+    const orm = idbOrm({ contract: onUpdateRestrictContract, executor });
+    await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
+    await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
+
+    await expect(
+      orm["users"]!.where({ id: "u1" } as never).update({
+        slug: "alice2",
+        posts: (c: Mutator) => c.create([{ id: "p2", title: "New" }]),
+      } as never)
+    ).rejects.toThrow(/Cannot update User.*orphan child records.*posts/i);
+
+    expect((await getAllRows(db, "users"))[0]?.["slug"]).toBe("alice");
+    expect((await getAllRows(db, "posts")).map((p) => p["id"])).toEqual(["p1"]);
   });
 
   it("succeeds when no child records exist", async () => {
@@ -2078,17 +2106,16 @@ describe("scalar FK validation — values from defaults and nested writes", () =
     expect(await getAllRows(db, "comments")).toHaveLength(0);
   });
 
-  it("nested update: applies onUpdate referential actions", async () => {
+  it("nested update: refuses to change a referenced primary key", async () => {
     await orm["users"]!.create({ id: "system" });
     await orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: null, title: null });
     await orm["comments"]!.create({ id: "c1", postId: "p1" });
-    // Comment.post has no onUpdate, so it defaults to restrict.
     await expect(
       orm["posts"]!.where({ id: "p1" }).update({
         id: "p2",
         comments: (c: Mutator) => c.create([{ id: "c2" }]),
       })
-    ).rejects.toThrow(/Cannot update Post 'p1'/);
+    ).rejects.toThrow(/Cannot change the primary key/);
     expect((await getAllRows(db, "posts")).map((p) => p["id"])).toEqual(["p1"]);
   });
 });
