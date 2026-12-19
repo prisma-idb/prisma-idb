@@ -160,7 +160,7 @@ These are sync adapter restrictions. Prisma schemas can otherwise reference [non
 
 `createSqlSync({ contract, clientContract, rootModel, db, scopeKey, maxBatchSize?, pullLimit?, writePolicies? })` creates the server and SQL adapter with SQL key resolution and default batch limits. It returns `push(request)` and `pull(request)`. Both return a standard `Response`.
 
-With emitted contract types, `rootModel` must name a model in both contracts, and `writePolicies` must use client-contract model and field names. Any other name is a type error. See [Write policies](#write-policies).
+With emitted contract types, `rootModel` must name a model in both contracts, so any other name is a type error. `writePolicies` uses client-contract model and field names; [Write policies](#write-policies) explains which names TypeScript checks.
 
 `db` and `scopeKey` accept a value or a resolver `(request: Request) => value | Promise<value>`. Resolve the scope from the authenticated session. Reject unauthenticated requests in the resolver or middleware. The scope resolver runs before the database resolver. Neither route reads the scope from the body or URL.
 
@@ -197,14 +197,26 @@ app.get("/api/sync/pull", (c) => handlers.pull(c.req.raw));
 writePolicies: {
   User: {
     operations: ["update"],
-    writableFields: ["name", "image", "autoUpdate"],
+    writableFields: ["name"],
   },
 }
 ```
 
-This example allows User profile updates. It forbids User creation, deletion, and writes to other fields, including future fields.
+This example allows updates to a user's name. It forbids User creation, deletion, and writes to other fields, including future fields.
 
-With emitted contract types, a misspelled policy model or field, or a model that exists only on the server, is a type error. Contracts typed as the plain `SyncServerContract` accept any string. For those, adapter construction still throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+With emitted contract types, TypeScript checks policy names. How much it checks depends on where you write the policies:
+
+- **Inline object.** A misspelled model or field, or a model that exists only on the server, is a type error.
+- **Separate variable.** TypeScript checks extra keys only on an inline object. Declare the variable with `satisfies ModelWritePolicies<typeof clientContract>` to get the same checks. A policy annotated as plain `ModelWritePolicy` has `string` fields and doesn't compile against a typed contract.
+- **Untyped contracts.** Contracts typed as the plain `SyncServerContract` accept any string. Adapter construction still throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+
+```ts
+import type { ModelWritePolicies } from "@prisma-idb/sync-server-sql";
+
+const writePolicies = {
+  User: { operations: ["update"], writableFields: ["name"] },
+} satisfies ModelWritePolicies<typeof clientContract>;
+```
 
 Models without a policy retain ordinary write access, subject to ownership and contract validation.
 Both allowlists are required for each configured model. An empty `operations` list forbids all writes.

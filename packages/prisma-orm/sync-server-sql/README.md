@@ -55,14 +55,19 @@ const handlers = createSqlSync({
   db,
   scopeKey: requireAuthenticatedUserId,
   writePolicies: {
-    User: { operations: ["update"], writableFields: ["name", "image", "autoUpdate"] },
+    User: { operations: ["update"], writableFields: ["name"] },
   },
 });
 ```
 
-This policy permits profile updates and rejects User creates, deletes, and updates to any other field, including future fields.
+This policy permits updates to a user's name and rejects User creates, deletes, and updates to any other field, including future fields.
 
-With emitted contract types, a misspelled `rootModel`, policy model or field is a type error, and so is a model that exists only on the server. Contracts typed as the plain `SyncServerContract` accept any string. For those, adapter construction still throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
+With emitted contract types, TypeScript checks these names:
+
+- **`rootModel` in `createSqlSync`.** It must name a model in both contracts.
+- **Inline `writePolicies`.** A misspelled model or field, or a model that exists only on the server, is a type error.
+- **Policies in a separate variable.** TypeScript checks extra keys only on an inline object. Add `satisfies ModelWritePolicies<typeof clientContract>` to the declaration to get the same checks. A policy annotated as plain `ModelWritePolicy` has `string` fields and doesn't compile against a typed contract.
+- **Untyped contracts.** Contracts typed as the plain `SyncServerContract` accept any string. Adapter construction still throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
 
 Models without a policy keep their ordinary write behavior. Ownership and contract validation still apply.
 For each configured model, both allowlists are required. An empty `operations` list forbids all writes.

@@ -58,6 +58,23 @@ function typeOnlyCalls(): void {
   // @ts-expect-error Changelog exists only in the server contract, and clients never write it.
   createSqlSync({ ...base, rootModel: "User", writePolicies: { Changelog: { operations: [], writableFields: [] } } });
 
+  // A separately declared map is checked where `satisfies` names the client contract.
+  const declared = {
+    User: { operations: ["update"], writableFields: ["name"] },
+  } satisfies ModelWritePolicies<ClientContract>;
+  createSqlSync({ ...base, rootModel: "User", writePolicies: declared });
+  const withServerOnly = {
+    User: { operations: ["update"], writableFields: ["name"] },
+    // @ts-expect-error PrivateNote exists only in the server contract.
+    PrivateNote: { operations: ["update"], writableFields: ["title"] },
+  } satisfies ModelWritePolicies<ClientContract>;
+  void withServerOnly;
+
+  // A policy annotated with the untyped ModelWritePolicy has string fields, which a typed contract rejects.
+  const widened: ModelWritePolicy = { operations: ["update"], writableFields: ["name"] };
+  // @ts-expect-error string fields are not the User model's field names.
+  createSqlSync({ ...base, rootModel: "User", writePolicies: { User: widened } });
+
   // Untyped contracts accept any name; the adapter checks policy models at startup.
   createSqlSync({
     contract: plain,
