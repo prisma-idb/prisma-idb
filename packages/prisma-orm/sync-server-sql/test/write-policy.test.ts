@@ -34,7 +34,9 @@ describe("per-model write policies", () => {
         writePolicies: { User: { operations: ["update"], writableFields: ["id", "nmae"] } },
       })
     ).toThrow(
-      'createSqlSyncAdapter: write policy for model "User" lists "nmae", which is not a field of that model in the contract.'
+      new Error(
+        'createSqlSyncAdapter: write policy for model "User" lists "nmae", which is not a field of that model in the contract.'
+      )
     );
   });
 
