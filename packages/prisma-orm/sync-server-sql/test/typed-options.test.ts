@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expectTypeOf, it } from "vitest";
 import type { SyncServer, SyncServerContract } from "@prisma-idb/sync-server";
 import { createSqlSync, createSqlSyncAdapter } from "../src/exports/index";
 import type { ModelWritePolicies, ModelWritePolicy } from "../src/exports/index";
@@ -12,7 +12,7 @@ type ServerContract = Contract;
 type ServerDomain = ServerContract["domain"];
 type ServerNamespace = ServerDomain["namespaces"]["public"];
 
-/** The fixture contract without its server-only models, as `testClientContract` projects it. */
+/** A minimal client projection for these tests: the fixture contract without Changelog and PrivateNote. */
 type ClientContract = Omit<ServerContract, "domain"> & {
   readonly domain: Omit<ServerDomain, "namespaces"> & {
     readonly namespaces: {
@@ -110,6 +110,9 @@ function typeOnlyCalls(): void {
   createSqlSyncAdapter({ contract: plain, writePolicies: { Anything: { operations: [], writableFields: ["x"] } } });
 }
 
+// Reference the helper without calling it, so its calls are type-checked but never run.
+void typeOnlyCalls;
+
 describe("typed sync-server-sql options", () => {
   it("derives policy keys and fields from the client contract type", () => {
     expectTypeOf<keyof ModelWritePolicies<ClientContract>>().toEqualTypeOf<
@@ -119,9 +122,5 @@ describe("typed sync-server-sql options", () => {
       ModelWritePolicy<"id" | "ownerId">
     >();
     expectTypeOf<ModelWritePolicies>().toEqualTypeOf<Readonly<Record<string, ModelWritePolicy | undefined>>>();
-  });
-
-  it("keeps the type-only calls out of the runtime suite", () => {
-    expect(typeOnlyCalls).toBeTypeOf("function");
   });
 });
