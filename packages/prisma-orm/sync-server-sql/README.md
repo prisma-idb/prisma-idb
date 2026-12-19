@@ -61,7 +61,7 @@ const handlers = createSqlSync({
 ```
 
 This policy permits profile updates and rejects User creates, deletes, and updates to any other field, including future fields.
-Adapter construction throws if a policy names a model absent from the contract.
+Adapter construction throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
 Models without a policy keep their ordinary write behavior. Ownership and contract validation still apply.
 For each configured model, both allowlists are required. An empty `operations` list forbids all writes.
 
