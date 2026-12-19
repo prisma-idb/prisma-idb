@@ -93,7 +93,8 @@ export function createSqlSyncAdapter<
   const { contract, getKeyField = sqlGetKeyField, contractCheck = "required" } = options;
   // The runtime works on model and field names as plain strings.
   const syncServer: SyncServer | undefined = options.syncServer;
-  const writePolicies: ModelWritePolicies = options.writePolicies ?? {};
+  // Default only an omitted option, so a null policy map still throws below.
+  const { writePolicies = {} }: { readonly writePolicies?: ModelWritePolicies } = options;
   // Model access assumes PostgreSQL's `public` schema and its codecs. Other SQL targets
   // are refused here rather than failing later, on the first push or pull.
   if (contract.target !== "postgres") {

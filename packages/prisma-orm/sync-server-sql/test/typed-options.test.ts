@@ -30,6 +30,8 @@ declare const typedSyncServer: SyncServer<ClientContract>;
 declare const db: object;
 
 const policy = { operations: ["update"], writableFields: ["name"] } as const;
+// Valid for PrivateNote in the server contract, so only the contract that names the models decides the outcome.
+const privateNotePolicy = { operations: ["update"], writableFields: ["title"] } as const;
 
 // Never called: createSqlSync needs a database, and these calls exist only for the type checker.
 function typeOnlyCalls(): void {
@@ -76,11 +78,15 @@ function typeOnlyCalls(): void {
     // @ts-expect-error "titel" is not a field of Board.
     writePolicies: { Board: { ...policy, writableFields: ["titel"] } },
   });
-  // @ts-expect-error PrivateNote is not in the sync server's client contract.
-  createSqlSyncAdapter({ contract: server, syncServer: typedSyncServer, writePolicies: { PrivateNote: policy } });
+  createSqlSyncAdapter({
+    contract: server,
+    syncServer: typedSyncServer,
+    // @ts-expect-error PrivateNote is not in the sync server's client contract.
+    writePolicies: { PrivateNote: privateNotePolicy },
+  });
 
   // Without a sync server, policy names come from the server contract.
-  createSqlSyncAdapter({ contract: server, writePolicies: { PrivateNote: { ...policy, writableFields: ["title"] } } });
+  createSqlSyncAdapter({ contract: server, writePolicies: { PrivateNote: privateNotePolicy } });
   // @ts-expect-error "Boards" is not a model in the server contract.
   createSqlSyncAdapter({ contract: server, writePolicies: { Boards: policy } });
 

@@ -78,6 +78,11 @@ describe("per-model write policies", () => {
     ).toThrow('lists "nmae"');
   });
 
+  it("rejects a null policy map instead of treating it as no policies", () => {
+    // JavaScript callers can pass null; only an omitted option means no policies.
+    expect(() => createSqlSyncAdapter({ contract: testContract, writePolicies: null as never })).toThrow(TypeError);
+  });
+
   it("allows creates with listed payload fields", async () => {
     const db = await testDb();
     expect(
