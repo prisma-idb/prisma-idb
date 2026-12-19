@@ -94,10 +94,21 @@ export function createSqlSyncAdapter(options: CreateSqlSyncAdapterOptions): SqlS
       `createSqlSyncAdapter: only PostgreSQL contracts are supported, but this contract targets "${String(contract.target)}".`
     );
   }
-  const models = new Set(Object.keys(domainModelsAtDefaultNamespace(contract.domain)));
-  for (const model of Object.keys(writePolicies)) {
+  const domainModels = domainModelsAtDefaultNamespace(contract.domain);
+  const models = new Set(Object.keys(domainModels));
+  for (const [model, policy] of Object.entries(writePolicies)) {
     if (!models.has(model)) {
       throw new Error(`createSqlSyncAdapter: write policy model "${model}" is not in the contract.`);
+    }
+    if (policy === undefined) continue;
+    // A misspelled field would otherwise reject every write to the intended field at request time.
+    const modelFields = domainModels[model]!.fields;
+    for (const field of policy.writableFields) {
+      if (!Object.hasOwn(modelFields, field)) {
+        throw new Error(
+          `createSqlSyncAdapter: write policy for model "${model}" lists "${field}", which is not a field of that model in the contract.`
+        );
+      }
     }
   }
   if (syncServer) {

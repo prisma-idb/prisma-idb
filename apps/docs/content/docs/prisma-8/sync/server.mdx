@@ -198,7 +198,7 @@ writePolicies: {
 ```
 
 This example allows User profile updates. It forbids User creation, deletion, and writes to other fields, including future fields.
-Adapter construction throws if a policy names a model absent from the contract.
+Adapter construction throws if a policy names a model absent from the contract, or lists a `writableFields` entry that is not a field of its model.
 Models without a policy retain ordinary write access, subject to ownership and contract validation.
 Both allowlists are required for each configured model. An empty `operations` list forbids all writes.
 

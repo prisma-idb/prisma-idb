@@ -27,6 +27,55 @@ describe("per-model write policies", () => {
     ).toThrow('createSqlSyncAdapter: write policy model "Usr" is not in the contract.');
   });
 
+  it("rejects a writable field that is not a field of the model", () => {
+    expect(() =>
+      createSqlSyncAdapter({
+        contract: testContract,
+        writePolicies: { User: { operations: ["update"], writableFields: ["id", "nmae"] } },
+      })
+    ).toThrow(
+      'createSqlSyncAdapter: write policy for model "User" lists "nmae", which is not a field of that model in the contract.'
+    );
+  });
+
+  it("rejects prototype property names as writable fields", () => {
+    for (const field of ["constructor", "toString"]) {
+      expect(() =>
+        createSqlSyncAdapter({
+          contract: testContract,
+          writePolicies: { User: { operations: ["update"], writableFields: [field] } },
+        })
+      ).toThrow(`lists "${field}"`);
+    }
+  });
+
+  it("accepts the primary key, ordinary fields, an empty list and an undefined policy", () => {
+    expect(() =>
+      createSqlSyncAdapter({
+        contract: testContract,
+        writePolicies: {
+          User: { operations: ["create", "update"], writableFields: ["id", "name"] },
+          Board: { operations: ["delete"], writableFields: [] },
+        },
+      })
+    ).not.toThrow();
+    expect(() => createSqlSyncAdapter({ contract: testContract, writePolicies: { User: undefined } })).not.toThrow();
+  });
+
+  it("makes createSqlSync throw at construction for an unknown writable field", async () => {
+    const db = await testDb();
+    expect(() =>
+      createSqlSync({
+        contract: testContract,
+        clientContract: testClientContract,
+        rootModel: "User",
+        db,
+        scopeKey: "u1",
+        writePolicies: { User: { operations: ["update"], writableFields: ["nmae"] } },
+      })
+    ).toThrow('lists "nmae"');
+  });
+
   it("allows creates with listed payload fields", async () => {
     const db = await testDb();
     expect(
