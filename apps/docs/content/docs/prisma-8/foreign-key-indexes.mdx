@@ -25,7 +25,12 @@ const relations = {
 } as const;
 ```
 
-Repeat the opt-out for every owning relation whose implicit indexes you want to suppress. If several relations share a field, all of them must opt out. Declared indexes remain in place. Use the opt-out for foreign-key types that IndexedDB cannot index, such as `Boolean`, `BigInt`, or `Json`.
+Consider these cases when you opt out.
+
+- **Shared foreign-key fields.** If several owning relations share a field, set `index: false` on each of them to suppress its implicit index.
+- **Declared indexes.** The opt-out leaves them in place.
+- **Field types that IndexedDB can't index.** Use the opt-out for foreign keys such as `Boolean`, `BigInt` or `Json`.
+- **Parent deletes and updates.** When you delete a parent or change a referenced value, the client scans the child store if it has no usable index or primary-key lookup.
 
 A declared index replaces the implicit one only when its name matches the foreign-key field and its key path contains that field alone. Check differently named and compound indexes before assuming that no new indexes will be added. See the [index reference](/docs/prisma-8/contract-authoring#foreign-key-indexes) for the exact rules.
 

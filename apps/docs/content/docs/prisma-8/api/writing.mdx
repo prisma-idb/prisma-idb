@@ -217,7 +217,25 @@ Without them, deleting a user who still has todos fails:
 Cannot delete User 'user_1': child records exist on relation 'todos'. Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation.
 ```
 
-Both actions default to `Restrict`, matching Postgres, where an undeclared action is `NO ACTION`. So a synced app's client and server refuse the same changes. An update only triggers `onUpdate` when a referenced value actually changes.
+The client applies referential actions to every many-to-one foreign key. In the example, the error shows `todos` if `User` declares that inverse relation. If only `Todo.user` is declared, the error shows `Todo.user`.
+
+Both actions default to `Restrict`. Postgres defaults to `NO ACTION`, which also rejects a change that would orphan a child. An `onUpdate` action runs only when a referenced value changes.
+
+#### Referenced fields and uniqueness
+
+Reference the parent's primary-key fields or fields with a matching unique index. When the referenced fields are non-unique, the result for `Cascade`, `SetNull` and `SetDefault` depends on how you declare the relation.
+
+- **Only the child declares the relation.** The client rejects the delete or update if matching children exist.
+- **The parent declares the inverse.** The action affects every child that matches the old referenced value. That can include children of another parent with the same value.
+
+A unique index can hold legacy Decimal keys with spellings such as `1.0` and `1.00`. When only the child declares the relation, the client rejects the action if those keys compare equal and matching children exist.
+
+#### Finding child rows
+
+The client uses the child's foreign-key index when the lookup supports it. Two cases can require a scan.
+
+- **Decimal comparisons.** IndexedDB indexes Decimal values as strings. Comparing them as numbers may require a scan.
+- **`index: false` in a TypeScript contract.** With no usable index or primary-key lookup, the client scans the child store.
 
 <Cards>
   <Card title="Querying" href="/docs/prisma-8/api/querying" />
