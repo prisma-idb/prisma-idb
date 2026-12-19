@@ -61,13 +61,14 @@
                 }
               },
               "storage": {
-                "keyPath": "id",
-                "relations": {
-                  "parent": {
+                "foreignKeys": [
+                  {
                     "onDelete": "setNull",
-                    "onUpdate": "cascade"
+                    "onUpdate": "cascade",
+                    "relation": "parent"
                   }
-                },
+                ],
+                "keyPath": "id",
                 "storeName": "node"
               }
             }

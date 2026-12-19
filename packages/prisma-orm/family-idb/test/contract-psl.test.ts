@@ -40,7 +40,7 @@ type TestContractModel = {
   readonly fields: Record<string, TestContractField>;
   readonly relations: Record<string, unknown>;
   readonly storage: {
-    readonly relations: Record<string, unknown>;
+    readonly foreignKeys?: readonly Record<string, unknown>[];
     readonly fieldDefaults?: Record<string, unknown>;
   };
 };
@@ -769,7 +769,7 @@ describe("interpretPslDocumentToIdbContract", () => {
       expect(models["Comment"]!.relations["user"]).toMatchObject({ cardinality: "N:1", nullable: true });
     });
 
-    it("stores onDelete in IdbModelStorage.relations", () => {
+    it("stores onDelete in the model's foreign keys", () => {
       const result = interpret(`
         model User {
           id    String @id
@@ -785,10 +785,10 @@ describe("interpretPslDocumentToIdbContract", () => {
       if (!result.ok) return;
 
       const postModel = result.value.domain.namespaces[NS]!.models["Post"] as unknown as TestContractModel;
-      expect(postModel.storage.relations["user"]).toMatchObject({ onDelete: "cascade" });
+      expect(postModel.storage.foreignKeys).toEqual([{ relation: "user", onDelete: "cascade" }]);
     });
 
-    it("stores onUpdate in IdbModelStorage.relations", () => {
+    it("stores onUpdate in the model's foreign keys", () => {
       const result = interpret(`
         model User {
           id    String @id
@@ -804,7 +804,32 @@ describe("interpretPslDocumentToIdbContract", () => {
       if (!result.ok) return;
 
       const postModel = result.value.domain.namespaces[NS]!.models["Post"] as unknown as TestContractModel;
-      expect(postModel.storage.relations["user"]).toMatchObject({ onUpdate: "setNull" });
+      expect(postModel.storage.foreignKeys).toEqual([{ relation: "user", onUpdate: "setNull" }]);
+    });
+
+    it("lists every foreign key in field declaration order", () => {
+      const result = interpret(`
+        model User {
+          id     String @id
+          edited Post[] @relation("edited")
+          posts  Post[] @relation("authored")
+        }
+        model Post {
+          id       String @id
+          editorId String
+          editor   User   @relation("edited", fields: [editorId], references: [id])
+          authorId String
+          author   User   @relation("authored", fields: [authorId], references: [id], onDelete: Cascade)
+        }
+      `);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+
+      const postModel = result.value.domain.namespaces[NS]!.models["Post"] as unknown as TestContractModel;
+      expect(postModel.storage.foreignKeys).toEqual([
+        { relation: "editor" },
+        { relation: "author", onDelete: "cascade" },
+      ]);
     });
 
     it("stores both onDelete and onUpdate on the same relation", () => {
@@ -823,7 +848,7 @@ describe("interpretPslDocumentToIdbContract", () => {
       if (!result.ok) return;
 
       const postModel = result.value.domain.namespaces[NS]!.models["Post"] as unknown as TestContractModel;
-      expect(postModel.storage.relations["user"]).toMatchObject({ onDelete: "cascade", onUpdate: "restrict" });
+      expect(postModel.storage.foreignKeys).toEqual([{ relation: "user", onDelete: "cascade", onUpdate: "restrict" }]);
     });
 
     it("errors on an unknown onUpdate value", () => {
@@ -874,6 +899,42 @@ describe("interpretPslDocumentToIdbContract", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.failure.diagnostics[0]!.code).toBe("IDB_MISSING_RELATION_ATTRIBUTE");
+    });
+
+    it.each([
+      {
+        attribute: "@relation(onDelete: Cascade)",
+        code: "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+        message:
+          'Back-relation list field "User.posts" can\'t declare onDelete or onUpdate. Declare them on the relation field in "Post" that holds the foreign key.',
+      },
+      {
+        attribute: "@relation(onUpdate: SetNull)",
+        code: "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+        message:
+          'Back-relation list field "User.posts" can\'t declare onDelete or onUpdate. Declare them on the relation field in "Post" that holds the foreign key.',
+      },
+      {
+        attribute: "@relation(fields: [id], references: [userId])",
+        code: "IDB_INVALID_RELATION",
+        message:
+          'Back-relation list field "User.posts" can\'t declare fields or references. Declare them on the relation field in "Post" that holds the foreign key.',
+      },
+    ])("rejects $attribute on a back-relation list", ({ attribute, code, message }) => {
+      const result = interpret(`
+        model User {
+          id    String @id
+          posts Post[] ${attribute}
+        }
+        model Post {
+          id     String @id
+          userId String
+          user   User   @relation(fields: [userId], references: [id])
+        }
+      `);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics).toEqual([expect.objectContaining({ code, message })]);
     });
 
     it("errors when backrelation has no matching FK", () => {

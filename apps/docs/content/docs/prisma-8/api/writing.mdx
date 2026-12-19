@@ -201,7 +201,7 @@ When you delete a row, or update a field that other rows refer to, each relation
 | `SetNull`            | Their foreign key is set to `null`. The field must be optional.                          |
 | `SetDefault`         | Their foreign key is set to its `@default` value, which must point at a row that exists. |
 
-Declare the actions on the relation in your schema:
+Declare the actions on the relation that holds the foreign key, as in Prisma:
 
 ```prisma
 model Todo {

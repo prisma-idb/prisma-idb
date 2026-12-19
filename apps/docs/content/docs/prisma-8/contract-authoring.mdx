@@ -37,7 +37,7 @@ The TypeScript input contains `family`, `target`, optional `enums`, and `models`
 | `@@unique([orgId, email])`                      | `indexes: { orgId_email_unique: { keyPath: ["orgId", "email"], unique: true } }`                     |
 | `@@index([userId], name: "byUser")`             | `indexes: { byUser: { keyPath: "userId" } }`                                                         |
 | `@relation(fields: [userId], references: [id])` | `relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } }` |
-| `onDelete: Cascade`, `onUpdate: SetNull`        | `onDelete: "cascade"`, `onUpdate: "setNull"` on the relation                                         |
+| `onDelete: Cascade`, `onUpdate: SetNull`        | `onDelete: "cascade"`, `onUpdate: "setNull"` on the `"N:1"` relation                                 |
 | `enum Role { USER ADMIN }`                      | Top-level `enums: { Role: ["USER", "ADMIN"] }`                                                       |
 | `role Role`, `roles Role[]`                     | `fields: { role: "Role", roles: "Role[]" }`                                                          |
 | `@idb.exclude` on a scalar field                | `excludeFields: ["secret"]` on the model                                                             |
@@ -46,6 +46,11 @@ The TypeScript input contains `family`, `target`, optional `enums`, and `models`
 PSL uses a model name with its first letter lowercased as the default store name. TypeScript requires an explicit `store`. Each model needs its own store: two models with the same store name, such as `model Todo` and `model todo` without `@@map`, produce `IDB_DUPLICATE_STORE_NAME`. Index names default to the joined field names, with `_unique` for unique indexes. TypeScript uses the keys of `indexes` as names.
 
 Both `onDelete` and `onUpdate` default to `Restrict` in PSL and `"restrict"` in TypeScript. The other actions are `SetDefault` / `"setDefault"` and `NoAction` / `"noAction"`. `NoAction` behaves like `Restrict`.
+
+Only the relation that holds the foreign key declares actions, as in Prisma:
+
+- **PSL:** the field with `@relation(fields: [...], references: [...])`. Actions on a back-relation list produce `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY`, and `fields` or `references` on a list produce `IDB_INVALID_RELATION`.
+- **TypeScript:** the `"N:1"` relation. The `RelationDef` type and contract validation both reject actions on a `"1:N"` or `"1:1"` relation, with `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY`. For a one-to-one relation, declare the side that holds the foreign key as `"N:1"` and the other side as `"1:1"`.
 
 TypeScript uses `"1:N"` for a backrelation and `"1:1"` or `"N:1"` for a to-one relation. For a backrelation, `on.local` names the parent key and `on.target` names the child's foreign key. To-one nullability defaults to whether any local field is nullable. The optional `nullable` property overrides it.
 
@@ -227,16 +232,16 @@ export function buildContract(input: DefineContractInput) {
 
 ### Relations and client projection
 
-| Code                                        | Meaning                                                                                                        |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `IDB_INVALID_RELATION`                      | A relation declaration is malformed, references an unknown model, or sits on a field whose type isn't a model. |
-| `IDB_IGNORED_FIELD_REFERENCED`              | A key, index or retained relation uses an `@ignore` field.                                                     |
-| `IDB_MISSING_RELATION_ATTRIBUTE`            | A PSL to-one relation has no `@relation` declaration.                                                          |
-| `IDB_UNKNOWN_REFERENTIAL_ACTION`            | A PSL relation names an unsupported referential action.                                                        |
-| `IDB_CONFLICTING_RELATION_ACTIONS`          | Reciprocal relations both declare the same referential action.                                                 |
-| `IDB_NON_UNIQUE_RELATION_REFERENCE`         | A relation references parent fields that are neither the primary key nor covered exactly by one unique index.  |
-| `IDB_UNRESOLVED_BACKRELATION`               | A backrelation has no matching owning relation after projection.                                               |
-| `IDB_CANNOT_EXCLUDE_KEY_FIELD`              | Client projection removes a model's primary-key field.                                                         |
-| `IDB_CANNOT_EXCLUDE_RELATION_FIELD`         | Client projection removes a field needed by a surviving relation.                                              |
-| `IDB_EXCLUDE_ON_RELATION_FIELD_UNSUPPORTED` | Client projection attempts to exclude a relation field directly.                                               |
-| `IDB_UNKNOWN_EXCLUDED_FIELD`                | A TypeScript exclusion names an undeclared field.                                                              |
+| Code                                        | Meaning                                                                                                                                                                       |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDB_INVALID_RELATION`                      | A relation declaration is malformed, references an unknown model, sits on a field whose type isn't a model, or declares `fields` or `references` on a PSL back-relation list. |
+| `IDB_IGNORED_FIELD_REFERENCED`              | A key, index or retained relation uses an `@ignore` field.                                                                                                                    |
+| `IDB_MISSING_RELATION_ATTRIBUTE`            | A PSL to-one relation has no `@relation` declaration.                                                                                                                         |
+| `IDB_UNKNOWN_REFERENTIAL_ACTION`            | A PSL relation names an unsupported referential action.                                                                                                                       |
+| `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY`    | A TypeScript relation other than `"N:1"`, or a PSL back-relation list, declares `onDelete` or `onUpdate`. Only the side that holds the foreign key can.                       |
+| `IDB_NON_UNIQUE_RELATION_REFERENCE`         | A relation references parent fields that are neither the primary key nor covered exactly by one unique index.                                                                 |
+| `IDB_UNRESOLVED_BACKRELATION`               | A backrelation has no matching owning relation after projection.                                                                                                              |
+| `IDB_CANNOT_EXCLUDE_KEY_FIELD`              | Client projection removes a model's primary-key field.                                                                                                                        |
+| `IDB_CANNOT_EXCLUDE_RELATION_FIELD`         | Client projection removes a field needed by a surviving relation.                                                                                                             |
+| `IDB_EXCLUDE_ON_RELATION_FIELD_UNSUPPORTED` | Client projection attempts to exclude a relation field directly.                                                                                                              |
+| `IDB_UNKNOWN_EXCLUDED_FIELD`                | A TypeScript exclusion names an undeclared field.                                                                                                                             |

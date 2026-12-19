@@ -143,14 +143,16 @@ export type IdbMutationDefaultGeneratorId =
   "timestampNow" | "literal" | "uuidv4" | "uuidv7" | "cuid2" | "ulid" | "nanoid" | "ksuid";
 
 /**
- * Per-relation storage metadata attached to {@link IdbModelStorage}.
+ * One foreign key of a model, attached to {@link IdbModelStorage}.
  *
+ * `relation` names the model's `"N:1"` relation that holds the foreign key.
  * Both actions default to `'restrict'` when omitted, and `'noAction'`
  * behaves like `'restrict'`. That matches what Postgres does with the same
  * Prisma 8 schema (no clause, so `NO ACTION`), so a synced app's client and
  * server agree on which changes are allowed.
  */
-export type IdbRelationStorage = {
+export type IdbForeignKeyStorage = {
+  readonly relation: string;
   readonly onDelete?: IdbReferentialAction; // default: 'restrict'
   readonly onUpdate?: IdbReferentialAction; // default: 'restrict'
 };
@@ -159,8 +161,14 @@ export type IdbRelationStorage = {
  * Per-model storage metadata stored in `contract.models[ModelName].storage`.
  *
  * Tells the runtime (and the generated client) which object store owns this model
- * and which field is its primary key. `relations` carries per-relation enforcement
- * metadata (e.g. `onDelete`) mirroring the SQL target's FK constraint metadata.
+ * and which field is its primary key.
+ *
+ * `foreignKeys` lists every `"N:1"` relation of the model with its referential
+ * actions, in declaration order. It is a list because emitting a contract sorts
+ * object keys, and the order matters: Postgres runs a model's foreign-key actions
+ * in the order the constraints were created, which is the order the relations are
+ * declared.
+ *
  * `fieldDefaults` carries literal `@default(...)` values, keyed by field name —
  * feeds the `setDefault` referential action (a child's FK field is reset to its
  * own declared default, not the parent's). Only ever populated from a *literal*
@@ -170,7 +178,7 @@ export type IdbRelationStorage = {
 export type IdbModelStorage = {
   readonly storeName: string;
   readonly keyPath: IdbKeyPath;
-  readonly relations?: Record<string, IdbRelationStorage>;
+  readonly foreignKeys?: readonly IdbForeignKeyStorage[];
   readonly fieldDefaults?: Record<string, string | number | boolean>;
 };
 

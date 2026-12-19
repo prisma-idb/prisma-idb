@@ -309,7 +309,6 @@ const compoundParentRelationContract = defineContract({
           to: "Grant",
           cardinality: "1:N",
           on: { local: ["orgId", "userId"], target: ["grantOrgId", "grantUserId"] },
-          onDelete: "cascade",
         },
       },
     },
@@ -317,6 +316,15 @@ const compoundParentRelationContract = defineContract({
       store: "grants",
       key: "id",
       fields: { id: "String", grantOrgId: "String", grantUserId: "String", permission: "String" },
+      relations: {
+        membership: {
+          to: "Membership",
+          cardinality: "N:1",
+          on: { local: ["grantOrgId", "grantUserId"], target: ["orgId", "userId"] },
+          onDelete: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -381,7 +389,6 @@ const bothCompoundContract = defineContract({
           to: "TeamMember",
           cardinality: "1:N",
           on: { local: ["orgId", "teamId"], target: ["memberOrgId", "memberTeamId"] },
-          onDelete: "cascade",
         },
       },
     },
@@ -389,6 +396,15 @@ const bothCompoundContract = defineContract({
       store: "teamMembers",
       key: ["memberOrgId", "memberTeamId", "userId"],
       fields: { memberOrgId: "String", memberTeamId: "String", userId: "String", role: "String" },
+      relations: {
+        team: {
+          to: "Team",
+          cardinality: "N:1",
+          on: { local: ["memberOrgId", "memberTeamId"], target: ["orgId", "teamId"] },
+          onDelete: "cascade",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -447,11 +463,17 @@ const selfReferentialCompoundContract = defineContract({
       key: ["treeId", "nodeId"],
       fields: { treeId: "String", nodeId: "String", parentNodeId: "String?", name: "String" },
       relations: {
+        parent: {
+          to: "Node",
+          cardinality: "N:1",
+          on: { local: ["treeId", "parentNodeId"], target: ["treeId", "nodeId"] },
+          onDelete: "cascade",
+          index: false,
+        },
         children: {
           to: "Node",
           cardinality: "1:N",
           on: { local: ["treeId", "nodeId"], target: ["treeId", "parentNodeId"] },
-          onDelete: "cascade",
         },
       },
     },
@@ -482,8 +504,9 @@ describe("cascade cycle-guard with a compound-keyed self-referential model", () 
 
   it("terminates on a mutual-reference cycle between two compound-keyed rows instead of hanging", async () => {
     const orm = idbOrm({ contract: selfReferentialCompoundContract, executor });
-    await orm["nodes"]!.create({ treeId: "t1", nodeId: "x", parentNodeId: "y", name: "X" } as never);
+    await orm["nodes"]!.create({ treeId: "t1", nodeId: "x", parentNodeId: null, name: "X" } as never);
     await orm["nodes"]!.create({ treeId: "t1", nodeId: "y", parentNodeId: "x", name: "Y" } as never);
+    await orm["nodes"]!.where({ treeId: "t1", nodeId: "x" } as never).update({ parentNodeId: "y" } as never);
 
     await orm["nodes"]!.delete(["t1", "x"] as never);
 
@@ -513,7 +536,6 @@ const compoundSetDefaultContract = defineContract({
           to: "Post",
           cardinality: "1:N",
           on: { local: ["id"], target: ["authorId"] },
-          onDelete: "setDefault",
         },
       },
     },
@@ -522,6 +544,15 @@ const compoundSetDefaultContract = defineContract({
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
       fieldDefaults: { authorId: "system" },
+      relations: {
+        user: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "setDefault",
+          index: false,
+        },
+      },
     },
   },
 });
@@ -554,10 +585,10 @@ describe("setDefault self-exclusion with a compound-keyed parent", () => {
 
   it("throws instead of silently dangling when deleting the row that IS the default's target — the row being deleted must not validate itself", async () => {
     const orm = idbOrm({ contract: compoundSetDefaultContract, executor });
-    // Deliberately the ONLY user in the store — "system" only exists as
-    // (about to be) the row being deleted itself; no other "system" row
-    // could satisfy the default post-deletion.
+    // "system" only exists as (about to be) the row being deleted itself;
+    // no other "system" row could satisfy the default post-deletion.
     await orm["users"]!.create({ orgId: "org1", id: "system", name: "The System User" } as never);
+    await orm["users"]!.create({ orgId: "org1", id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
 
     // The relation is enforced from `User`'s own field "id" against Post's
@@ -567,7 +598,7 @@ describe("setDefault self-exclusion with a compound-keyed parent", () => {
     // exclusion bug would let it wrongly "validate" its own default.
     await expect(orm["users"]!.delete(["org1", "system"] as never)).rejects.toThrow(/does not reference a real row/i);
     // The whole transaction rolled back: user still present, post untouched.
-    expect(await getAllRows(db, "users")).toHaveLength(1);
+    expect(await getAllRows(db, "users")).toHaveLength(2);
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorId"]).toBe("u1");
   });

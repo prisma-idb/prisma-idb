@@ -39,7 +39,7 @@ export const contract = defineContract({
         byScore: { keyPath: "score", unique: false },
       },
       relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] }, onDelete: "cascade" },
+        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
       },
     },
     Post: {
@@ -58,8 +58,14 @@ export const contract = defineContract({
         byAuthorId: { keyPath: "authorId", unique: false },
       },
       relations: {
-        author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] }, index: false },
-        tags: { to: "Tag", cardinality: "1:N", on: { local: ["id"], target: ["postId"] }, onDelete: "cascade" },
+        author: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
+        tags: { to: "Tag", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
       },
     },
     Tag: {
@@ -74,7 +80,13 @@ export const contract = defineContract({
         byPostId: { keyPath: "postId", unique: false },
       },
       relations: {
-        post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] }, index: false },
+        post: {
+          to: "Post",
+          cardinality: "N:1",
+          on: { local: ["postId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
       },
     },
     ScalarListSample: {

@@ -180,12 +180,16 @@
               }
             },
             "storage": {
-              "keyPath": "id",
-              "relations": {
-                "author": {
-                  "onDelete": "cascade"
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "author"
+                },
+                {
+                  "relation": "publisher"
                 }
-              },
+              ],
+              "keyPath": "id",
               "storeName": "books"
             }
           },
@@ -293,7 +297,7 @@
         "id": "__unbound__"
       }
     },
-    "storageHash": "4fe8c61e576527d611d0eb6f8b11ba97dadde0a5920065c0819221e9af78896f",
+    "storageHash": "aaf7db573dcc8c924f42aa9c63b830fb046cbe0606f533069fb11d20b9e2b8f9",
     "stores": {
       "activityPreferences": {
         "indexes": {
@@ -302,21 +306,133 @@
             "unique": true
           }
         },
-        "keyPath": "id"
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "activityLevel": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/double@1",
+                "kind": "scalar"
+              }
+            },
+            "effectiveFrom": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "note": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "steps": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/int32@1",
+                "kind": "scalar"
+              }
+            },
+            "userId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "weight": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/double@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "ActivityPreference"
+        }
       },
       "authors": {
-        "keyPath": "id"
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "name": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Author"
+        }
       },
       "books": {
         "indexes": {
+          "authorId": {
+            "keyPath": "authorId"
+          },
           "byAuthor": {
             "keyPath": "authorId"
           },
           "byPublisher": {
             "keyPath": "publisherId"
+          },
+          "publisherId": {
+            "keyPath": "publisherId"
           }
         },
-        "keyPath": "id"
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "authorId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "publisherId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "title": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Book"
+        }
       },
       "items": {
         "indexes": {
@@ -330,10 +446,83 @@
             "keyPath": "score"
           }
         },
-        "keyPath": "id"
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "category": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "note": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "orgId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "rank": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/int32@1",
+                "kind": "scalar"
+              }
+            },
+            "score": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/int32@1",
+                "kind": "scalar"
+              }
+            },
+            "status": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Item"
+        }
       },
       "publishers": {
-        "keyPath": "id"
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "name": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Publisher"
+        }
       }
     }
   },

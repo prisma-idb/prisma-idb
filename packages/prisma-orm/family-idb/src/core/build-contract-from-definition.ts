@@ -11,7 +11,7 @@ import { UNBOUND_DOMAIN_NAMESPACE_ID, crossRef } from "@prisma/orm-framework/con
 import type {
   IdbIndexDefinition,
   IdbModelStorage,
-  IdbReferentialAction,
+  IdbForeignKeyStorage,
   IdbStorage,
   IdbStoreDefinition,
 } from "@prisma-idb/target-idb/pack";
@@ -85,11 +85,13 @@ function buildFields(fields: readonly IdbFieldNode[]): Record<string, ContractFi
 
 /**
  * Build a model's domain relations. Referential actions are IDB storage
- * metadata, so they go to `storage.relations` and not to the domain relation.
+ * metadata, so they go to `storage.foreignKeys` and not to the domain relation.
+ * `foreignKeys` keeps the declaration order of the `"N:1"` relations, which
+ * decides the order their actions run in.
  */
 function buildRelations(model: IdbModelNode): {
   relations: BuiltModel["relations"];
-  relationActions: Record<string, { onDelete?: IdbReferentialAction; onUpdate?: IdbReferentialAction }>;
+  foreignKeys: IdbForeignKeyStorage[];
 } {
   const relations: BuiltModel["relations"] = Object.fromEntries(
     model.relations.map((node) => [
@@ -102,19 +104,14 @@ function buildRelations(model: IdbModelNode): {
       },
     ])
   );
-  const relationActions: Record<string, { onDelete?: IdbReferentialAction; onUpdate?: IdbReferentialAction }> =
-    Object.fromEntries(
-      model.relations
-        .filter((node) => node.onDelete !== undefined || node.onUpdate !== undefined)
-        .map((node) => [
-          node.name,
-          {
-            ...(node.onDelete !== undefined ? { onDelete: node.onDelete } : {}),
-            ...(node.onUpdate !== undefined ? { onUpdate: node.onUpdate } : {}),
-          },
-        ])
-    );
-  return { relations, relationActions };
+  const foreignKeys: IdbForeignKeyStorage[] = model.relations
+    .filter((node) => node.cardinality === "N:1")
+    .map((node) => ({
+      relation: node.name,
+      ...(node.onDelete !== undefined ? { onDelete: node.onDelete } : {}),
+      ...(node.onUpdate !== undefined ? { onUpdate: node.onUpdate } : {}),
+    }));
+  return { relations, foreignKeys };
 }
 
 /** Collect the literal defaults that back the `setDefault` referential action. */
@@ -136,7 +133,7 @@ function storedLiteral<T>(field: IdbFieldNode, value: T): T | string {
 
 /** Build a model's domain entry from its node. */
 function buildModel(model: IdbModelNode): BuiltModel {
-  const { relations, relationActions } = buildRelations(model);
+  const { relations, foreignKeys } = buildRelations(model);
   const fieldDefaults = buildFieldDefaults(model.fields);
   return {
     fields: buildFields(model.fields),
@@ -144,7 +141,7 @@ function buildModel(model: IdbModelNode): BuiltModel {
     storage: {
       storeName: model.storeName,
       keyPath: model.key,
-      ...(Object.keys(relationActions).length > 0 ? { relations: relationActions } : {}),
+      ...(foreignKeys.length > 0 ? { foreignKeys } : {}),
       ...(Object.keys(fieldDefaults).length > 0 ? { fieldDefaults } : {}),
     },
   };
