@@ -84,6 +84,7 @@ function getAllRows(db: IDBDatabase, storeName: string): Promise<Record<string, 
 type Loose = {
   create(d: Record<string, unknown>): Promise<unknown>;
   delete(key: unknown): Promise<unknown>;
+  where(w: Record<string, unknown>): { update(p: Record<string, unknown>): Promise<unknown> };
 };
 
 /** Opens a fresh database and an ORM over `contract`. */
@@ -200,5 +201,52 @@ describe("constraint order", () => {
     await env.orm["note"]!.create({ id: "n1", userId: "u1" });
 
     await expect(env.orm["users"]!.delete("u1")).rejects.toThrow(/relation 'notes'/);
+  });
+
+  it("skips cascade actions when the parent's referenced tuple contains null", async () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Org: {
+          store: "orgs",
+          key: "id",
+          fields: { id: "String", orgId: "String", handle: "String?" },
+          indexes: { byHandle: { keyPath: ["orgId", "handle"], unique: true } },
+          relations: {
+            members: {
+              to: "Member",
+              cardinality: "1:N",
+              on: { local: ["orgId", "handle"], target: ["orgId", "orgHandle"] },
+            },
+          },
+        },
+        Member: {
+          store: "members",
+          key: "id",
+          fields: { id: "String", orgId: "String", orgHandle: "String?" },
+          relations: {
+            org: {
+              to: "Org",
+              cardinality: "N:1",
+              on: { local: ["orgId", "orgHandle"], target: ["orgId", "handle"] },
+              onDelete: "cascade",
+              onUpdate: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", orgId: "acme", handle: null });
+    await env.orm["members"]!.create({ id: "m1", orgId: "acme", orgHandle: null });
+
+    await env.orm["orgs"]!.where({ id: "o1" }).update({ handle: "core" });
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", orgId: "acme", orgHandle: null }]);
+
+    await env.orm["orgs"]!.where({ id: "o1" }).update({ handle: null });
+    await env.orm["orgs"]!.delete("o1");
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", orgId: "acme", orgHandle: null }]);
   });
 });

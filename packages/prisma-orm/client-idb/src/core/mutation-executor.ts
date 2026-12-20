@@ -1068,6 +1068,8 @@ export async function applyReferentialActionsForRowOnUpdate(
       (f) => f in patch && fieldValueChanged(contract, modelName, f, patch[f], oldRow[f])
     );
     if (changedFields.length === 0) continue;
+    // A null referenced tuple matches no child row in Postgres (MATCH SIMPLE).
+    if (!referencedValues(def, oldRow)) continue;
 
     const action = def.onUpdate === "noAction" ? "restrict" : def.onUpdate;
 
@@ -1535,6 +1537,8 @@ export async function applyReferentialActionsForRow(
 
   const meta = makePlanMeta(contract);
   for (const def of getChildEnforcementEdges(contract, modelName)) {
+    // A null referenced tuple matches no child row in Postgres (MATCH SIMPLE).
+    if (!referencedValues(def, row)) continue;
     const action = def.onDelete === "noAction" ? "restrict" : def.onDelete;
 
     const childWhere = buildChildWhereFromRow(def, row);
