@@ -21,6 +21,7 @@ function contractWith(onUpdate: "restrict" | "cascade") {
         store: "accounts",
         key: "id",
         fields: { id: "String", rate: "Decimal", name: "String" },
+        indexes: { byRate: { keyPath: "rate", unique: true } },
         relations: {
           entries: {
             to: "Entry",

@@ -2140,6 +2140,54 @@ describe("attributes IDB doesn't read", () => {
   });
 });
 
+describe("relations reference unique fields", () => {
+  const codes = (schema: string) => {
+    const result = interpret(schema);
+    return result.ok ? [] : result.failure.diagnostics.map((d) => [d.code, d.message]);
+  };
+  const post = (references: string, user: string) =>
+    `model User {\n  id String @id\n${user}\n  posts Post[]\n}\nmodel Post {\n  id String @id\n  authorKey String\n  author User @relation(fields: [authorKey], references: [${references}])\n}`;
+
+  it("refuses a relation whose references are not unique, once for the pair", () => {
+    expect(codes(post("email", "  email String"))).toEqual([
+      [
+        "IDB_NON_UNIQUE_RELATION_REFERENCE",
+        'Relation "Post.author" references fields (email) of "User" that are not unique. Reference the primary key of "User", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL, or unique: true on a TypeScript index).',
+      ],
+    ]);
+  });
+
+  it("reports IDB_INVALID_RELATION instead of IDB_NON_UNIQUE_RELATION_REFERENCE for an undeclared referenced field", () => {
+    expect(codes(post("doesNotExist", "  email String"))).toEqual([
+      [
+        "IDB_INVALID_RELATION",
+        'Relation "Post.author" references field "doesNotExist", which is not declared on "User".',
+      ],
+    ]);
+  });
+
+  it.each([
+    ["the primary key", "id", ""],
+    ["a @unique field", "email", "  email String @unique"],
+  ])("accepts a relation that references %s", (_, references, user) => {
+    expect(codes(post(references, user))).toEqual([]);
+  });
+
+  it("accepts references in a different order than their @@unique", () => {
+    const schema =
+      "model User {\n  id String @id\n  tenant String\n  email String\n  posts Post[]\n  @@unique([tenant, email])\n}\n" +
+      "model Post {\n  id String @id\n  authorEmail String\n  authorTenant String\n  author User @relation(fields: [authorEmail, authorTenant], references: [email, tenant])\n}";
+    expect(codes(schema)).toEqual([]);
+  });
+
+  it("refuses references covered only by a wider @@unique", () => {
+    const schema =
+      "model User {\n  id String @id\n  tenant String\n  email String\n  @@unique([tenant, email])\n}\n" +
+      "model Post {\n  id String @id\n  authorEmail String\n  author User @relation(fields: [authorEmail], references: [email])\n}";
+    expect(codes(schema).map(([code]) => code)).toEqual(["IDB_NON_UNIQUE_RELATION_REFERENCE"]);
+  });
+});
+
 describe("@ignore and @@ignore", () => {
   const codes = (schema: string, projection?: ContractProjection) => {
     const result = interpret(schema, projection);

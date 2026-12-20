@@ -46,7 +46,11 @@ Check that this is intended before shipping it.
 
 The browser applies the migration as planned; there's no switch to skip or refuse it at run time. Review the change before you commit it. IndexedDB can hold data that exists nowhere else, such as drafts or offline changes that haven't synced yet. If you need to keep that data, stop writing to the model in one release and remove it in a later one.
 
-Dropping an index loses nothing, so changing an index is always safe.
+Index changes don't delete data, but adding a unique index can fail:
+
+- **Dropping an index** loses nothing.
+- **Adding a non-unique index** always succeeds.
+- **Adding a unique index**, or making an index unique, fails in a browser whose store already holds two rows with the same value. IndexedDB aborts the upgrade, so the database keeps its old version and the new client can't open it. Preflight replays against an empty database, so it can't catch this. Before you ship the index, ship a release that makes the values distinct.
 
 ## Check migrations in CI
 

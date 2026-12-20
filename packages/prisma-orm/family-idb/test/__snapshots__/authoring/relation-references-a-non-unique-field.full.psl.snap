@@ -1,0 +1,27 @@
+{
+  "contract": null,
+  "diagnostics": {
+    "interpretation": [
+      {
+        "code": "IDB_NON_UNIQUE_RELATION_REFERENCE",
+        "message": "Relation \"Post.author\" references fields (email) of \"User\" that are not unique. Reference the primary key of \"User\", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL, or unique: true on a TypeScript index).",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 81,
+            "line": 10,
+            "offset": 252
+          },
+          "start": {
+            "column": 9,
+            "line": 10,
+            "offset": 180
+          }
+        }
+      }
+    ],
+    "parse": [],
+    "symbols": []
+  },
+  "hashes": null
+}

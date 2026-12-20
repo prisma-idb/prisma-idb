@@ -49,6 +49,8 @@ Both `onDelete` and `onUpdate` default to `Restrict` in PSL and `"restrict"` in 
 
 TypeScript uses `"1:N"` for a backrelation and `"1:1"` or `"N:1"` for a to-one relation. For a backrelation, `on.local` names the parent key and `on.target` names the child's foreign key. To-one nullability defaults to whether any local field is nullable. The optional `nullable` property overrides it.
 
+The parent fields a relation references must be its primary key, or fields that one unique, non-`multiEntry` index covers exactly. Otherwise both paths report `IDB_NON_UNIQUE_RELATION_REFERENCE` on the relation that holds the foreign key. When a `"1:N"` relation has no matching to-one relation, the code is reported on the `"1:N"` relation.
+
 Scalar and enum fields can be lists. Lists cannot be optional. A list default, such as `@default([])` or `@default(["new"])`, makes the field optional on create. See the [scalar-list reference](/docs/prisma-8/scalar-list-reference). The [Schema & Config reference](/docs/prisma-8/schema) lists scalar types and IndexedDB key restrictions.
 
 ### Reserved names
@@ -232,6 +234,7 @@ export function buildContract(input: DefineContractInput) {
 | `IDB_MISSING_RELATION_ATTRIBUTE`            | A PSL to-one relation has no `@relation` declaration.                                                          |
 | `IDB_UNKNOWN_REFERENTIAL_ACTION`            | A PSL relation names an unsupported referential action.                                                        |
 | `IDB_CONFLICTING_RELATION_ACTIONS`          | Reciprocal relations both declare the same referential action.                                                 |
+| `IDB_NON_UNIQUE_RELATION_REFERENCE`         | A relation references parent fields that are neither the primary key nor covered exactly by one unique index.  |
 | `IDB_UNRESOLVED_BACKRELATION`               | A backrelation has no matching owning relation after projection.                                               |
 | `IDB_CANNOT_EXCLUDE_KEY_FIELD`              | Client projection removes a model's primary-key field.                                                         |
 | `IDB_CANNOT_EXCLUDE_RELATION_FIELD`         | Client projection removes a field needed by a surviving relation.                                              |

@@ -113,6 +113,10 @@ const compoundContract = defineContract({
       store: "ledgers",
       key: "id",
       fields: { id: "String", rate: "Decimal", region: "String", at: "DateTime", name: "String" },
+      indexes: {
+        rateRegion: { keyPath: ["rate", "region"], unique: true },
+        rateAt: { keyPath: ["rate", "at"], unique: true },
+      },
       relations: {
         byRegion: {
           to: "Line",

@@ -678,6 +678,37 @@ export const authoringScenarios: AuthoringScenario[] = [
     },
   },
   {
+    name: "relation references a non-unique field",
+    psl: `
+      model User {
+        id    String @id
+        email String
+        posts Post[]
+      }
+      model Post {
+        id          String @id
+        authorEmail String
+        author      User   @relation(fields: [authorEmail], references: [email])
+      }
+    `,
+    ts: {
+      models: {
+        User: {
+          store: "user",
+          key: "id",
+          fields: { id: "String", email: "String" },
+          relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["email"], target: ["authorEmail"] } } },
+        },
+        Post: {
+          store: "post",
+          key: "id",
+          fields: { id: "String", authorEmail: "String" },
+          relations: { author: { to: "User", cardinality: "N:1", on: { local: ["authorEmail"], target: ["email"] } } },
+        },
+      },
+    },
+  },
+  {
     name: "id on unknown field",
     psl: `
       model User {

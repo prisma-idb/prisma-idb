@@ -6,8 +6,9 @@
  * as two members with the same handle in different orgs.
  *
  * Each variant stores the same data but gives the join a different way to find
- * related rows: no index, the parent's compound primary key, or a compound
- * index.
+ * related rows. The parent's fields are always unique, through its compound
+ * primary key or a unique compound index, and the child's fields have a
+ * compound index or none.
  */
 import "fake-indexeddb/auto";
 import { beforeEach, afterEach, describe, expect, it } from "vitest";
@@ -54,7 +55,7 @@ type Accessor = {
   include(rel: string, refine?: (r: IncludeRefinement) => unknown): { all(): { toArray(): Promise<Row[]> } };
 };
 
-type StoreSpec = { keyPath: IdbKeyPath; indexes?: Record<string, IdbKeyPath> };
+type StoreSpec = { keyPath: IdbKeyPath; indexes?: Record<string, IdbKeyPath>; unique?: Record<string, IdbKeyPath> };
 
 let dbCounter = 0;
 
@@ -66,6 +67,9 @@ function openDb(name: string, stores: Record<string, StoreSpec>): Promise<IDBDat
         const store = req.result.createObjectStore(storeName, { keyPath: spec.keyPath as string | string[] });
         for (const [indexName, keyPath] of Object.entries(spec.indexes ?? {})) {
           store.createIndex(indexName, keyPath as string | string[]);
+        }
+        for (const [indexName, keyPath] of Object.entries(spec.unique ?? {})) {
+          store.createIndex(indexName, keyPath as string | string[], { unique: true });
         }
       }
     };
@@ -79,7 +83,10 @@ function openDb(name: string, stores: Record<string, StoreSpec>): Promise<IDBDat
 // values to build a key.
 function contractFor(members: StoreSpec, posts: StoreSpec) {
   const indexes = (spec: StoreSpec) =>
-    Object.fromEntries(Object.entries(spec.indexes ?? {}).map(([name, keyPath]) => [name, { keyPath }]));
+    Object.fromEntries([
+      ...Object.entries(spec.indexes ?? {}).map(([name, keyPath]) => [name, { keyPath }]),
+      ...Object.entries(spec.unique ?? {}).map(([name, keyPath]) => [name, { keyPath, unique: true }]),
+    ]);
   return defineContract({
     family: idbFamilyPack,
     target: idbTargetPack,
@@ -118,8 +125,8 @@ const variants: Array<{
   posts: StoreSpec;
 }> = [
   {
-    name: "no index covers the fields",
-    members: { keyPath: "id" },
+    name: "a unique index covers the parent's fields and no index covers the child's",
+    members: { keyPath: "id", unique: { byOrgHandle: ["orgId", "handle"] } },
     posts: { keyPath: "id" },
   },
   {
@@ -129,7 +136,7 @@ const variants: Array<{
   },
   {
     name: "compound indexes cover the fields",
-    members: { keyPath: "id", indexes: { byOrgHandle: ["orgId", "handle"] } },
+    members: { keyPath: "id", unique: { byOrgHandle: ["orgId", "handle"] } },
     posts: { keyPath: "id", indexes: { byAuthor: ["orgId", "handle"] } },
   },
 ];

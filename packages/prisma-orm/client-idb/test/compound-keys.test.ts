@@ -507,6 +507,7 @@ const compoundSetDefaultContract = defineContract({
       store: "users",
       key: ["orgId", "id"],
       fields: { orgId: "String", id: "String", name: "String" },
+      indexes: { byId: { keyPath: "id", unique: true } },
       relations: {
         posts: {
           to: "Post",
@@ -532,7 +533,7 @@ describe("setDefault self-exclusion with a compound-keyed parent", () => {
   beforeEach(async () => {
     const name = nextDbName();
     db = await openTestDbWithStores(name, {
-      users: { keyPath: ["orgId", "id"] },
+      users: { keyPath: ["orgId", "id"], indexes: [{ name: "byId", keyPath: "id", unique: true }] },
       posts: { keyPath: "id" },
     });
     executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());

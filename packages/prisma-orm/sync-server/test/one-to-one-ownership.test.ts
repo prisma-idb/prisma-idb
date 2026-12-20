@@ -132,7 +132,12 @@ function contractJoiningOn(cardinality: "1:1" | "N:1", targetField: "id" | "emai
       family: idbFamilyPack,
       target: idbTargetPack,
       models: {
-        User: { store: "users", key: "id", fields: { id: "String", email: "String" } },
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", email: "String" },
+          indexes: { byEmail: { keyPath: "email", unique: true } },
+        },
         Profile: {
           store: "profiles",
           key: "id",

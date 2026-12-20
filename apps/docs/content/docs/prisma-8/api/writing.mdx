@@ -219,6 +219,13 @@ Cannot delete User 'user_1': child records exist on relation 'todos'. Delete tho
 
 Both actions default to `Restrict`, matching Postgres, where an undeclared action is `NO ACTION`. So a synced app's client and server refuse the same changes. An update only triggers `onUpdate` when a referenced value actually changes.
 
+#### Referenced fields are unique
+
+A relation references the parent's primary key, or fields that one unique index covers exactly, so each child has at most one parent. Contract emission rejects any other reference with `IDB_NON_UNIQUE_RELATION_REFERENCE`, as Postgres rejects a foreign key without a matching unique constraint. These indexes don't count:
+
+- **A wider unique index.** Two parents can share the referenced values while differing in the other fields.
+- **A `multiEntry` index.** It is unique per array element, not per row.
+
 <Cards>
   <Card title="Querying" href="/docs/prisma-8/api/querying" />
   <Card title="Transactions" href="/docs/prisma-8/api/transactions" />

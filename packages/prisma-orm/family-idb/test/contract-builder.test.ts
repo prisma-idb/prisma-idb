@@ -1124,6 +1124,253 @@ describe.each(["full", "client"] as const)("defineContract — %s projection", (
   });
 });
 
+describe("defineContract — referenced fields must be unique", () => {
+  /** Where `IDB_NON_UNIQUE_RELATION_REFERENCE` is reported. Any other failure is rethrown, so `[]` means the contract built. */
+  const diagnostics = (models: Record<string, ModelDef>) => {
+    try {
+      defineContract({ family: idbFamilyPack, target: idbTargetPack, models });
+      return [];
+    } catch (error) {
+      if (!(error instanceof IdbContractError)) throw error;
+      if (error.diagnostics.some(({ code }) => code !== "IDB_NON_UNIQUE_RELATION_REFERENCE")) throw error;
+      return error.diagnostics.map(({ at }) => at);
+    }
+  };
+  const user = (extra: Partial<ModelDef> = {}): ModelDef => ({
+    store: "users",
+    key: "id",
+    fields: { id: "String", email: "String", tenant: "String" },
+    ...extra,
+  });
+  const author: RelationDef = { to: "User", cardinality: "N:1", on: { local: ["authorEmail"], target: ["email"] } };
+  const post = (relations: Record<string, RelationDef> = { author }): ModelDef => ({
+    store: "posts",
+    key: "id",
+    fields: { id: "String", authorEmail: "String", authorTenant: "String" },
+    relations,
+  });
+  const posts: RelationDef = { to: "Post", cardinality: "1:N", on: { local: ["email"], target: ["authorEmail"] } };
+
+  it("refuses a foreign key that references a non-unique field", () => {
+    expect(diagnostics({ User: user(), Post: post() })).toEqual([["models", "Post", "fields", "author"]]);
+  });
+
+  it("refuses a parent-side 1:N relation over a non-unique field when no child side is declared", () => {
+    expect(diagnostics({ User: user({ relations: { posts } }), Post: post({}) })).toEqual([
+      ["models", "User", "fields", "posts"],
+    ]);
+  });
+
+  it("reports a pair declared on both sides once, on the foreign-key side", () => {
+    expect(diagnostics({ User: user({ relations: { posts } }), Post: post() })).toEqual([
+      ["models", "Post", "fields", "author"],
+    ]);
+  });
+
+  it("reports a reordered compound pair once, on the foreign-key side", () => {
+    const parentPosts: RelationDef = {
+      to: "Post",
+      cardinality: "1:N",
+      on: { local: ["tenant", "email"], target: ["authorTenant", "authorEmail"] },
+    };
+    const childAuthor: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorEmail", "authorTenant"], target: ["email", "tenant"] },
+    };
+    expect(
+      diagnostics({ User: user({ relations: { posts: parentPosts } }), Post: post({ author: childAuthor }) })
+    ).toEqual([["models", "Post", "fields", "author"]]);
+  });
+
+  it("does not pair compound relations whose field pairs are swapped", () => {
+    const parentPosts: RelationDef = {
+      to: "Post",
+      cardinality: "1:N",
+      on: { local: ["tenant", "email"], target: ["authorTenant", "authorEmail"] },
+    };
+    const childAuthor: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorTenant", "authorEmail"], target: ["email", "tenant"] },
+    };
+    expect(
+      diagnostics({ User: user({ relations: { posts: parentPosts } }), Post: post({ author: childAuthor }) })
+    ).toEqual([
+      ["models", "User", "fields", "posts"],
+      ["models", "Post", "fields", "author"],
+    ]);
+  });
+
+  it.each([
+    ["a single-field primary key", "id", ["authorEmail"], ["id"]],
+    ["a compound primary key", ["tenant", "email"], ["authorTenant", "authorEmail"], ["tenant", "email"]],
+    [
+      "a compound primary key in another order",
+      ["tenant", "email"],
+      ["authorEmail", "authorTenant"],
+      ["email", "tenant"],
+    ],
+  ] as const)("accepts references covered by %s", (_, key, local, target) => {
+    const relation: RelationDef = { to: "User", cardinality: "N:1", on: { local, target } };
+    expect(diagnostics({ User: user({ key }), Post: post({ author: relation }) })).toEqual([]);
+  });
+
+  it("reports IDB_INVALID_RELATION instead of IDB_NON_UNIQUE_RELATION_REFERENCE when a referenced field is undeclared", () => {
+    const missing: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorEmail"], target: ["doesNotExist"] },
+    };
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: { User: user(), Post: post({ author: missing }) },
+      })
+    ).toThrow(
+      'IDB_INVALID_RELATION: Relation "Post.author" references field "doesNotExist", which is not declared on "User".'
+    );
+  });
+
+  it("reports IDB_INVALID_RELATION once when a relation pair references multiple undeclared fields", () => {
+    const parentPosts: RelationDef = {
+      to: "Post",
+      cardinality: "1:N",
+      on: { local: ["missingA", "missingB"], target: ["authorEmail", "authorTenant"] },
+    };
+    const childAuthor: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorEmail", "authorTenant"], target: ["missingA", "missingB"] },
+    };
+    let caught: IdbContractError | undefined;
+    try {
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: { User: user({ relations: { posts: parentPosts } }), Post: post({ author: childAuthor }) },
+      });
+    } catch (error) {
+      if (error instanceof IdbContractError) caught = error;
+      else throw error;
+    }
+    expect(caught?.diagnostics).toEqual([
+      {
+        code: "IDB_INVALID_RELATION",
+        message: 'Relation "Post.author" references fields (missingA, missingB), which are not declared on "User".',
+        at: ["models", "Post", "fields", "author"],
+      },
+    ]);
+  });
+
+  it("does not emit IDB_NON_UNIQUE_RELATION_REFERENCE when a referenced field is excluded in client projection", () => {
+    let caught: IdbContractError | undefined;
+    try {
+      defineContract(
+        {
+          family: idbFamilyPack,
+          target: idbTargetPack,
+          models: { User: user({ excludeFields: ["email"] }), Post: post() },
+        },
+        { projection: "client" }
+      );
+    } catch (error) {
+      if (error instanceof IdbContractError) caught = error;
+      else throw error;
+    }
+    expect(caught?.diagnostics.map(({ code }) => code)).toEqual(["IDB_CANNOT_EXCLUDE_RELATION_FIELD"]);
+  });
+
+  it.each([
+    ["a single-field unique index", { byEmail: { keyPath: "email", unique: true } }, ["authorEmail"], ["email"]],
+    [
+      "a compound unique index in another order",
+      { byTenantEmail: { keyPath: ["tenant", "email"], unique: true } },
+      ["authorEmail", "authorTenant"],
+      ["email", "tenant"],
+    ],
+  ] as const)("accepts references covered by %s", (_, indexes, local, target) => {
+    const relation: RelationDef = { to: "User", cardinality: "N:1", on: { local, target } };
+    expect(diagnostics({ User: user({ indexes }), Post: post({ author: relation }) })).toEqual([]);
+  });
+
+  it.each([
+    ["a non-unique index", { byEmail: { keyPath: "email" } }],
+    ["a multiEntry unique index", { byEmail: { keyPath: "email", unique: true, multiEntry: true } }],
+    ["a wider unique index", { byTenantEmail: { keyPath: ["tenant", "email"], unique: true } }],
+  ] as const)("refuses references covered only by %s", (_, indexes) => {
+    expect(diagnostics({ User: user({ indexes }), Post: post() })).toEqual([["models", "Post", "fields", "author"]]);
+  });
+
+  it("refuses a reference to one field of a compound primary key", () => {
+    expect(diagnostics({ User: user({ key: ["tenant", "email"] }), Post: post() })).toEqual([
+      ["models", "Post", "fields", "author"],
+    ]);
+  });
+
+  it("reports a non-unique self-relation once, on its foreign-key side", () => {
+    const node: ModelDef = {
+      store: "nodes",
+      key: "id",
+      fields: { id: "String", code: "String", parentCode: "String?" },
+      relations: {
+        parent: { to: "Node", cardinality: "N:1", on: { local: ["parentCode"], target: ["code"] } },
+        kids: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentCode"] } },
+      },
+    };
+    expect(diagnostics({ Node: node })).toEqual([["models", "Node", "fields", "parent"]]);
+  });
+
+  it("reports a non-unique reference once when a 1:N's only inverse is a 1:1 over its own key", () => {
+    // A declares no to-one inverse of B.a, so B.a holds the foreign key B.id and references A.code,
+    // which is not unique. The error is reported on B.a, not again on A.bs.
+    const models: Record<string, ModelDef> = {
+      A: {
+        store: "as",
+        key: "aid",
+        fields: { aid: "String", code: "String" },
+        relations: { bs: { to: "B", cardinality: "1:N", on: { local: ["code"], target: ["id"] } } },
+      },
+      B: {
+        store: "bs",
+        key: "id",
+        fields: { id: "String" },
+        relations: { a: { to: "A", cardinality: "1:1", on: { local: ["id"], target: ["code"] } } },
+      },
+    };
+    expect(diagnostics(models)).toEqual([["models", "B", "fields", "a"]]);
+  });
+
+  it("checks the owning side of a 1:1 relation and accepts the parent side over its own key", () => {
+    const profile = (target: string): ModelDef => ({
+      store: "profiles",
+      key: "id",
+      fields: { id: "String", userKey: "String" },
+      relations: { user: { to: "User", cardinality: "1:1", on: { local: ["userKey"], target: [target] } } },
+    });
+    const parent: Record<string, RelationDef> = {
+      profile: { to: "Profile", cardinality: "1:1", on: { local: ["id"], target: ["userKey"] } },
+    };
+    expect(diagnostics({ User: user({ relations: parent }), Profile: profile("id") })).toEqual([]);
+    expect(diagnostics({ User: user(), Profile: profile("email") })).toEqual([["models", "Profile", "fields", "user"]]);
+  });
+
+  it("checks a 1:1 over the model's own key as the foreign-key side unless the related model declares the inverse", () => {
+    const profile: ModelDef = {
+      store: "profiles",
+      key: "id",
+      fields: { id: "String" },
+      relations: { user: { to: "User", cardinality: "1:1", on: { local: ["id"], target: ["email"] } } },
+    };
+    const inverse: Record<string, RelationDef> = {
+      profile: { to: "Profile", cardinality: "1:1", on: { local: ["email"], target: ["id"] } },
+    };
+    expect(diagnostics({ User: user(), Profile: profile })).toEqual([["models", "Profile", "fields", "user"]]);
+    expect(diagnostics({ User: user({ relations: inverse }), Profile: profile })).toEqual([]);
+  });
+});
+
 describe("defineContract — the contract marker store", () => {
   it.each(["full", "client"] as const)("refuses a model that uses its name (%s projection)", (projection) => {
     expect(() =>
