@@ -1,6 +1,7 @@
 /**
  * Referential actions run in Postgres's constraint order: child tables by
- * name, then each child's foreign keys in declaration order.
+ * name, then each child's foreign keys in declaration order. A parent whose
+ * referenced fields contain null runs no actions, as with `MATCH SIMPLE`.
  */
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,19 +9,12 @@ import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
-import {
-  createIDBRuntimeDriver,
-  type IdbAtomicPlan,
-  type IdbRuntimeDriverInstance,
-  type IdbTransactionScope,
-} from "@prisma-idb/driver-idb/runtime";
+import { createIDBRuntimeDriver, type IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { idbOrm } from "../src/exports/orm";
 import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
 
-/** Records every write a transaction scope runs, in order, as `store:kind:key`. */
-class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
-  readonly writes: string[] = [];
+class TestExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
   readonly #driver: IdbRuntimeDriverInstance;
   constructor(driver: IdbRuntimeDriverInstance) {
     this.#driver = driver;
@@ -33,19 +27,8 @@ class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransac
       })()
     );
   }
-  async transaction(storeNames: string[], mode?: IDBTransactionMode): Promise<IdbTransactionScope> {
-    const scope = await this.#driver.transaction(storeNames, mode);
-    const writes = this.writes;
-    return {
-      execute(plan: IdbAtomicPlan) {
-        if (plan.kind === "delete" || plan.kind === "update") {
-          writes.push(`${plan.storeName}:${plan.kind}:${String(plan.key)}`);
-        }
-        return scope.execute(plan);
-      },
-      commit: () => scope.commit(),
-      rollback: () => scope.rollback(),
-    };
+  transaction(storeNames: string[], mode?: IDBTransactionMode) {
+    return this.#driver.transaction(storeNames, mode);
   }
 }
 
@@ -91,9 +74,9 @@ type Loose = {
 async function setup(contract: { storage: { stores: object } }) {
   const name = `referential-action-queue-${++dbCounter}`;
   const db = await openDb(name, contract);
-  const executor = new RecordingExecutor(createIDBRuntimeDriver(name).create());
+  const executor = new TestExecutor(createIDBRuntimeDriver(name).create());
   const orm = idbOrm({ contract: contract as never, executor }) as unknown as Record<string, Loose>;
-  return { db, executor, orm };
+  return { db, orm };
 }
 
 let db: IDBDatabase | undefined;
@@ -202,8 +185,12 @@ describe("constraint order", () => {
 
     await expect(env.orm["users"]!.delete("u1")).rejects.toThrow(/relation 'notes'/);
   });
+});
 
-  it("skips cascade actions when the parent's referenced tuple contains null", async () => {
+// ── Null referenced fields ────────────────────────────────────────────────────
+
+describe("null referenced fields", () => {
+  it("skips cascades when the parent's referenced fields contain null", async () => {
     const contract = defineContract({
       family: idbFamilyPack,
       target: idbTargetPack,
