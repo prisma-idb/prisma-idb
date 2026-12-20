@@ -78,7 +78,7 @@ function isMutationAst(ast: IdbQueryAst): ast is MutationAst {
 
 /**
  * `getNextBatch` sorts outbox events by `createdAt` ascending for FIFO push
- * order — load-bearing for cascades: `applyReferentialActionsForRow` writes
+ * order — load-bearing for cascades: a delete with referential actions writes
  * a child row's outbox event (e.g. a cascade-deleted Todo) before its
  * parent's (the Board being deleted), and the server-side ownership check
  * for that child's delete walks Todo→Board→User, which only resolves while
