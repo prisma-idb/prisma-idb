@@ -9,6 +9,7 @@ import { gen } from "../src/core/generator-functions";
 import { expectTypechecks } from "./_typecheck";
 import idbFamilyPack from "../src/exports/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
+import type { IdbModelStorage } from "@prisma-idb/target-idb/pack";
 
 let warnSpy: MockInstance<(...args: unknown[]) => void>;
 
@@ -806,7 +807,34 @@ describe("defineContract — compound primary keys and indexes", () => {
 });
 
 describe("defineContract — onUpdate and fieldDefaults storage", () => {
-  it("writes onUpdate into IdbModelStorage.relations alongside onDelete", () => {
+  it("lists every foreign key in declaration order, with or without actions", () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: { store: "users", key: "id", fields: { id: "String" } },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", editorId: "String", authorId: "String" },
+          relations: {
+            editor: { to: "User", cardinality: "N:1", on: { local: ["editorId"], target: ["id"] } },
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+          },
+        },
+      },
+    });
+
+    const postStorage = domainModelsAtDefaultNamespace(contract.domain)["Post"]?.storage as IdbModelStorage;
+    expect(postStorage.foreignKeys).toEqual([{ relation: "editor" }, { relation: "author", onDelete: "cascade" }]);
+  });
+
+  it("writes onUpdate into the model's foreign keys alongside onDelete", () => {
     const contract = defineContract({
       family: idbFamilyPack,
       target: idbTargetPack,
@@ -815,28 +843,26 @@ describe("defineContract — onUpdate and fieldDefaults storage", () => {
           store: "users",
           key: "id",
           fields: { id: "String", name: "String" },
-          relations: {
-            posts: {
-              to: "Post",
-              cardinality: "1:N",
-              on: { local: ["id"], target: ["authorId"] },
-              onDelete: "cascade",
-              onUpdate: "restrict",
-            },
-          },
         },
         Post: {
           store: "posts",
           key: "id",
           fields: { id: "String", authorId: "String" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "cascade",
+              onUpdate: "restrict",
+            },
+          },
         },
       },
     });
 
-    const userStorage = domainModelsAtDefaultNamespace(contract.domain)["User"]?.storage as {
-      relations?: Record<string, { onDelete?: string; onUpdate?: string }>;
-    };
-    expect(userStorage.relations?.["posts"]).toEqual({ onDelete: "cascade", onUpdate: "restrict" });
+    const postStorage = domainModelsAtDefaultNamespace(contract.domain)["Post"]?.storage as IdbModelStorage;
+    expect(postStorage.foreignKeys).toEqual([{ relation: "author", onDelete: "cascade", onUpdate: "restrict" }]);
   });
 
   it("writes fieldDefaults into IdbModelStorage", () => {
@@ -894,182 +920,124 @@ describe("defineContract — onUpdate and fieldDefaults storage", () => {
   });
 });
 
-describe("defineContract — conflicting reciprocal relation actions", () => {
-  it("throws when both sides of a relation declare onDelete", () => {
-    expect(() =>
-      defineContract({
-        family: idbFamilyPack,
-        target: idbTargetPack,
-        models: {
-          User: {
-            store: "users",
-            key: "id",
-            fields: { id: "String", name: "String" },
-            relations: {
-              posts: {
-                to: "Post",
-                cardinality: "1:N",
-                on: { local: ["id"], target: ["authorId"] },
-                onDelete: "cascade",
-              },
-            },
-          },
-          Post: {
-            store: "posts",
-            key: "id",
-            fields: { id: "String", authorId: "String" },
-            relations: {
-              author: {
-                to: "User",
-                cardinality: "N:1",
-                on: { local: ["authorId"], target: ["id"] },
-                onDelete: "restrict",
-              },
-            },
-          },
-        },
-      })
-    ).toThrow(/both declare "onDelete"/);
+describe("defineContract — referential actions belong to the foreign-key side", () => {
+  it("types actions as allowed only on an N:1 relation", () => {
+    expectTypechecks({
+      "relation-actions-consumer.ts": `
+        import type { RelationDef } from "../../src/exports/contract-ts";
+        const on = { local: ["userId"], target: ["id"] };
+        const owner: RelationDef = { to: "User", cardinality: "N:1", on, onDelete: "cascade", onUpdate: "setNull" };
+        const list: RelationDef = { to: "Post", cardinality: "1:N", on };
+        // @ts-expect-error A one-to-many relation holds no foreign key, so it declares no actions.
+        const listAction: RelationDef = { to: "Post", cardinality: "1:N", on, onDelete: "cascade" };
+        // @ts-expect-error Declare a one-to-one foreign key as "N:1" to give it actions.
+        const oneToOneAction: RelationDef = { to: "User", cardinality: "1:1", on, onUpdate: "cascade" };
+      `,
+    });
   });
 
-  it("throws when both sides declare onUpdate", () => {
-    expect(() =>
-      defineContract({
-        family: idbFamilyPack,
-        target: idbTargetPack,
-        models: {
-          User: {
-            store: "users",
-            key: "id",
-            fields: { id: "String" },
-            relations: {
-              posts: {
-                to: "Post",
-                cardinality: "1:N",
-                on: { local: ["id"], target: ["authorId"] },
-                onUpdate: "cascade",
-              },
-            },
-          },
-          Post: {
-            store: "posts",
-            key: "id",
-            fields: { id: "String", authorId: "String" },
-            relations: {
-              author: {
-                to: "User",
-                cardinality: "N:1",
-                on: { local: ["authorId"], target: ["id"] },
-                onUpdate: "setNull",
-              },
-            },
-          },
-        },
-      })
-    ).toThrow(/both declare "onUpdate"/);
+  const user = (relations: Record<string, RelationDef>, key = "id"): ModelDef => ({
+    store: "users",
+    key,
+    fields: { id: "String", profileId: "String" },
+    indexes: { byProfileId: { keyPath: "profileId", unique: true } },
+    relations,
+  });
+  const post = (relations: Record<string, RelationDef> = {}): ModelDef => ({
+    store: "posts",
+    key: "id",
+    fields: { id: "String", authorId: "String" },
+    relations,
+  });
+  const posts: RelationDef = { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } };
+  const author: RelationDef = { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } };
+  /** A relation the types refuse, to test the validation that also guards untyped contracts. */
+  const untyped = (relation: object) => relation as RelationDef;
+  const build = (models: Record<string, ModelDef>) => () =>
+    defineContract({ family: idbFamilyPack, target: idbTargetPack, models });
+
+  it.each(["onDelete", "onUpdate"] as const)("accepts %s on a N:1 relation", (kind) => {
+    expect(build({ User: user({ posts }), Post: post({ author: { ...author, [kind]: "cascade" } }) })).not.toThrow();
   });
 
-  it("does not throw when only one side declares an action", () => {
-    expect(() =>
-      defineContract({
-        family: idbFamilyPack,
-        target: idbTargetPack,
-        models: {
-          User: {
-            store: "users",
-            key: "id",
-            fields: { id: "String" },
-            relations: {
-              posts: {
-                to: "Post",
-                cardinality: "1:N",
-                on: { local: ["id"], target: ["authorId"] },
-                onDelete: "cascade",
-              },
-            },
-          },
-          Post: {
-            store: "posts",
-            key: "id",
-            fields: { id: "String", authorId: "String" },
-            relations: {
-              author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } },
-            },
-          },
-        },
-      })
-    ).not.toThrow();
+  it.each(["onDelete", "onUpdate"] as const)("refuses %s on a 1:N relation and names the fix", (kind) => {
+    expect(build({ User: user({ posts: untyped({ ...posts, [kind]: "cascade" }) }), Post: post({ author }) })).toThrow(
+      new RegExp(
+        `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User.posts" declares "${kind}".*on the "N:1" relation from "Post" to "User"`
+      )
+    );
   });
 
-  it("does not throw when the two sides declare different kinds (onDelete vs onUpdate)", () => {
-    expect(() =>
-      defineContract({
-        family: idbFamilyPack,
-        target: idbTargetPack,
-        models: {
-          User: {
-            store: "users",
-            key: "id",
-            fields: { id: "String" },
-            relations: {
-              posts: {
-                to: "Post",
-                cardinality: "1:N",
-                on: { local: ["id"], target: ["authorId"] },
-                onDelete: "cascade",
-              },
-            },
-          },
-          Post: {
-            store: "posts",
-            key: "id",
-            fields: { id: "String", authorId: "String" },
-            relations: {
-              author: {
-                to: "User",
-                cardinality: "N:1",
-                on: { local: ["authorId"], target: ["id"] },
-                onUpdate: "restrict",
-              },
-            },
-          },
-        },
-      })
-    ).not.toThrow();
+  it("refuses an action on a 1:N relation whose child declares no N:1 relation", () => {
+    expect(build({ User: user({ posts: untyped({ ...posts, onDelete: "cascade" }) }), Post: post() })).toThrow(
+      /IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User.posts".*add that relation if it is missing/
+    );
   });
 
-  it("does not false-positive on two distinct relations to the same model", () => {
-    // Message.sender and Message.recipient both point at User, but neither is the
-    // other's reciprocal (different local fields) — matching on `to` alone would
-    // wrongly flag this pair.
+  it.each(["onDelete", "onUpdate"] as const)(
+    "refuses %s on a 1:N relation targeting an excluded model in client projection",
+    (kind) => {
+      const models = {
+        User: user({ posts: untyped({ ...posts, [kind]: "cascade" }) }),
+        Post: { ...post(), exclude: true },
+      };
+      expect(() =>
+        defineContract({ family: idbFamilyPack, target: idbTargetPack, models }, { projection: "client" })
+      ).toThrow(new RegExp(`IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User\\.posts" declares "${kind}"`));
+    }
+  );
+
+  it("refuses an action on a 1:N relation whose child excludes the foreign-key field in client projection", () => {
+    const models = {
+      User: user({ posts: untyped({ ...posts, onDelete: "cascade" }) }),
+      Post: { ...post({ author }), excludeFields: ["authorId"] },
+    };
     expect(() =>
-      defineContract({
-        family: idbFamilyPack,
-        target: idbTargetPack,
-        models: {
-          User: { store: "users", key: "id", fields: { id: "String" } },
-          Message: {
-            store: "messages",
-            key: "id",
-            fields: { id: "String", senderId: "String", recipientId: "String" },
-            relations: {
-              sender: {
-                to: "User",
-                cardinality: "N:1",
-                on: { local: ["senderId"], target: ["id"] },
-                onDelete: "cascade",
-              },
-              recipient: {
-                to: "User",
-                cardinality: "N:1",
-                on: { local: ["recipientId"], target: ["id"] },
-                onDelete: "setNull",
-              },
-            },
-          },
-        },
-      })
-    ).not.toThrow();
+      defineContract({ family: idbFamilyPack, target: idbTargetPack, models }, { projection: "client" })
+    ).toThrow(/IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User\.posts" declares "onDelete"/);
+  });
+
+  describe("one-to-one relations", () => {
+    const profile = (relations: Record<string, RelationDef> = {}): ModelDef => ({
+      store: "profiles",
+      key: "id",
+      fields: { id: "String" },
+      relations,
+    });
+    const oneToOne = (local: string, target: string): RelationDef =>
+      untyped({ to: "", cardinality: "1:1", on: { local: [local], target: [target] }, onDelete: "cascade" });
+
+    it.each([
+      [
+        "the parent side",
+        "Profile.user",
+        { User: user({}), Profile: profile({ user: { ...oneToOne("id", "profileId"), to: "User" } }) },
+      ],
+      [
+        "the side that holds the foreign key",
+        "User.profile",
+        { User: user({ profile: { ...oneToOne("profileId", "id"), to: "Profile" } }), Profile: profile() },
+      ],
+      [
+        "a shared primary key",
+        "Profile.user",
+        { User: user({}), Profile: profile({ user: { ...oneToOne("id", "id"), to: "User" } }) },
+      ],
+    ] as const)("refuses an action on %s and says to declare the foreign-key side as N:1", (_, name, models) => {
+      expect(build(models)).toThrow(
+        new RegExp(
+          `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "${name}".*Declare the side that holds the foreign key with cardinality "N:1"`
+        )
+      );
+    });
+
+    it("accepts the action once the side that holds a shared primary key is declared N:1", () => {
+      const owner = profile({
+        user: { to: "User", cardinality: "N:1", on: { local: ["id"], target: ["id"] }, onDelete: "cascade" },
+      });
+      const parent = user({ profile: { to: "Profile", cardinality: "1:1", on: { local: ["id"], target: ["id"] } } });
+      expect(build({ User: parent, Profile: owner })).not.toThrow();
+    });
   });
 });
 
@@ -1530,7 +1498,7 @@ describe("defineContract — structured diagnostics", () => {
 describe("defineContract — foreign-key indexes", () => {
   /** A `Post` store whose `author` relation takes the given overrides. */
   function postStoreIndexes(
-    relation: Partial<RelationDef> = {},
+    relation: Pick<RelationDef, "index" | "nullable"> = {},
     postIndexes: Record<string, IndexDef> = {},
     cardinality: RelationDef["cardinality"] = "N:1"
   ) {
@@ -1550,7 +1518,12 @@ describe("defineContract — foreign-key indexes", () => {
           fields: { id: "String", authorId: "String" },
           indexes: postIndexes,
           relations: {
-            author: { to: "User", cardinality, on: { local: ["authorId"], target: ["id"] }, ...relation },
+            author: {
+              to: "User",
+              cardinality,
+              on: { local: ["authorId"], target: ["id"] },
+              ...relation,
+            } as RelationDef,
           },
         },
       },

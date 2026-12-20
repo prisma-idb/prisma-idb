@@ -201,7 +201,7 @@ When you delete a row, or update a field that other rows refer to, each relation
 | `SetNull`            | Their foreign key is set to `null`. The field must be optional.                          |
 | `SetDefault`         | Their foreign key is set to its `@default` value, which must point at a row that exists. |
 
-Declare the actions on the relation in your schema:
+Declare the actions on the relation that holds the foreign key, as in Prisma:
 
 ```prisma
 model Todo {
@@ -214,7 +214,7 @@ model Todo {
 Without them, deleting a user who still has todos fails:
 
 ```txt
-Cannot delete User 'user_1': child records exist on relation 'todos'. Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation.
+Cannot delete User 'user_1': child records exist on relation 'todos'. Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in Todo.
 ```
 
 Both actions default to `Restrict`, matching Postgres, where an undeclared action is `NO ACTION`. So a synced app's client and server refuse the same changes. An update only triggers `onUpdate` when a referenced value actually changes.

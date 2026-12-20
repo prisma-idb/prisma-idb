@@ -33,7 +33,7 @@ import { andExpr, fieldFilter, shorthandToFilterExpr } from "@prisma-idb/adapter
 import { assertKnownFilterFields } from "./filter-fields";
 import { hasOrderBy } from "./store-state";
 import type { IdbFilterExpr } from "@prisma-idb/adapter-idb/runtime";
-import type { IdbReferentialAction } from "@prisma-idb/target-idb/pack";
+import type { IdbForeignKeyStorage, IdbReferentialAction } from "@prisma-idb/target-idb/pack";
 import type { IdbQueryExecutor } from "./executor";
 import { assertEnumValues } from "./enum-validation";
 import { assertValidRecord } from "./record-validation";
@@ -733,24 +733,23 @@ function buildParentJoinWhere(parentValues: Map<string, unknown>): IdbFilterExpr
 // ── Referential action helpers ────────────────────────────────────────────────
 
 /**
- * Which referential-action slot to read from `IdbRelationStorage`. Shared by
- * `onDelete` enforcement (delete/deleteAll/deleteCount) and `onUpdate`
- * enforcement (update/updateAll/updateCount/upsert) — both actions are
- * declared and resolved identically, just stored under a different key.
+ * Which referential-action slot to read from a foreign key in
+ * `storage.foreignKeys`. Shared by `onDelete` enforcement
+ * (delete/deleteAll/deleteCount) and `onUpdate` enforcement
+ * (update/updateAll/updateCount/upsert).
  */
 type ReferentialActionKind = "onDelete" | "onUpdate";
 
-/** Read an explicitly declared referential action from model storage metadata. */
-function getStoredAction(
+/** Read the action a model declares on one of its `"N:1"` relations. */
+function getForeignKeyAction(
   contract: IdbContract,
   modelName: string,
   relationName: string,
   kind: ReferentialActionKind
 ): IdbReferentialAction | undefined {
   const model = domainModelsAtDefaultNamespace(contract.domain)[modelName];
-  const storage = model?.storage as
-    { relations?: Record<string, { onDelete?: string; onUpdate?: string }> } | undefined;
-  return storage?.relations?.[relationName]?.[kind] as IdbReferentialAction | undefined;
+  const foreignKeys = (model?.storage as { foreignKeys?: readonly IdbForeignKeyStorage[] } | undefined)?.foreignKeys;
+  return foreignKeys?.find((foreignKey) => foreignKey.relation === relationName)?.[kind];
 }
 
 function sameFields(a: readonly string[], b: readonly string[]): boolean {
@@ -758,21 +757,10 @@ function sameFields(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * Resolves the referential action for a child-enforcement relation: prefers
- * the action stored directly on this side, falls back to the same action
- * stored on the inverse (FK-owning) side of the relation, and finally to
- * `defaultAction` when neither side declares one.
- *
- * Both branches are live, for different authoring paths. PSL only ever
- * stores the action on the `N:1` (FK-owning) side — enforcement always walks
- * from the parent (`1:N`/non-owning-`1:1`) side, which PSL leaves bare, so
- * the fallback is what actually finds it. TS-DSL relation entries are
- * self-contained (no PSL-style pairing requirement) and typically declare
- * the action directly on the side this function is called for, so the direct
- * check is what fires there — see `contract-builder.ts`'s
- * `validateNoConflictingRelationActions`, which rejects declaring the same
- * action kind on both sides so this fallback never has to arbitrate a real
- * conflict.
+ * Resolves the referential action for a child-enforcement relation. Actions
+ * live only on the `"N:1"` relation that holds the foreign key, as in Prisma,
+ * so this reads the matching `"N:1"` relation on the related model. Without
+ * one, or without a declared action, the default `restrict` applies.
  */
 function getReferentialActionForRelation(
   contract: IdbContract,
@@ -783,23 +771,20 @@ function getReferentialActionForRelation(
   return enforcedAction(findDeclaredAction(contract, modelName, def, kind));
 }
 
-/** Find an action on the enforcement side or on its matching inverse relation. */
+/** Find the action declared on the foreign key that matches a parent-side relation. */
 function findDeclaredAction(
   contract: IdbContract,
   modelName: string,
   def: RelationDefinition,
   kind: ReferentialActionKind
 ): IdbReferentialAction | undefined {
-  const direct = getStoredAction(contract, modelName, def.relationName, kind);
-  if (direct !== undefined) return direct;
-
   for (const inverse of getRelationDefinitions(contract, def.relatedModelName)) {
-    if (inverse.relatedModelName !== modelName) continue;
+    if (inverse.cardinality !== "N:1" || inverse.relatedModelName !== modelName) continue;
     if (!sameFields(inverse.localFields, def.targetFields)) continue;
     if (!sameFields(inverse.targetFields, def.localFields)) continue;
 
-    const inverseAction = getStoredAction(contract, def.relatedModelName, inverse.relationName, kind);
-    if (inverseAction !== undefined) return inverseAction;
+    const action = getForeignKeyAction(contract, def.relatedModelName, inverse.relationName, kind);
+    if (action !== undefined) return action;
   }
 
   return undefined;
@@ -1058,7 +1043,7 @@ export async function applyReferentialActionsForRowOnUpdate(
         throw new Error(
           `Cannot update ${modelName} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
             `would orphan child records on relation '${def.relationName}'. ` +
-            "Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the relation."
+            `Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the foreign-key relation in ${def.relatedModelName}.`
         );
       }
       continue;
@@ -1531,7 +1516,7 @@ export async function applyReferentialActionsForRow(
       if (await childExists(scope, contract, meta, def, row)) {
         throw new Error(
           `Cannot delete ${modelName} '${keyToken(extractKeyFromRow(row, keyPath))}': child records exist on relation '${def.relationName}'. ` +
-            "Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation."
+            `Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in ${def.relatedModelName}.`
         );
       }
       continue;

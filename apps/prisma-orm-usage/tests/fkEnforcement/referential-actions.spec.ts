@@ -1,13 +1,10 @@
 /**
- * Phase 6.8 — FK validation + referential action enforcement (Playwright).
+ * FK validation and referential action enforcement (Playwright).
  *
- * Uses the demo contract where User.posts has onDelete: "cascade".
+ * Uses the demo contract, where Post.author has onDelete: "cascade".
  *
  * Covers:
  *   cascade delete   — deleting a User cascades to their Posts
- *   restrict delete  — Post.author has no onDelete → restrict by default
- *                      (checked via scalar FK path: creating a Post with
- *                       a nonexistent authorId throws)
  *   scalar FK create — creating a Post with a nonexistent authorId throws
  *   scalar FK update — updating a Post's authorId to nonexistent throws
  */

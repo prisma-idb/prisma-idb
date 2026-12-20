@@ -60,7 +60,6 @@ function periodContract(onDelete?: IdbReferentialAction) {
             to: "Entry",
             cardinality: "1:N",
             on: { local: ["startsAt"], target: ["periodStart"] },
-            ...(onDelete !== undefined ? { onDelete } : {}),
           },
         },
       },
@@ -69,7 +68,12 @@ function periodContract(onDelete?: IdbReferentialAction) {
         key: "id",
         fields: { id: "String", periodStart: "DateTime?" },
         relations: {
-          period: { to: "Period", cardinality: "N:1", on: { local: ["periodStart"], target: ["startsAt"] } },
+          period: {
+            to: "Period",
+            cardinality: "N:1",
+            on: { local: ["periodStart"], target: ["startsAt"] },
+            ...(onDelete !== undefined ? { onDelete } : {}),
+          },
         },
       },
     },

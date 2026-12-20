@@ -1098,10 +1098,8 @@ export function lowerPslDocumentToIdbContractDefinition(
 
     for (const field of Object.values(model.fields)) {
       if (!field.list || !modelNames.has(field.typeName)) continue;
-      // Already warned about and dropped by the first pass — don't also
-      // report it as an unresolved backrelation.
-      if (excludedModelNames.has(field.typeName)) continue;
-      const relation = attributes.field(model, field).relation?.value;
+      const relationAttr = attributes.field(model, field).relation;
+      const relation = relationAttr?.value;
       const pair = relationPairKey(field.typeName, model.name, relation?.name);
       // An ignored owner removes its inverse. Ignoring the inverse alone preserves the owner.
       if (
@@ -1111,6 +1109,29 @@ export function lowerPslDocumentToIdbContractDefinition(
       ) {
         continue;
       }
+      // A list holds no foreign key, so the join and the actions belong on the
+      // other model's `@relation(fields, references)`, as Prisma requires.
+      if (relationAttr && (relation?.fields || relation?.references)) {
+        diagnostics.push({
+          code: "IDB_INVALID_RELATION",
+          message: `Back-relation list field "${model.name}.${field.name}" can't declare fields or references. Declare them on the relation field in "${field.typeName}" that holds the foreign key.`,
+          sourceId,
+          span: relationAttr.span,
+        });
+        continue;
+      }
+      if (relationAttr && (relation?.onDelete || relation?.onUpdate)) {
+        diagnostics.push({
+          code: "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+          message: `Back-relation list field "${model.name}.${field.name}" can't declare onDelete or onUpdate. Declare them on the relation field in "${field.typeName}" that holds the foreign key.`,
+          sourceId,
+          span: relationAttr.span,
+        });
+        continue;
+      }
+      // Already warned about and dropped by the first pass — don't also
+      // report it as an unresolved backrelation.
+      if (excludedModelNames.has(field.typeName)) continue;
 
       const targetInterp = interpretedByName.get(field.typeName);
       if (!targetInterp) continue;

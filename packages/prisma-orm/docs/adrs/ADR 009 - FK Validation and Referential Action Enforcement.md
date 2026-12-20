@@ -31,7 +31,8 @@ Before this decision there were two gaps:
 ```ts
 export type IdbReferentialAction = "cascade" | "setNull" | "setDefault" | "restrict" | "noAction";
 
-export type IdbRelationStorage = {
+export type IdbForeignKeyStorage = {
+  readonly relation: string; // the model's "N:1" relation
   readonly onDelete?: IdbReferentialAction; // default: "restrict"
   readonly onUpdate?: IdbReferentialAction; // default: "restrict"
 };
@@ -39,12 +40,14 @@ export type IdbRelationStorage = {
 export type IdbModelStorage = {
   readonly storeName: string;
   readonly keyPath: IdbKeyPath;
-  readonly relations?: Record<string, IdbRelationStorage>; // keyed by relation name
+  readonly foreignKeys?: readonly IdbForeignKeyStorage[]; // in declaration order
   readonly fieldDefaults?: Record<string, string | number | boolean>; // for setDefault
 };
 ```
 
-These types live in `target-idb/src/core/idb-contract-types.ts`. You set the actions with `@relation(onDelete: ..., onUpdate: ...)` in a Prisma schema, or `onDelete`/`onUpdate` on a relation in the TypeScript contract builder.
+These types live in `target-idb/src/core/idb-contract-types.ts`. As in Prisma, only the relation that holds the foreign key declares actions: `@relation(fields: ..., references: ..., onDelete: ..., onUpdate: ...)` in a Prisma schema, or `onDelete`/`onUpdate` on an `"N:1"` relation in the TypeScript contract builder. PSL rejects actions on a back-relation list, and TypeScript rejects them on a `"1:N"` or `"1:1"` relation.
+
+`foreignKeys` lists every `"N:1"` relation of the model, with or without actions, in declaration order. It is a list rather than a map keyed by relation name because emitting a contract sorts object keys, and Postgres runs foreign-key actions in the order the constraints were created. Upstream's SQL contract keeps its foreign keys in a list for the same reason.
 
 ### 2. Check foreign keys on every write
 
@@ -101,7 +104,7 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 
 ## Related
 
-- `target-idb/src/core/idb-contract-types.ts`: `IdbModelStorage`, `IdbRelationStorage`, `IdbReferentialAction`.
+- `target-idb/src/core/idb-contract-types.ts`: `IdbModelStorage`, `IdbForeignKeyStorage`, `IdbReferentialAction`.
 - `family-idb/src/core/contract-builder.ts` and `psl-interpreter.ts`: where `onDelete`/`onUpdate` are read from the schema.
 - `client-idb/src/exports/internal.ts`: shares delete-store collection and referential actions with `sync-extension-idb`. These helpers are not exported from `/orm`.
 - `client-idb/src/core/mutation-executor.ts`: `validateScalarFks`, `parentExists`, `enforcedAction`, `applyReferentialActionsForRow`, `applyReferentialActionsForRowOnUpdate`, `validateSetDefaultPatch`.

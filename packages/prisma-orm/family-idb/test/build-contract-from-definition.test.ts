@@ -74,7 +74,7 @@ describe("buildIdbContractFromDefinition", () => {
     expect(models["__proto__"]!.storage["storeName"]).toBe("__proto__");
   });
 
-  it("preserves __proto__ relations and their referential actions as own entries", () => {
+  it("preserves a __proto__ relation as an own entry and lists its foreign key", () => {
     const contract = build({
       models: [
         model("User", {
@@ -83,7 +83,7 @@ describe("buildIdbContractFromDefinition", () => {
             {
               name: "__proto__",
               to: "User",
-              cardinality: "1:1",
+              cardinality: "N:1",
               localFields: ["id"],
               targetFields: ["id"],
               nullable: false,
@@ -95,20 +95,17 @@ describe("buildIdbContractFromDefinition", () => {
       ],
     });
     const user = contract.domain.namespaces["__unbound__"]!.models["User"]!;
-    const actions = user.storage["relations"] as Record<string, unknown>;
 
-    for (const map of [user.relations, actions]) {
-      expect(Object.hasOwn(map, "__proto__")).toBe(true);
-      expect(Object.getPrototypeOf(map)).toBe(Object.prototype);
-    }
+    expect(Object.hasOwn(user.relations, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(user.relations)).toBe(Object.prototype);
     expect(Object.keys(user.relations)).toEqual(["plain", "__proto__"]);
     expect(user.relations["__proto__"]).toEqual({
       to: { namespace: "__unbound__", model: "User" },
-      cardinality: "1:1",
+      cardinality: "N:1",
       on: { localFields: ["id"], targetFields: ["id"] },
       nullable: false,
     });
-    expect(actions).toEqual({ ["__proto__"]: { onDelete: "cascade", onUpdate: "restrict" } });
+    expect(user.storage["foreignKeys"]).toEqual([{ relation: "__proto__", onDelete: "cascade", onUpdate: "restrict" }]);
   });
 
   it("preserves __proto__ and falsy literal defaults as own entries", () => {
@@ -241,8 +238,8 @@ describe("buildIdbContractFromDefinition", () => {
       on: { localFields: ["id"], targetFields: ["authorId"] },
     });
     expect(models["Post"]!.relations["author"]).toMatchObject({ cardinality: "N:1", nullable: true });
-    expect(models["Post"]!.storage["relations"]).toEqual({ author: { onDelete: "cascade" } });
-    expect(models["Author"]!.storage["relations"]).toBeUndefined();
+    expect(models["Post"]!.storage["foreignKeys"]).toEqual([{ relation: "author", onDelete: "cascade" }]);
+    expect(models["Author"]!.storage["foreignKeys"]).toBeUndefined();
   });
 
   it("stores literal defaults in model storage without adding an execution default", () => {

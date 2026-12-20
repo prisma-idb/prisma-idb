@@ -46,6 +46,11 @@
                 }
               },
               "storage": {
+                "foreignKeys": [
+                  {
+                    "relation": "user"
+                  }
+                ],
                 "keyPath": "id",
                 "storeName": "note"
               }
@@ -109,6 +114,11 @@
                 }
               },
               "storage": {
+                "foreignKeys": [
+                  {
+                    "relation": "owner"
+                  }
+                ],
                 "keyPath": "id",
                 "storeName": "tag"
               }

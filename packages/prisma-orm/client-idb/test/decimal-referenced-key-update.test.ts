@@ -27,7 +27,6 @@ function contractWith(onUpdate: "restrict" | "cascade") {
             to: "Entry",
             cardinality: "1:N",
             on: { local: ["rate"], target: ["accountRate"] },
-            onUpdate,
           },
         },
       },
@@ -35,6 +34,9 @@ function contractWith(onUpdate: "restrict" | "cascade") {
         store: "entries",
         key: "id",
         fields: { id: "String", accountRate: "Decimal" },
+        relations: {
+          account: { to: "Account", cardinality: "N:1", on: { local: ["accountRate"], target: ["rate"] }, onUpdate },
+        },
       },
     },
   });
