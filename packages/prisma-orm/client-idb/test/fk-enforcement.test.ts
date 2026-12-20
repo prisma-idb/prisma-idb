@@ -155,7 +155,9 @@ describe("delete — restrict (default)", () => {
     const orm = idbOrm({ contract: restrictContract, executor });
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
-    await expect(orm["users"]!.delete("u1" as never)).rejects.toThrow(/Cannot delete User.*child records.*posts/i);
+    await expect(orm["users"]!.delete("u1" as never)).rejects.toThrow(
+      /Cannot delete User.*child records.*posts.*foreign-key relation in Post/i
+    );
     // Parent and child must both still exist (transaction rolled back).
     expect(await getAllRows(db, "users")).toHaveLength(1);
     expect(await getAllRows(db, "posts")).toHaveLength(1);
@@ -1425,7 +1427,7 @@ describe("onUpdate — restrict", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
     await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
-      /Cannot update User.*orphan child records.*posts/i
+      /Cannot update User.*orphan child records.*posts.*foreign-key relation in Post/i
     );
 
     const users = await getAllRows(db, "users");

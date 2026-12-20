@@ -1043,7 +1043,7 @@ export async function applyReferentialActionsForRowOnUpdate(
         throw new Error(
           `Cannot update ${modelName} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
             `would orphan child records on relation '${def.relationName}'. ` +
-            "Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the relation."
+            `Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the foreign-key relation in ${def.relatedModelName}.`
         );
       }
       continue;
@@ -1516,7 +1516,7 @@ export async function applyReferentialActionsForRow(
       if (await childExists(scope, contract, meta, def, row)) {
         throw new Error(
           `Cannot delete ${modelName} '${keyToken(extractKeyFromRow(row, keyPath))}': child records exist on relation '${def.relationName}'. ` +
-            "Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation."
+            `Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in ${def.relatedModelName}.`
         );
       }
       continue;
