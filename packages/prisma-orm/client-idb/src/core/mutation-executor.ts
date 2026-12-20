@@ -526,6 +526,8 @@ async function applyChildOwnedMutation(
     return;
   }
 
+  // A parent key with a null field references no child, so there is nothing to disconnect.
+  if ([...parentValues.values()].some((value) => value === null || value === undefined)) return;
   const setValues = Object.fromEntries(Array.from(parentValues.keys(), (field) => [field, null] as const));
   const parentJoinWhere = buildParentJoinWhere(parentValues);
   if (mutation.criteria.length === 0) {

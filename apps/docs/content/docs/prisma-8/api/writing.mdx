@@ -203,6 +203,8 @@ When you delete a row, or update a field that other rows refer to, each relation
 
 `SetNull` and `SetDefault` don't run the children's own `onUpdate` actions. Postgres does when the changed foreign key is a field other rows reference, so avoid referencing a foreign key that one of these actions resets.
 
+A parent with a null value in any referenced field has no children, as in SQL. Deleting it, changing its referenced key or calling nested `disconnect()` on it leaves rows with null foreign keys alone.
+
 Declare the actions on the relation that holds the foreign key, as in Prisma:
 
 ```prisma
