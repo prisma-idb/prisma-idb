@@ -937,6 +937,33 @@ describe("interpretPslDocumentToIdbContract", () => {
       expect(result.failure.diagnostics).toEqual([expect.objectContaining({ code, message })]);
     });
 
+    it("rejects actions on a back-relation list targeting an excluded model in client projection", () => {
+      const result = interpret(
+        `
+        model User {
+          id    String @id
+          posts Post[] @relation(onDelete: Cascade)
+        }
+        model Post {
+          id     String @id
+          userId String
+          user   User   @relation(fields: [userId], references: [id])
+          @@idb.exclude
+        }
+      `,
+        "client"
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+          message:
+            'Back-relation list field "User.posts" can\'t declare onDelete or onUpdate. Declare them on the relation field in "Post" that holds the foreign key.',
+        }),
+      ]);
+    });
+
     it("errors when backrelation has no matching FK", () => {
       const result = interpret(`
         model User {

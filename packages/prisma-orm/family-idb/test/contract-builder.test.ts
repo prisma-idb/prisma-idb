@@ -974,6 +974,29 @@ describe("defineContract — referential actions belong to the foreign-key side"
     );
   });
 
+  it.each(["onDelete", "onUpdate"] as const)(
+    "refuses %s on a 1:N relation targeting an excluded model in client projection",
+    (kind) => {
+      const models = {
+        User: user({ posts: untyped({ ...posts, [kind]: "cascade" }) }),
+        Post: { ...post(), exclude: true },
+      };
+      expect(() =>
+        defineContract({ family: idbFamilyPack, target: idbTargetPack, models }, { projection: "client" })
+      ).toThrow(new RegExp(`IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User\\.posts" declares "${kind}"`));
+    }
+  );
+
+  it("refuses an action on a 1:N relation whose child excludes the foreign-key field in client projection", () => {
+    const models = {
+      User: user({ posts: untyped({ ...posts, onDelete: "cascade" }) }),
+      Post: { ...post({ author }), excludeFields: ["authorId"] },
+    };
+    expect(() =>
+      defineContract({ family: idbFamilyPack, target: idbTargetPack, models }, { projection: "client" })
+    ).toThrow(/IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User\.posts" declares "onDelete"/);
+  });
+
   describe("one-to-one relations", () => {
     const profile = (relations: Record<string, RelationDef> = {}): ModelDef => ({
       store: "profiles",

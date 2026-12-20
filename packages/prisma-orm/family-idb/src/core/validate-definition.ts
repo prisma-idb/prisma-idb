@@ -616,12 +616,42 @@ function reportsReference(model: IdbModelNode, relation: IdbRelationNode, target
   );
 }
 
+/** Report referential actions declared on a relation that does not hold the foreign key. */
+export function validateRelationActionPlacement(
+  modelName: string,
+  relation: {
+    readonly name: string;
+    readonly to: string;
+    readonly cardinality: "1:1" | "1:N" | "N:1";
+    readonly onDelete?: string | undefined;
+    readonly onUpdate?: string | undefined;
+  },
+  report: Report
+): void {
+  const relationAt = ["models", modelName, "fields", relation.name];
+  for (const kind of ["onDelete", "onUpdate"] as const) {
+    if (relation[kind] === undefined || relation.cardinality === "N:1") continue;
+    // Either side of a one-to-one relation can hold the foreign key, so name the rule rather than a side.
+    const fix =
+      relation.cardinality === "1:1"
+        ? `Declare the side that holds the foreign key with cardinality "N:1" and put "${kind}" there; this relation can be that side.`
+        : `Declare "${kind}" on the "N:1" relation from "${relation.to}" to "${modelName}" instead, and add that relation if it is missing.`;
+    report(
+      "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+      `Relation "${modelName}.${relation.name}" declares "${kind}", but only a "N:1" relation, which holds the foreign key, can declare referential actions. ${fix}`,
+      relationAt
+    );
+  }
+}
+
 /** Validate relation field exclusions, referenced-field uniqueness and where referential actions are declared. */
 function validateRelations(model: IdbModelNode, definition: IdbContractDefinition, report: Report): void {
   const at = ["models", model.modelName];
   for (const relation of model.relations) {
     const target = definition.models.find((node) => node.modelName === relation.to);
     const relationAt = [...at, "fields", relation.name];
+    // Run before projection-related skips so client builds reject invalid action placement too.
+    validateRelationActionPlacement(model.modelName, relation, report);
     if (relation.unresolvedBackrelation || excludedInverse(model, relation, definition)) continue;
     if (relation.localFields.some((name) => model.exclusions?.fields.includes(name))) {
       report(
@@ -670,19 +700,6 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
           );
         }
       }
-    }
-    for (const kind of ["onDelete", "onUpdate"] as const) {
-      if (relation[kind] === undefined || relation.cardinality === "N:1") continue;
-      // Either side of a one-to-one relation can hold the foreign key, so name the rule rather than a side.
-      const fix =
-        relation.cardinality === "1:1"
-          ? `Declare the side that holds the foreign key with cardinality "N:1" and put "${kind}" there; this relation can be that side.`
-          : `Declare "${kind}" on the "N:1" relation from "${relation.to}" to "${model.modelName}" instead, and add that relation if it is missing.`;
-      report(
-        "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
-        `Relation "${model.modelName}.${relation.name}" declares "${kind}", but only a "N:1" relation, which holds the foreign key, can declare referential actions. ${fix}`,
-        relationAt
-      );
     }
   }
 }

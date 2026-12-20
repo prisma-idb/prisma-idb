@@ -20,6 +20,8 @@ import {
   intDefaultMessage,
   literalValueMatchesCodec,
   validateIdbContractDefinition,
+  validateRelationActionPlacement,
+  type IdbDiagnostic,
 } from "./validate-definition";
 
 // ── Field type system ─────────────────────────────────────────────────────────
@@ -225,7 +227,8 @@ type ProjectedModelDef = ModelDef<string> & {
  */
 function projectModelsForClient(
   models: Record<string, ModelDef<string>>,
-  captured: ReadonlyMap<string, CapturedDefaults>
+  captured: ReadonlyMap<string, CapturedDefaults>,
+  droppedRelationDiagnostics: IdbDiagnostic[]
 ): Record<string, ProjectedModelDef> {
   const excludedModelNames = new Set(
     Object.entries(models)
@@ -248,7 +251,11 @@ function projectModelsForClient(
     const relations: Record<string, RelationDef> = Object.create(null);
     for (const [relName, rel] of Object.entries(def.relations ?? {})) {
       if (excludedModelNames.has(rel.to)) {
-        warnDroppedRelation(modelName, relName, rel.to);
+        const before = droppedRelationDiagnostics.length;
+        validateRelationActionPlacement(modelName, { name: relName, ...rel }, (code, message, at) => {
+          droppedRelationDiagnostics.push({ code, message, at });
+        });
+        if (droppedRelationDiagnostics.length === before) warnDroppedRelation(modelName, relName, rel.to);
         continue;
       }
       relations[relName] = rel;
@@ -667,10 +674,11 @@ function lowerModel(
  * {@link IdbContractDefinition}. Mirrors upstream's `buildContractDefinition`
  * in `@prisma/orm-family-sql/contract-ts`.
  *
- * Applies the client projection first, so every check and the definition see
- * only the models and fields the projected contract keeps. The one exception is
- * the finite-number check on defaults, which also covers the models and fields
- * that the projection drops, so a client build refuses what a full build refuses.
+ * Applies the client projection first, so most checks and the definition see
+ * only the models and fields the projected contract keeps. Two checks still
+ * reject authoring mistakes before projection drops them: the finite-number
+ * check on defaults, and referential-action placement on surviving models'
+ * relations.
  *
  * @throws {IdbContractError} With every shared diagnostic. TS input shape errors stay in this front end.
  */
@@ -684,8 +692,9 @@ export function buildIdbContractDefinition(
   const declared: Record<string, ModelDef<string>> = Object.create(null);
   for (const [modelName, def] of Object.entries(input.models)) declared[modelName] = def;
   const captured = captureModelDefaults(declared);
+  const droppedRelationDiagnostics: IdbDiagnostic[] = [];
   const models: Record<string, ProjectedModelDef> =
-    projection === "client" ? projectModelsForClient(declared, captured) : declared;
+    projection === "client" ? projectModelsForClient(declared, captured, droppedRelationDiagnostics) : declared;
 
   const enumNodes = lowerEnums(enums);
 
@@ -695,7 +704,7 @@ export function buildIdbContractDefinition(
       lowerModel(modelName, def, enums, captured.get(modelName)!)
     ),
   };
-  const diagnostics = validateIdbContractDefinition(definition);
+  const diagnostics = [...droppedRelationDiagnostics, ...validateIdbContractDefinition(definition)];
   if (diagnostics.length > 0) throw new IdbContractError(diagnostics);
   return { ...definition, enums: projection === "client" ? keepReferencedEnums(enumNodes, models) : enumNodes };
 }
