@@ -1021,68 +1021,110 @@ function buildSetDefaultPatch(contract: IdbContract, def: RelationDefinition): R
 }
 
 /**
- * A check that the default a `setDefault` action wrote references a real
- * parent row. Postgres checks the child's new foreign key when its own check
- * trigger runs, after the events queued before it, so the check is queued
- * the same way.
+ * A check that a child row's foreign key, which a referential action just
+ * changed, references a row that exists. Postgres runs the child's own
+ * foreign-key check trigger after the events queued before it, so the check
+ * is queued the same way.
  */
-interface SetDefaultCheck {
-  readonly kind: "setDefaultCheck";
-  /** The parent model the default must reference. */
+interface ForeignKeyCheck {
+  readonly kind: "foreignKeyCheck";
+  /** The child model whose foreign key changed. */
   readonly modelName: string;
-  readonly def: RelationDefinition;
-  readonly patch: Record<string, unknown>;
-  /** The child rows the default was written to, by key. */
-  readonly childKeys: readonly IDBValidKey[];
-}
-
-/** Queue a check for each `setDefault` write whose default is not null. */
-function setDefaultCheck(
-  contract: IdbContract,
-  modelName: string,
-  def: RelationDefinition,
-  patch: Record<string, unknown>,
-  children: readonly Record<string, unknown>[]
-): SetDefaultCheck[] {
-  if (children.length === 0) return [];
-  if (def.targetFields.some((field) => patch[field] === null || patch[field] === undefined)) return [];
-  const keyPath = getKeyPath(contract, def.relatedModelName);
-  const childKeys = children.map((child) => extractKeyFromRow(child, keyPath));
-  return [{ kind: "setDefaultCheck", modelName, def, patch, childKeys }];
+  /** The child's `"N:1"` relation that holds the foreign key. */
+  readonly fk: RelationDefinition;
+  /** The child row, by key. */
+  readonly key: IDBValidKey;
+  /** The foreign key's new values. */
+  readonly values: readonly unknown[];
+  /** The action that changed the foreign key, and the foreign key it acted on, for the error message. */
+  readonly cause: {
+    readonly relationName: string;
+    readonly action: "cascade" | "setDefault";
+    readonly foreignKey: readonly string[];
+  };
 }
 
 /**
- * Throws unless the default a `setDefault` action wrote references a parent
- * row that still exists, leaving out the rows in `deleted`. Without this
- * check, `setDefault` would leave a dangling foreign key. A child the same
- * statement deleted afterwards needs no check, as in Postgres.
+ * The checks for each foreign key of `child` that `patch` changes and leaves
+ * without a null field. A foreign key with a null field references nothing,
+ * as in SQL, and Postgres doesn't recheck a foreign key whose values stay the
+ * same. The checks follow the foreign keys' declaration order, as
+ * Postgres runs a table's check triggers in constraint order.
  */
-async function runSetDefaultCheck(
+function foreignKeyChecks(
+  contract: IdbContract,
+  modelName: string,
+  child: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  cause: ForeignKeyCheck["cause"]
+): ForeignKeyCheck[] {
+  const checks: ForeignKeyCheck[] = [];
+  let key: IDBValidKey | undefined;
+  for (const { def: fk } of getForeignKeysInOrder(contract, modelName)) {
+    const changes = (field: string) =>
+      field in patch && fieldValueChanged(contract, modelName, field, patch[field], child[field]);
+    if (!fk.localFields.some(changes)) continue;
+    const values = fk.localFields.map((field) => (field in patch ? patch[field] : child[field]));
+    if (values.some((value) => value === null || value === undefined)) continue;
+    key ??= extractKeyFromRow(child, getKeyPath(contract, modelName));
+    checks.push({ kind: "foreignKeyCheck", modelName, fk, key, values, cause });
+  }
+  return checks;
+}
+
+/**
+ * Throws unless the checked foreign key references a row that exists,
+ * leaving out the rows in `deleted`. Like Postgres, the check is skipped when
+ * the child no longer holds the checked values: the statement deleted it, or
+ * a later action changed those values, which queues a check of its own.
+ */
+async function runForeignKeyCheck(
   scope: IdbTransactionScope,
   contract: IdbContract,
-  check: SetDefaultCheck,
+  check: ForeignKeyCheck,
   deleted: DeletedRows
 ): Promise<void> {
-  const { modelName, def, patch, childKeys } = check;
-  if (childKeys.every((key) => deleted.has(def.relatedStoreName, key))) return;
-  const values = def.targetFields.map((field) => patch[field]);
-  const meta = makePlanMeta(contract);
-  const exists = await rowExists(
-    scope,
-    contract,
-    meta,
-    modelName,
-    def.localFields,
-    values,
-    deleted.filterFor(contract, modelName)
-  );
-  if (!exists) {
-    throw new Error(
-      `setDefault referential action on relation '${def.relationName}' would set ` +
-        `${def.relatedModelName} to ${describeTuple(def.targetFields, values)}, but no ${modelName} with ` +
-        `${describeTuple(def.localFields, values)} exists — the declared default does not reference a real row.`
-    );
+  const { modelName, fk, key, values, cause } = check;
+  if (deleted.has(getStoreName(contract, modelName), key)) return;
+  const keyPath = getKeyPath(contract, modelName);
+  const keyValues = typeof keyPath === "string" ? [key] : (key as IDBValidKey[]);
+  const where = andExpr(keyPathFields(keyPath).map((field, i) => fieldFilter(field, "eq", keyValues[i])));
+  const current = (await readMutationRows(scope, contract, modelName, where, 1))[0];
+  if (!current) return;
+  if (fk.localFields.some((field, i) => fieldValueChanged(contract, modelName, field, values[i], current[field]))) {
+    return;
   }
+
+  const parent = fk.relatedModelName;
+  const meta = makePlanMeta(contract);
+  if (await rowExists(scope, contract, meta, parent, fk.targetFields, values, deleted.filterFor(contract, parent))) {
+    return;
+  }
+  const reset =
+    cause.foreignKey.length === fk.localFields.length && cause.foreignKey.every((f, i) => f === fk.localFields[i]);
+  if (cause.action === "setDefault" && reset) {
+    throw missingDefaultError(cause.relationName, modelName, fk.localFields, parent, fk.targetFields, values);
+  }
+  throw new Error(
+    `Cannot update ${modelName} '${keyToken(key)}': the ${cause.action} action on relation '${cause.relationName}' ` +
+      `would set its foreign key on relation '${fk.relationName}' to ${describeTuple(fk.localFields, values)}, ` +
+      `but no ${parent} with ${describeTuple(fk.targetFields, values)} exists.`
+  );
+}
+
+function missingDefaultError(
+  relationName: string,
+  childModel: string,
+  childFields: readonly string[],
+  parentModel: string,
+  parentFields: readonly string[],
+  values: readonly unknown[]
+): Error {
+  return new Error(
+    `setDefault referential action on relation '${relationName}' would set ` +
+      `${childModel} to ${describeTuple(childFields, values)}, but no ${parentModel} with ` +
+      `${describeTuple(parentFields, values)} exists — the declared default does not reference a real row.`
+  );
 }
 
 // ── Update referential action enforcement ─────────────────────────────────────
@@ -1274,7 +1316,9 @@ export async function executeScalarCreateAllWithFkValidation(options: {
 /**
  * Adds the stores the `onUpdate` actions of `modelName` reach: every child
  * relation's store, walking further through every action that writes the
- * children, since the fields it writes may be referenced in turn.
+ * children, since the fields it writes may be referenced in turn. The stores
+ * of each written model's foreign-key parents are added too, for the checks
+ * of the foreign keys an action changes.
  */
 function addOnUpdateCascadeStores(
   contract: IdbContract,
@@ -1284,6 +1328,7 @@ function addOnUpdateCascadeStores(
 ): void {
   if (visitedModels.has(modelName)) return;
   visitedModels.add(modelName);
+  for (const store of fkParentStoreNames(contract, modelName)) stores.add(store);
   for (const edge of getChildEnforcementEdges(contract, modelName)) {
     stores.add(edge.relatedStoreName);
     if (writesChildren(edge.onUpdate)) addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
@@ -1599,7 +1644,7 @@ class DeletedRows {
 /**
  * A queued referential-action event: a deleted row whose children need their
  * `onDelete` actions, a written row whose children need their `onUpdate`
- * actions, or a `setDefault` check.
+ * actions, or a check of a foreign key an action changed.
  */
 type ActionEvent =
   | {
@@ -1610,7 +1655,7 @@ type ActionEvent =
       readonly index: number;
     }
   | ({ readonly kind: "updated"; readonly modelName: string } & UpdatedRow)
-  | SetDefaultCheck;
+  | ForeignKeyCheck;
 
 /**
  * Runs the `onDelete` actions for `rows` of `modelName`, which one delete
@@ -1656,8 +1701,10 @@ async function runDeleteActions(
  *   self-referencing tree, is not visited again.
  * - A `cascade` update, `setNull` and `setDefault` write the children that are
  *   not being deleted and queue the children's own `onUpdate` actions, since
- *   the fields they change may be referenced in turn. A `setDefault` default
- *   is checked once the events queued before it have run.
+ *   the fields they change may be referenced in turn. Each foreign key of a
+ *   child that a `cascade` or `setDefault` changes is checked once the events
+ *   queued before it have run, so a key that points at no row fails the
+ *   statement.
  *
  * The order matters. A `restrict` that runs before a cascade removes the
  * child it checks rejects the delete, and one that runs after passes.
@@ -1671,7 +1718,7 @@ async function runActionQueue(
   const meta = makePlanMeta(contract);
   for (let i = 0; i < queue.length; i++) {
     const event = queue[i]!;
-    if (event.kind === "setDefaultCheck") await runSetDefaultCheck(scope, contract, event, deleted);
+    if (event.kind === "foreignKeyCheck") await runForeignKeyCheck(scope, contract, event, deleted);
     else if (event.kind === "deleted") await runOnDelete(scope, contract, meta, event, deleted, queue);
     else await runOnUpdate(scope, contract, meta, event, deleted, queue);
   }
@@ -1760,8 +1807,10 @@ async function runOnUpdate(
         });
         const children = await undeletedChildren(scope, contract, edge, oldRow, deleted);
         await writeChildPatch(scope, contract, edge, oldRow, children, childPatch, deleted);
+        const cause = { relationName: edge.relationName, action: "cascade", foreignKey: edge.targetFields } as const;
         for (const child of children) {
           queue.push({ kind: "updated", modelName: edge.relatedModelName, oldRow: child, patch: childPatch });
+          queue.push(...foreignKeyChecks(contract, edge.relatedModelName, child, childPatch, cause));
         }
         break;
       }
@@ -1777,14 +1826,15 @@ async function runOnUpdate(
 
 /**
  * Writes a `setNull` or `setDefault` action's patch to `children`, then
- * queues each child's own `onUpdate` actions and, for `setDefault`, the check
- * of the default. Postgres changes the children with an `UPDATE`, which
- * fires the children's own triggers like any other update.
+ * queues each child's own `onUpdate` actions and the checks of the foreign
+ * keys the patch changes. Postgres changes the children with an `UPDATE`,
+ * which fires the children's own triggers like any other update. A `setNull`
+ * patch leaves a null in every foreign key it touches, so it needs no check.
  */
 async function writeChildren(
   scope: IdbTransactionScope,
   contract: IdbContract,
-  modelName: string,
+  parentModel: string,
   edge: ChildEnforcementEdge,
   action: "setNull" | "setDefault",
   parentRow: Record<string, unknown>,
@@ -1792,15 +1842,33 @@ async function writeChildren(
   deleted: DeletedRows,
   queue: ActionEvent[]
 ): Promise<void> {
+  // With no children, nothing is written, so a field without a default is no error, as in Postgres.
+  if (children.length === 0) return;
   const childPatch =
     action === "setNull"
       ? Object.fromEntries(edge.targetFields.map((field) => [field, null]))
       : buildSetDefaultPatch(contract, edge);
   await writeChildPatch(scope, contract, edge, parentRow, children, childPatch, deleted);
+  if (action === "setDefault") {
+    // A default equal to the parent's old key leaves the children unchanged, so
+    // no check would run, yet they still reference the row being deleted or
+    // changed. Postgres follows a SET DEFAULT with a NO ACTION check for this.
+    const oldValues = edge.localFields.map((field) => parentRow[field]);
+    const unchanged = edge.targetFields.every(
+      (field, i) => !fieldValueChanged(contract, edge.relatedModelName, field, childPatch[field], oldValues[i])
+    );
+    if (unchanged) {
+      const child = edge.relatedModelName;
+      throw missingDefaultError(edge.relationName, child, edge.targetFields, parentModel, edge.localFields, oldValues);
+    }
+  }
+  const cause = { relationName: edge.relationName, action: "setDefault", foreignKey: edge.targetFields } as const;
   for (const child of children) {
     queue.push({ kind: "updated", modelName: edge.relatedModelName, oldRow: child, patch: childPatch });
+    if (action === "setDefault") {
+      queue.push(...foreignKeyChecks(contract, edge.relatedModelName, child, childPatch, cause));
+    }
   }
-  if (action === "setDefault") queue.push(...setDefaultCheck(contract, modelName, edge, childPatch, children));
 }
 
 /** Reads the children that reference `row` through `edge`, leaving out the rows being deleted. */
