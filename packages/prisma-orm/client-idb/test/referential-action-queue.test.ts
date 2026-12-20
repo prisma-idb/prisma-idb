@@ -10,7 +10,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it } from "vitest";
 import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
-import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import { defineContract, gen } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import {
@@ -1432,5 +1432,341 @@ describe("setDefault onto a unique value a deleted row holds", () => {
     );
     expect(await getAllRows(env.db, "posts")).toHaveLength(2);
     expect(await getAllRows(env.db, "comments")).toHaveLength(1);
+  });
+});
+
+// ── Updates ───────────────────────────────────────────────────────────────────
+
+describe("onUpdate order", () => {
+  it("writes the updated row before the child rows its cascade changes", async () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", slug: "String" },
+          indexes: { bySlug: { keyPath: "slug", unique: true } },
+          relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["slug"], target: ["authorSlug"] } } },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorSlug: "String" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorSlug"], target: ["slug"] },
+              onUpdate: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    const { orm, executor } = env;
+    await orm["users"]!.create({ id: "u1", slug: "alice" });
+    await orm["posts"]!.create({ id: "p1", authorSlug: "alice" });
+    executor.writes.length = 0;
+
+    await orm["users"]!.where({ id: "u1" }).update({ slug: "alice2" });
+
+    expect(executor.writes).toEqual(["users:update:u1", "posts:update:p1"]);
+    expect((await getAllRows(db, "posts"))[0]?.["authorSlug"]).toBe("alice2");
+  });
+
+  it("writes every row of updateAll before running any action", async () => {
+    // Each update gives a post a new slug, which attachments reference.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", slug: "String", title: "String" },
+          defaults: { slug: { onCreate: gen.uuid(), onUpdate: gen.uuid() } },
+          indexes: { bySlug: { keyPath: "slug", unique: true } },
+          relations: {
+            attachments: { to: "Attachment", cardinality: "1:N", on: { local: ["slug"], target: ["postSlug"] } },
+          },
+        },
+        Attachment: {
+          store: "attachments",
+          key: "id",
+          fields: { id: "String", postSlug: "String" },
+          relations: {
+            post: {
+              to: "Post",
+              cardinality: "N:1",
+              on: { local: ["postSlug"], target: ["slug"] },
+              onUpdate: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    const { orm, executor } = env;
+    const p1 = (await orm["posts"]!.create({ id: "p1", title: "a" })) as Record<string, unknown>;
+    const p2 = (await orm["posts"]!.create({ id: "p2", title: "b" })) as Record<string, unknown>;
+    await orm["attachments"]!.create({ id: "f1", postSlug: p1["slug"] });
+    await orm["attachments"]!.create({ id: "f2", postSlug: p2["slug"] });
+    executor.writes.length = 0;
+
+    await orm["posts"]!.updateAll({ title: "c" }).toArray();
+
+    expect(executor.writes).toEqual([
+      "posts:update:p1",
+      "posts:update:p2",
+      "attachments:update:f1",
+      "attachments:update:f2",
+    ]);
+    const posts = await getAllRows(env.db, "posts");
+    const attachments = await getAllRows(env.db, "attachments");
+    expect(attachments.map((a) => a["postSlug"])).toEqual(posts.map((p) => p["slug"]));
+  });
+
+  it("reads the parent row after a self-referencing onUpdate cascade before running nested writes", async () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Employee: {
+          store: "employees",
+          key: "id",
+          fields: { id: "String", slug: "String", managerSlug: "String?" },
+          indexes: {
+            bySlug: { keyPath: "slug", unique: true },
+            byManagerSlug: { keyPath: "managerSlug", unique: true },
+          },
+          relations: {
+            reports: { to: "Employee", cardinality: "1:N", on: { local: ["slug"], target: ["managerSlug"] } },
+            manager: {
+              to: "Employee",
+              cardinality: "N:1",
+              on: { local: ["managerSlug"], target: ["slug"] },
+              onUpdate: "cascade",
+            },
+            badges: {
+              to: "Badge",
+              cardinality: "1:N",
+              on: { local: ["managerSlug"], target: ["employeeManagerSlug"] },
+            },
+          },
+        },
+        Badge: {
+          store: "badges",
+          key: "id",
+          fields: { id: "String", employeeManagerSlug: "String" },
+          relations: {
+            employee: {
+              to: "Employee",
+              cardinality: "N:1",
+              on: { local: ["employeeManagerSlug"], target: ["managerSlug"] },
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["employees"]!.create({ id: "e1", slug: "old", managerSlug: null });
+    await env.orm["employees"]!.where({ id: "e1" }).update({ managerSlug: "old" });
+
+    const returned = await env.orm["employees"]!.where({ id: "e1" }).update({
+      slug: "new",
+      badges: (b: { create(rows: readonly Record<string, unknown>[]): unknown }) => b.create([{ id: "b1" }]),
+    });
+
+    // The return value stays the row the initial write produced (like Postgres RETURNING),
+    // while the nested badge sees the cascaded managerSlug in the store.
+    expect(returned).toEqual({ id: "e1", slug: "new", managerSlug: "old" });
+    expect(await getAllRows(env.db, "employees")).toEqual([{ id: "e1", slug: "new", managerSlug: "new" }]);
+    expect(await getAllRows(env.db, "badges")).toEqual([{ id: "b1", employeeManagerSlug: "new" }]);
+  });
+
+  it("opens the stores a self-referencing cascade reaches through another field", async () => {
+    // e1's new slug cascades to e2.managerSlug, which badges reference and
+    // cascade from in turn. Postgres updates both rows.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Employee: {
+          store: "employees",
+          key: "id",
+          fields: { id: "String", slug: "String", managerSlug: "String?" },
+          indexes: {
+            bySlug: { keyPath: "slug", unique: true },
+            byManagerSlug: { keyPath: "managerSlug", unique: true },
+          },
+          relations: {
+            reports: { to: "Employee", cardinality: "1:N", on: { local: ["slug"], target: ["managerSlug"] } },
+            manager: {
+              to: "Employee",
+              cardinality: "N:1",
+              on: { local: ["managerSlug"], target: ["slug"] },
+              onUpdate: "cascade",
+            },
+            badges: { to: "Badge", cardinality: "1:N", on: { local: ["managerSlug"], target: ["managerSlug"] } },
+          },
+        },
+        Badge: {
+          store: "badges",
+          key: "id",
+          fields: { id: "String", managerSlug: "String" },
+          relations: {
+            employee: {
+              to: "Employee",
+              cardinality: "N:1",
+              on: { local: ["managerSlug"], target: ["managerSlug"] },
+              onUpdate: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["employees"]!.create({ id: "e1", slug: "old", managerSlug: null });
+    await env.orm["employees"]!.create({ id: "e2", slug: "e2", managerSlug: "old" });
+    await env.orm["badges"]!.create({ id: "b1", managerSlug: "old" });
+
+    await env.orm["employees"]!.where({ id: "e1" }).update({ slug: "new" });
+
+    expect(await getAllRows(env.db, "employees")).toEqual([
+      { id: "e1", slug: "new", managerSlug: null },
+      { id: "e2", slug: "e2", managerSlug: "new" },
+    ]);
+    expect(await getAllRows(env.db, "badges")).toEqual([{ id: "b1", managerSlug: "new" }]);
+  });
+
+  it("checks a reset child against the values a later cascade gave it", async () => {
+    // Child.x resets to "def" through Parent.a, then the cascade through
+    // Parent.b, whose old value is "def", moves it to "new". Postgres checks
+    // only the child's latest values and commits.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Parent: {
+          store: "parents",
+          key: "id",
+          fields: { id: "String", a: "String", b: "String" },
+          indexes: { byA: { keyPath: "a", unique: true }, byB: { keyPath: "b", unique: true } },
+          relations: {
+            viaA: { to: "Child", cardinality: "1:N", on: { local: ["a"], target: ["x"] } },
+            viaB: { to: "Child", cardinality: "1:N", on: { local: ["b"], target: ["x"] } },
+          },
+        },
+        Child: {
+          store: "children",
+          key: "id",
+          fields: { id: "String", x: "String" },
+          fieldDefaults: { x: "def" },
+          relations: {
+            pa: { to: "Parent", cardinality: "N:1", on: { local: ["x"], target: ["a"] }, onUpdate: "setDefault" },
+            pb: { to: "Parent", cardinality: "N:1", on: { local: ["x"], target: ["b"] }, onUpdate: "cascade" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["parents"]!.create({ id: "p1", a: "old", b: "def" });
+    await env.orm["parents"]!.create({ id: "p2", a: "spare", b: "old" });
+    await env.orm["children"]!.create({ id: "k", x: "old" });
+
+    await env.orm["parents"]!.where({ id: "p1" }).update({ a: "new", b: "new" });
+
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "new" }]);
+  });
+
+  it("checks a cascaded child's other foreign key on the same field", async () => {
+    // The cascade through Parent.a moves Child.x to "new". The foreign key to
+    // Parent.b uses the same field and no Parent has b = "new", so Postgres
+    // rejects the update.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Parent: {
+          store: "parents",
+          key: "id",
+          fields: { id: "String", a: "String", b: "String" },
+          indexes: { byA: { keyPath: "a", unique: true }, byB: { keyPath: "b", unique: true } },
+          relations: {
+            viaA: { to: "Child", cardinality: "1:N", on: { local: ["a"], target: ["x"] } },
+            viaB: { to: "Child", cardinality: "1:N", on: { local: ["b"], target: ["x"] } },
+          },
+        },
+        Child: {
+          store: "children",
+          key: "id",
+          fields: { id: "String", x: "String" },
+          relations: {
+            pa: { to: "Parent", cardinality: "N:1", on: { local: ["x"], target: ["a"] }, onUpdate: "cascade" },
+            pb: { to: "Parent", cardinality: "N:1", on: { local: ["x"], target: ["b"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["parents"]!.create({ id: "p1", a: "old", b: "old" });
+    await env.orm["children"]!.create({ id: "k", x: "old" });
+
+    await expect(env.orm["parents"]!.where({ id: "p1" }).update({ a: "new" })).rejects.toThrow(
+      "FK violation on relation 'pb': a referential action set Child 'k' to x='new', but no Parent with b='new' exists."
+    );
+    expect(await getAllRows(env.db, "parents")).toEqual([{ id: "p1", a: "old", b: "old" }]);
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "old" }]);
+  });
+
+  it("doesn't build a setDefault default when no child references the old value", async () => {
+    // Postgres runs the action over zero rows, so the missing default never matters.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", slug: "String?" },
+          indexes: { bySlug: { keyPath: "slug", unique: true } },
+          relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["slug"], target: ["authorSlug"] } } },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorSlug: "String" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorSlug"], target: ["slug"] },
+              onUpdate: "setDefault",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u-null", slug: null });
+    await env.orm["users"]!.create({ id: "u-empty", slug: "empty" });
+
+    await env.orm["users"]!.where({ id: "u-null" }).update({ slug: "from-null" });
+    await env.orm["users"]!.where({ id: "u-empty" }).update({ slug: "empty2" });
+
+    expect(await getAllRows(env.db, "users")).toEqual([
+      { id: "u-empty", slug: "empty2" },
+      { id: "u-null", slug: "from-null" },
+    ]);
   });
 });
