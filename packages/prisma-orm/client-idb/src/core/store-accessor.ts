@@ -70,7 +70,7 @@ import {
   assertWriteHasCondition,
 } from "./bulk-write-guard";
 import {
-  applyReferentialActionsForRowOnUpdate,
+  applyOnUpdateActions,
   collectOnUpdateEnforcementStoreNames,
   collectScalarFkStoreNames,
   executeBulkUpdateWithFkValidation,
@@ -932,8 +932,8 @@ export class IdbStoreAccessorImpl<
       assertValidRecord(this.#contract, this.#modelName, "update", rowPatch);
       await validateScalarFks(scope, this.#contract, this.#modelName, rowPatch, existing);
       const key = extractKeyFromRow(existing, keyPath);
-      await applyReferentialActionsForRowOnUpdate(scope, this.#contract, this.#modelName, existing, rowPatch);
       const rows = await scope.execute({ meta, kind: "update", storeName, key, patch: rowPatch });
+      await applyOnUpdateActions(scope, this.#contract, this.#modelName, [{ oldRow: existing, patch: rowPatch }]);
       const updated = absentAsNull(this.#contract, this.#modelName)(rows[0] ?? existing);
       return updated as DefaultModelRow<TContract, ModelName>;
     });
