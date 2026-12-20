@@ -732,83 +732,112 @@ function buildParentJoinWhere(parentValues: Map<string, unknown>): IdbFilterExpr
 
 // ── Referential action helpers ────────────────────────────────────────────────
 
-/**
- * Which referential-action slot to read from a foreign key in
- * `storage.foreignKeys`. Shared by `onDelete` enforcement
- * (delete/deleteAll/deleteCount) and `onUpdate` enforcement
- * (update/updateAll/updateCount/upsert).
- */
-type ReferentialActionKind = "onDelete" | "onUpdate";
-
-/** Read the action a model declares on one of its `"N:1"` relations. */
-function getForeignKeyAction(
-  contract: IdbContract,
-  modelName: string,
-  relationName: string,
-  kind: ReferentialActionKind
-): IdbReferentialAction | undefined {
-  const model = domainModelsAtDefaultNamespace(contract.domain)[modelName];
-  const foreignKeys = (model?.storage as { foreignKeys?: readonly IdbForeignKeyStorage[] } | undefined)?.foreignKeys;
-  return foreignKeys?.find((foreignKey) => foreignKey.relation === relationName)?.[kind];
-}
-
 function sameFields(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((field, index) => field === b[index]);
 }
 
 /**
- * Resolves the referential action for a child-enforcement relation. Actions
- * live only on the `"N:1"` relation that holds the foreign key, as in Prisma,
- * so this reads the matching `"N:1"` relation on the related model. Without
- * one, or without a declared action, the default `restrict` applies.
+ * Returns a model's `"N:1"` relations in the order their foreign keys are
+ * declared, which `storage.foreignKeys` records, each with its declared
+ * actions. A relation the list leaves out, as in a hand-built contract,
+ * follows the listed ones and has no declared actions.
  */
-function getReferentialActionForRelation(
+function getForeignKeysInOrder(
   contract: IdbContract,
-  modelName: string,
-  def: RelationDefinition,
-  kind: ReferentialActionKind
-): EnforcedReferentialAction {
-  return enforcedAction(findDeclaredAction(contract, modelName, def, kind));
+  modelName: string
+): Array<{ readonly def: RelationDefinition; readonly storage: Partial<IdbForeignKeyStorage> }> {
+  const model = domainModelsAtDefaultNamespace(contract.domain)[modelName];
+  const listed = (model?.storage as { foreignKeys?: readonly IdbForeignKeyStorage[] } | undefined)?.foreignKeys ?? [];
+  const position = new Map(listed.map((entry, index) => [entry.relation, index]));
+  return getRelationDefinitions(contract, modelName)
+    .filter((def) => def.cardinality === "N:1")
+    .map((def) => {
+      const index = position.get(def.relationName);
+      return { def, storage: index === undefined ? {} : listed[index]!, order: index ?? listed.length };
+    })
+    .sort((a, b) => a.order - b.order);
 }
-
-/** Find the action declared on the foreign key that matches a parent-side relation. */
-function findDeclaredAction(
-  contract: IdbContract,
-  modelName: string,
-  def: RelationDefinition,
-  kind: ReferentialActionKind
-): IdbReferentialAction | undefined {
-  for (const inverse of getRelationDefinitions(contract, def.relatedModelName)) {
-    if (inverse.cardinality !== "N:1" || inverse.relatedModelName !== modelName) continue;
-    if (!sameFields(inverse.localFields, def.targetFields)) continue;
-    if (!sameFields(inverse.targetFields, def.localFields)) continue;
-
-    const action = getForeignKeyAction(contract, def.relatedModelName, inverse.relationName, kind);
-    if (action !== undefined) return action;
-  }
-
-  return undefined;
-}
-
-/** A referential action after defaults are applied and `noAction` is resolved. */
-type EnforcedReferentialAction = Exclude<IdbReferentialAction, "noAction">;
 
 /**
- * Applies the default and resolves `noAction`, matching what Postgres does
- * with the same schema, so a synced app behaves the same on both sides:
- *
- * - An undeclared action defaults to `restrict`, for `onDelete` and
- *   `onUpdate` alike. Prisma 8 emits no `ON DELETE`/`ON UPDATE` clause for an
- *   undeclared action, and the database default is `NO ACTION`.
- * - `noAction` behaves like `restrict`. In SQL, `NO ACTION` also rejects the
- *   change; it only defers the check to the end of the statement, which makes
- *   no difference here.
+ * The name Prisma 8 gives a model's Postgres table: the `@@map` name, or the
+ * model name. A store is named `@@map`, or the model name with a lowercase
+ * first letter, so a store with that derived name maps back to the model name.
  */
-function enforcedAction(declared: IdbReferentialAction | undefined): EnforcedReferentialAction {
-  return declared === undefined || declared === "noAction" ? "restrict" : declared;
+function sqlTableName(contract: IdbContract, modelName: string): string {
+  const storeName = getStoreName(contract, modelName);
+  const derived = modelName.charAt(0).toLowerCase() + modelName.slice(1);
+  return storeName === derived ? modelName : storeName;
 }
 
-/** Identify relations that need child checks when this model changes. */
+/**
+ * A child reference and the actions to enforce when the parent changes.
+ * `localFields` are the parent's referenced fields. `targetFields` are the
+ * child's foreign key. An undeclared action is `noAction`, the Postgres
+ * default, since Prisma 8 emits no `ON DELETE`/`ON UPDATE` clause for it.
+ */
+interface ChildEnforcementEdge extends RelationDefinition {
+  readonly onDelete: IdbReferentialAction;
+  readonly onUpdate: IdbReferentialAction;
+}
+
+const childEdgesCache = new WeakMap<object, Map<string, ChildEnforcementEdge[]>>();
+
+/**
+ * Returns the child references to enforce when a row of `modelName` is
+ * deleted or a referenced value changes, in the order Postgres runs their
+ * actions.
+ *
+ * Postgres runs the foreign-key actions on a row in the order the constraints
+ * were created. The order decides, for example, whether a cascade through one
+ * foreign key removes the children another one would reject. Prisma 8
+ * creates tables in name order and a table's foreign keys in the order its
+ * relations are declared. The edges follow the same order: child tables by
+ * name, then each child's foreign keys in declaration order.
+ *
+ * Actions live only on the `"N:1"` relation that holds the foreign key, as in
+ * Prisma, so each edge takes its actions from the matching `"N:1"` relation
+ * on the child. A parent-side relation without one has no constraint in
+ * Postgres, so it runs last, with the default actions.
+ */
+function getChildEnforcementEdges(contract: IdbContract, modelName: string): ChildEnforcementEdge[] {
+  let perContract = childEdgesCache.get(contract);
+  if (!perContract) {
+    perContract = new Map();
+    childEdgesCache.set(contract, perContract);
+  }
+  const cached = perContract.get(modelName);
+  if (cached) return cached;
+
+  const ranked: Array<{ edge: ChildEnforcementEdge; table: string; index: number }> = [];
+  const unranked: ChildEnforcementEdge[] = [];
+  for (const def of getRelationDefinitions(contract, modelName)) {
+    if (!isChildEnforcementRelation(contract, modelName, def)) continue;
+    const foreignKeys = getForeignKeysInOrder(contract, def.relatedModelName);
+    const index = foreignKeys.findIndex(
+      ({ def: fk }) =>
+        fk.relatedModelName === modelName &&
+        sameFields(fk.localFields, def.targetFields) &&
+        sameFields(fk.targetFields, def.localFields)
+    );
+    if (index === -1) {
+      unranked.push({ ...def, onDelete: "noAction", onUpdate: "noAction" });
+      continue;
+    }
+    const { storage } = foreignKeys[index]!;
+    ranked.push({
+      edge: { ...def, onDelete: storage.onDelete ?? "noAction", onUpdate: storage.onUpdate ?? "noAction" },
+      table: sqlTableName(contract, def.relatedModelName),
+      index,
+    });
+  }
+  ranked.sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : a.index - b.index));
+  const edges = [...ranked.map(({ edge }) => edge), ...unranked];
+
+  perContract.set(modelName, edges);
+  return edges;
+}
+
+/** Identify parent-side relations that need child checks when this model changes. */
 function isChildEnforcementRelation(contract: IdbContract, modelName: string, def: RelationDefinition): boolean {
   if (def.cardinality === "1:N") return true;
   if (def.cardinality === "1:1") {
@@ -825,8 +854,17 @@ function isChildEnforcementRelation(contract: IdbContract, modelName: string, de
 // ── Existence lookups ─────────────────────────────────────────────────────────
 
 /**
- * `true` if any child row matches the relation against `parentRow`'s values —
- * the existence check behind `restrict`. A null value references no child.
+ * The parent's referenced values, or `undefined` when any is null. A key with
+ * a null field references no row, like SQL's default `MATCH SIMPLE`.
+ */
+function referencedValues(def: RelationDefinition, parentRow: Record<string, unknown>): unknown[] | undefined {
+  const values = def.localFields.map((field) => parentRow[field]);
+  return values.some((value) => value === null || value === undefined) ? undefined : values;
+}
+
+/**
+ * `true` if any child row matches the relation against `parentRow`'s values.
+ * This is the existence check behind `restrict` and `noAction`.
  */
 async function childExists(
   scope: IdbTransactionScope,
@@ -835,8 +873,8 @@ async function childExists(
   def: RelationDefinition,
   parentRow: Record<string, unknown>
 ): Promise<boolean> {
-  const values = def.localFields.map((field) => parentRow[field]);
-  if (values.some((value) => value === null || value === undefined)) return false;
+  const values = referencedValues(def, parentRow);
+  if (!values) return false;
   return rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values);
 }
 
@@ -980,13 +1018,11 @@ export function collectOnUpdateEnforcementStoreNames(
   const visitedModels = new Set<string>([modelName]);
   let enforces = false;
 
-  for (const def of getRelationDefinitions(contract, modelName)) {
-    if (!isChildEnforcementRelation(contract, modelName, def)) continue;
-    if (!def.localFields.some((f) => f in data)) continue;
-    const action = getReferentialActionForRelation(contract, modelName, def, "onUpdate");
+  for (const edge of getChildEnforcementEdges(contract, modelName)) {
+    if (!edge.localFields.some((f) => f in data)) continue;
     enforces = true;
-    stores.add(def.relatedStoreName);
-    if (action === "cascade") addOnUpdateCascadeStores(contract, def.relatedModelName, stores, visitedModels);
+    stores.add(edge.relatedStoreName);
+    if (edge.onUpdate === "cascade") addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
   }
 
   return { storeNames: [...stores], enforces };
@@ -1027,14 +1063,13 @@ export async function applyReferentialActionsForRowOnUpdate(
   visited.add(rowKey);
 
   const meta = makePlanMeta(contract);
-  for (const def of getRelationDefinitions(contract, modelName)) {
-    if (!isChildEnforcementRelation(contract, modelName, def)) continue;
+  for (const def of getChildEnforcementEdges(contract, modelName)) {
     const changedFields = def.localFields.filter(
       (f) => f in patch && fieldValueChanged(contract, modelName, f, patch[f], oldRow[f])
     );
     if (changedFields.length === 0) continue;
 
-    const action = getReferentialActionForRelation(contract, modelName, def, "onUpdate");
+    const action = def.onUpdate === "noAction" ? "restrict" : def.onUpdate;
 
     const childWhere = buildChildWhereFromRow(def, oldRow);
 
@@ -1253,12 +1288,9 @@ function addOnUpdateCascadeStores(
 ): void {
   if (visitedModels.has(modelName)) return;
   visitedModels.add(modelName);
-  for (const def of getRelationDefinitions(contract, modelName)) {
-    if (!isChildEnforcementRelation(contract, modelName, def)) continue;
-    stores.add(def.relatedStoreName);
-    if (getReferentialActionForRelation(contract, modelName, def, "onUpdate") === "cascade") {
-      addOnUpdateCascadeStores(contract, def.relatedModelName, stores, visitedModels);
-    }
+  for (const edge of getChildEnforcementEdges(contract, modelName)) {
+    stores.add(edge.relatedStoreName);
+    if (edge.onUpdate === "cascade") addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
   }
 }
 
@@ -1431,9 +1463,7 @@ async function executeScalarUpdates(
  * behaves like `restrict`, which is also the default.
  */
 export function hasEnforceableChildRelations(contract: IdbContract, modelName: string): boolean {
-  return getRelationDefinitions(contract, modelName).some((def) =>
-    isChildEnforcementRelation(contract, modelName, def)
-  );
+  return getChildEnforcementEdges(contract, modelName).length > 0;
 }
 
 /** The store of `modelName` plus the store of every model it has a relation to, in either direction. */
@@ -1463,11 +1493,9 @@ export function collectDeleteStoreNames(contract: IdbContract, modelName: string
     if (visitedModels.has(mName)) return;
     visitedModels.add(mName);
     stores.add(getStoreName(contract, mName));
-    for (const def of getRelationDefinitions(contract, mName)) {
-      if (!isChildEnforcementRelation(contract, mName, def)) continue;
-      const action = getReferentialActionForRelation(contract, mName, def, "onDelete");
-      stores.add(def.relatedStoreName);
-      if (action === "cascade") walk(def.relatedModelName);
+    for (const edge of getChildEnforcementEdges(contract, mName)) {
+      stores.add(edge.relatedStoreName);
+      if (edge.onDelete === "cascade") walk(edge.relatedModelName);
     }
   }
 
@@ -1506,9 +1534,8 @@ export async function applyReferentialActionsForRow(
   visited.add(rowKey);
 
   const meta = makePlanMeta(contract);
-  for (const def of getRelationDefinitions(contract, modelName)) {
-    if (!isChildEnforcementRelation(contract, modelName, def)) continue;
-    const action = getReferentialActionForRelation(contract, modelName, def, "onDelete");
+  for (const def of getChildEnforcementEdges(contract, modelName)) {
+    const action = def.onDelete === "noAction" ? "restrict" : def.onDelete;
 
     const childWhere = buildChildWhereFromRow(def, row);
 
