@@ -704,3 +704,107 @@ describe("onUpdate order", () => {
     expect(attachments.map((a) => a["postSlug"])).toEqual(posts.map((p) => p["slug"]));
   });
 });
+
+// ── Children written by setNull and setDefault ────────────────────────────────
+
+/**
+ * orgs ← teams ← members. A team's foreign key to its org is part of the key
+ * members reference, so resetting it is an update of a referenced field.
+ * Postgres resets the team with an `UPDATE`, which queues the team's own
+ * actions on its members.
+ */
+function teamContract(options: {
+  teamOnDelete?: "setNull" | "setDefault";
+  teamOnUpdate?: "setNull" | "setDefault";
+  memberOnUpdate: "cascade" | "restrict";
+}) {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Org: {
+        store: "orgs",
+        key: "id",
+        fields: { id: "String", code: "String" },
+        indexes: { byCode: { keyPath: "code", unique: true } },
+        relations: { teams: { to: "Team", cardinality: "1:N", on: { local: ["code"], target: ["orgCode"] } } },
+      },
+      Team: {
+        store: "teams",
+        key: "id",
+        fields: { id: "String", orgCode: "String?", slug: "String" },
+        fieldDefaults: { orgCode: "fallback" },
+        indexes: { byOrgSlug: { keyPath: ["orgCode", "slug"], unique: true } },
+        relations: {
+          org: {
+            to: "Org",
+            cardinality: "N:1",
+            on: { local: ["orgCode"], target: ["code"] },
+            ...(options.teamOnDelete ? { onDelete: options.teamOnDelete } : {}),
+            ...(options.teamOnUpdate ? { onUpdate: options.teamOnUpdate } : {}),
+          },
+          members: {
+            to: "Member",
+            cardinality: "1:N",
+            on: { local: ["orgCode", "slug"], target: ["teamOrg", "teamSlug"] },
+          },
+        },
+      },
+      Member: {
+        store: "members",
+        key: "id",
+        fields: { id: "String", teamOrg: "String?", teamSlug: "String" },
+        relations: {
+          team: {
+            to: "Team",
+            cardinality: "N:1",
+            on: { local: ["teamOrg", "teamSlug"], target: ["orgCode", "slug"] },
+            onUpdate: options.memberOnUpdate,
+          },
+        },
+      },
+    },
+  });
+}
+
+describe("children written by setNull and setDefault", () => {
+  async function seed(contract: ReturnType<typeof teamContract>) {
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", teamOrg: "acme", teamSlug: "core" });
+    env.executor.writes.length = 0;
+    return env;
+  }
+
+  it("runs the child's own onUpdate cascade after a setNull on delete", async () => {
+    const env = await seed(teamContract({ teamOnDelete: "setNull", memberOnUpdate: "cascade" }));
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: null, teamSlug: "core" }]);
+    expect(env.executor.writes).toEqual(["teams:update:t1", "members:update:m1", "orgs:delete:o1"]);
+  });
+
+  it("rolls the delete back when the child's own onUpdate restricts the setNull", async () => {
+    const env = await seed(teamContract({ teamOnDelete: "setNull", memberOnUpdate: "restrict" }));
+
+    await expect(env.orm["orgs"]!.delete("o1")).rejects.toThrow(/Cannot update Team 't1'.*relation 'members'/);
+
+    expect(await getAllRows(env.db, "orgs")).toHaveLength(1);
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: "acme", slug: "core" }]);
+  });
+
+  it("runs the child's own onUpdate cascade after a setDefault on update", async () => {
+    const env = await seed(teamContract({ teamOnUpdate: "setDefault", memberOnUpdate: "cascade" }));
+    await env.orm["orgs"]!.create({ id: "o2", code: "fallback" });
+    env.executor.writes.length = 0;
+
+    await env.orm["orgs"]!.where({ id: "o1" }).update({ code: "acme2" });
+
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: "fallback", slug: "core" }]);
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: "fallback", teamSlug: "core" }]);
+    expect(env.executor.writes).toEqual(["orgs:update:o1", "teams:update:t1", "members:update:m1"]);
+  });
+});

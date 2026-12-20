@@ -946,32 +946,47 @@ async function readChildren(
   def: RelationDefinition,
   parentRow: Record<string, unknown>
 ): Promise<Record<string, unknown>[]> {
+  const where = childrenWhere(def, parentRow);
+  return where ? readMutationRows(scope, contract, def.relatedModelName, where) : [];
+}
+
+/** Matches the children of `parentRow` through `def`, or `undefined` when a referenced value is null. */
+function childrenWhere(def: RelationDefinition, parentRow: Record<string, unknown>): IdbFilterExpr | undefined {
   const values = referencedValues(def, parentRow);
-  if (!values) return [];
-  const where = andExpr(def.targetFields.map((field, i) => fieldFilter(field, "eq", values[i])));
-  return readMutationRows(scope, contract, def.relatedModelName, where);
+  return values && andExpr(def.targetFields.map((field, i) => fieldFilter(field, "eq", values[i])));
 }
 
 /**
- * Writes `patch` to each of `rows`, one update by key. The patch is checked
- * against the model only when there is a row to write, so an action with no
- * children never fails, as in Postgres.
+ * Writes `patch` to `children`, the rows that reference `parentRow` through
+ * `edge` and are not being deleted. The patch is checked against the model
+ * only when there is a row to write, so an action with no children never
+ * fails, as in Postgres.
+ *
+ * When no row of the child store is being deleted, `children` are exactly the
+ * rows the relation matches, so one filtered write covers them and the store
+ * is walked once. Otherwise each child is written by key.
  */
-async function patchRows(
+async function writeChildPatch(
   scope: IdbTransactionScope,
   contract: IdbContract,
-  modelName: string,
-  rows: readonly Record<string, unknown>[],
-  patch: Record<string, unknown>
+  edge: ChildEnforcementEdge,
+  parentRow: Record<string, unknown>,
+  children: readonly Record<string, unknown>[],
+  patch: Record<string, unknown>,
+  deleted: DeletedRows
 ): Promise<void> {
-  if (rows.length === 0) return;
-  assertValidRecord(contract, modelName, "update", patch);
+  if (children.length === 0) return;
+  const where = childrenWhere(edge, parentRow);
+  if (where && !deleted.hasAny(edge.relatedStoreName)) {
+    await writeMutationRows(scope, contract, edge.relatedModelName, { write: "put-merged", where, patch });
+    return;
+  }
+  assertValidRecord(contract, edge.relatedModelName, "update", patch);
   const meta = makePlanMeta(contract);
-  const storeName = getStoreName(contract, modelName);
-  const keyPath = getKeyPath(contract, modelName);
-  for (const row of rows) {
-    const key = extractKeyFromRow(row, keyPath);
-    await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
+  const keyPath = getKeyPath(contract, edge.relatedModelName);
+  for (const child of children) {
+    const key = extractKeyFromRow(child, keyPath);
+    await scope.execute({ meta, kind: "update", storeName: edge.relatedStoreName, key, patch } as IdbAtomicPlan);
   }
 }
 
@@ -1046,10 +1061,10 @@ async function runSetDefaultCheck(
   scope: IdbTransactionScope,
   contract: IdbContract,
   check: SetDefaultCheck,
-  deleted?: DeletedRows
+  deleted: DeletedRows
 ): Promise<void> {
   const { modelName, def, patch, childKeys } = check;
-  if (deleted && childKeys.every((key) => deleted.has(def.relatedStoreName, key))) return;
+  if (childKeys.every((key) => deleted.has(def.relatedStoreName, key))) return;
   const values = def.targetFields.map((field) => patch[field]);
   const meta = makePlanMeta(contract);
   const exists = await rowExists(
@@ -1059,7 +1074,7 @@ async function runSetDefaultCheck(
     modelName,
     def.localFields,
     values,
-    deleted?.filterFor(contract, modelName)
+    deleted.filterFor(contract, modelName)
   );
   if (!exists) {
     throw new Error(
@@ -1077,8 +1092,8 @@ async function runSetDefaultCheck(
  * touch: the model's own store, plus the store of each child reference whose
  * referenced fields appear in the raw patch. It checks field *presence*, not
  * whether the value changes, since the current row isn't read yet when this
- * runs. Once a `cascade` edge is entered, the walk continues transitively,
- * since a propagated value change may itself need to cascade further.
+ * runs. Once an edge that writes the children is entered, the walk continues
+ * transitively, since the children's changed fields may be referenced in turn.
  *
  * Returns `enforces: false` when no `onUpdate` enforcement can apply to this
  * write. Callers then keep the blind-write path instead of reading each row
@@ -1098,7 +1113,7 @@ export function collectOnUpdateEnforcementStoreNames(
     if (!edge.localFields.some((f) => f in data)) continue;
     enforces = true;
     stores.add(edge.relatedStoreName);
-    if (edge.onUpdate === "cascade") addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
+    if (writesChildren(edge.onUpdate)) addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
   }
 
   return { storeNames: [...stores], enforces };
@@ -1110,32 +1125,10 @@ export interface UpdatedRow {
   readonly patch: Record<string, unknown>;
 }
 
-/** A queued `onUpdate` event: a row whose referenced values may have changed, or a `setDefault` check. */
-type UpdateEvent = ({ readonly kind: "updated"; readonly modelName: string } & UpdatedRow) | SetDefaultCheck;
-
 /**
  * Runs the `onUpdate` actions for rows of `modelName` that one update
  * statement has already written, the way Postgres runs them. Call it after
- * the statement writes every row it changes.
- *
- * Postgres queues each changed row's foreign-key actions and runs the queue
- * in order. An action that changes child rows writes them at once and queues
- * their own actions at the end of the queue. So:
- *
- * - Actions run for one row at a time, in the order of
- *   {@link getChildEnforcementEdges}.
- * - `restrict` and `noAction` reject the update when a child still references
- *   the row's old values. Postgres lets `noAction` pass when another row now
- *   holds those values. That can't happen here: one update writes the same
- *   value, or a newly generated one, to every row it changes, and referenced
- *   fields are unique.
- * - `cascade` writes the new values to the children and queues their own
- *   actions, in case the children's changed fields are referenced in turn.
- * - `setNull` and `setDefault` write the children and stop there. A
- *   `setDefault` default is checked once the events queued before it have run.
- *
- * Only fields the patch changes are enforced. Children are matched against
- * the old values, and a compound reference is matched as one tuple.
+ * the statement writes every row it changes. See {@link runActionQueue}.
  *
  * Writing the row first means a check never sees the row's own old values,
  * and the update reaches the outbox before the child updates it causes. The
@@ -1148,62 +1141,8 @@ export async function applyOnUpdateActions(
   modelName: string,
   updates: readonly UpdatedRow[]
 ): Promise<void> {
-  const queue: UpdateEvent[] = updates.map((update) => ({ kind: "updated", modelName, ...update }));
-  const meta = makePlanMeta(contract);
-  for (let i = 0; i < queue.length; i++) {
-    const event = queue[i]!;
-    if (event.kind === "setDefaultCheck") {
-      await runSetDefaultCheck(scope, contract, event);
-      continue;
-    }
-
-    const { modelName: model, oldRow } = event;
-    const keyPath = getKeyPath(contract, model);
-    const patch = preserveDecimalKeySpelling(contract, model, event.patch, extractKeyFromRow(oldRow, keyPath));
-    for (const edge of getChildEnforcementEdges(contract, model)) {
-      const changedFields = edge.localFields.filter(
-        (f) => f in patch && fieldValueChanged(contract, model, f, patch[f], oldRow[f])
-      );
-      if (changedFields.length === 0) continue;
-
-      switch (edge.onUpdate) {
-        case "noAction":
-        case "restrict": {
-          if (!(await childExists(scope, contract, meta, edge, oldRow))) break;
-          throw new Error(
-            `Cannot update ${model} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
-              `would orphan child records on relation '${edge.relationName}'. ` +
-              "Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the relation."
-          );
-        }
-        case "cascade": {
-          const childPatch: Record<string, unknown> = {};
-          edge.localFields.forEach((field, index) => {
-            if (changedFields.includes(field)) childPatch[edge.targetFields[index]!] = patch[field];
-          });
-          const children = await readChildren(scope, contract, edge, oldRow);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
-          for (const child of children) {
-            queue.push({ kind: "updated", modelName: edge.relatedModelName, oldRow: child, patch: childPatch });
-          }
-          break;
-        }
-        case "setNull": {
-          const childPatch = Object.fromEntries(edge.targetFields.map((field) => [field, null]));
-          const children = await readChildren(scope, contract, edge, oldRow);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
-          break;
-        }
-        case "setDefault": {
-          const childPatch = buildSetDefaultPatch(contract, edge);
-          const children = await readChildren(scope, contract, edge, oldRow);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
-          queue.push(...setDefaultCheck(contract, model, edge, childPatch, children));
-          break;
-        }
-      }
-    }
-  }
+  const queue: ActionEvent[] = updates.map((update) => ({ kind: "updated", modelName, ...update }));
+  await runActionQueue(scope, contract, queue, new DeletedRows());
 }
 
 // ── Scalar FK validation ──────────────────────────────────────────────────────
@@ -1333,8 +1272,9 @@ export async function executeScalarCreateAllWithFkValidation(options: {
 }
 
 /**
- * Adds the stores an `onUpdate` cascade reaches from `modelName`: every child
- * relation's store, walking further through `cascade` edges only.
+ * Adds the stores the `onUpdate` actions of `modelName` reach: every child
+ * relation's store, walking further through every action that writes the
+ * children, since the fields it writes may be referenced in turn.
  */
 function addOnUpdateCascadeStores(
   contract: IdbContract,
@@ -1346,8 +1286,13 @@ function addOnUpdateCascadeStores(
   visitedModels.add(modelName);
   for (const edge of getChildEnforcementEdges(contract, modelName)) {
     stores.add(edge.relatedStoreName);
-    if (edge.onUpdate === "cascade") addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
+    if (writesChildren(edge.onUpdate)) addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
   }
+}
+
+/** `true` for an action that writes the children, which runs their own `onUpdate` actions. */
+function writesChildren(action: IdbReferentialAction): boolean {
+  return action === "cascade" || action === "setNull" || action === "setDefault";
 }
 
 /**
@@ -1535,15 +1480,16 @@ export function collectRelatedStoreNames(contract: IdbContract, modelName: strin
 /**
  * Transitively walks the `onDelete` cascade graph from `modelName`, collecting
  * every store a recursive delete might touch. `cascade` edges are walked
- * further, since a cascaded child's own children may cascade too. Other edges
- * still need their store, which is read or written once, but aren't walked,
- * since they don't delete the child. IndexedDB needs every store before the
- * transaction opens, so the walk visits each model once and ends even on a
- * self-relation or a cycle of cascades.
+ * further, since a cascaded child's own children may cascade too. `setNull`
+ * and `setDefault` edges add the stores the children's own `onUpdate` actions
+ * reach. IndexedDB needs every store before the transaction opens, so the
+ * walk visits each model once and ends even on a self-relation or a cycle of
+ * cascades.
  */
 export function collectDeleteStoreNames(contract: IdbContract, modelName: string): string[] {
   const stores = new Set<string>();
   const visitedModels = new Set<string>();
+  const visitedUpdates = new Set<string>();
 
   /** Collect cascade stores once per model so cyclic relations cannot recurse indefinitely. */
   function walk(mName: string): void {
@@ -1553,6 +1499,9 @@ export function collectDeleteStoreNames(contract: IdbContract, modelName: string
     for (const edge of getChildEnforcementEdges(contract, mName)) {
       stores.add(edge.relatedStoreName);
       if (edge.onDelete === "cascade") walk(edge.relatedModelName);
+      // `setNull` and `setDefault` write the children, which runs their own `onUpdate` actions.
+      else if (writesChildren(edge.onDelete))
+        addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedUpdates);
     }
   }
 
@@ -1647,8 +1596,12 @@ class DeletedRows {
   }
 }
 
-/** A queued `onDelete` event: a deleted row whose children need their actions, or a `setDefault` check. */
-type DeleteEvent =
+/**
+ * A queued referential-action event: a deleted row whose children need their
+ * `onDelete` actions, a written row whose children need their `onUpdate`
+ * actions, or a `setDefault` check.
+ */
+type ActionEvent =
   | {
       readonly kind: "deleted";
       readonly modelName: string;
@@ -1656,31 +1609,13 @@ type DeleteEvent =
       /** The row's index in {@link DeletedRows}. */
       readonly index: number;
     }
+  | ({ readonly kind: "updated"; readonly modelName: string } & UpdatedRow)
   | SetDefaultCheck;
 
 /**
  * Runs the `onDelete` actions for `rows` of `modelName`, which one delete
- * statement removes, the way Postgres runs them. Returns the rows the
- * statement removes, `rows` first; nothing is deleted from a store yet.
- *
- * Postgres deletes the statement's rows first, then queues each row's
- * foreign-key actions and runs the queue in order. An action that deletes or
- * changes child rows does so at once and queues the children's own actions
- * at the end of the queue. So:
- *
- * - Actions run for one row at a time, in the order of
- *   {@link getChildEnforcementEdges}.
- * - `restrict` and `noAction` reject the delete when a child that is not
- *   being deleted still references the row.
- * - `cascade` marks the children as deleted and queues their own actions. A
- *   child that is already marked, as in a cycle or a self-referencing tree,
- *   is not visited again.
- * - `setNull` and `setDefault` write the children that are not being deleted,
- *   and stop there. A `setDefault` default is checked once the events queued
- *   before it have run.
- *
- * The order matters. A `restrict` that runs before a cascade removes the
- * child it checks rejects the delete, and one that runs after passes.
+ * statement removes. Returns the rows the statement removes, `rows` first;
+ * nothing is deleted from a store yet. See {@link runActionQueue}.
  */
 async function runDeleteActions(
   scope: IdbTransactionScope,
@@ -1691,63 +1626,195 @@ async function runDeleteActions(
   const deleted = new DeletedRows();
   const storeName = getStoreName(contract, modelName);
   const keyPath = getKeyPath(contract, modelName);
-  const queue: DeleteEvent[] = [];
+  const queue: ActionEvent[] = [];
   for (const row of rows) {
     const { index, added } = deleted.add(storeName, extractKeyFromRow(row, keyPath));
     if (added) queue.push({ kind: "deleted", modelName, row, index });
   }
+  await runActionQueue(scope, contract, queue, deleted);
+  return deleted;
+}
 
+/**
+ * Runs queued referential actions the way Postgres runs them for one
+ * statement.
+ *
+ * Postgres writes or deletes the statement's rows first, then queues each
+ * row's foreign-key actions and runs the queue in order. An action that
+ * deletes or changes child rows does so at once and queues the children's
+ * own actions at the end of the queue. So:
+ *
+ * - Actions run for one row at a time, in the order of
+ *   {@link getChildEnforcementEdges}.
+ * - `restrict` and `noAction` reject the write when a child that is not being
+ *   deleted still references the row's old values. Postgres lets `noAction`
+ *   pass when another row now holds those values. That can't happen here: an
+ *   update writes the same value, or a newly generated one, to every row it
+ *   changes, and referenced fields are unique.
+ * - A `cascade` delete marks the children as deleted and queues their own
+ *   actions. A child that is already marked, as in a cycle or a
+ *   self-referencing tree, is not visited again.
+ * - A `cascade` update, `setNull` and `setDefault` write the children that are
+ *   not being deleted and queue the children's own `onUpdate` actions, since
+ *   the fields they change may be referenced in turn. A `setDefault` default
+ *   is checked once the events queued before it have run.
+ *
+ * The order matters. A `restrict` that runs before a cascade removes the
+ * child it checks rejects the delete, and one that runs after passes.
+ */
+async function runActionQueue(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  queue: ActionEvent[],
+  deleted: DeletedRows
+): Promise<void> {
   const meta = makePlanMeta(contract);
   for (let i = 0; i < queue.length; i++) {
     const event = queue[i]!;
-    if (event.kind === "setDefaultCheck") {
-      await runSetDefaultCheck(scope, contract, event, deleted);
-      continue;
-    }
+    if (event.kind === "setDefaultCheck") await runSetDefaultCheck(scope, contract, event, deleted);
+    else if (event.kind === "deleted") await runOnDelete(scope, contract, meta, event, deleted, queue);
+    else await runOnUpdate(scope, contract, meta, event, deleted, queue);
+  }
+}
 
-    const { modelName: model, row, index } = event;
-    for (const edge of getChildEnforcementEdges(contract, model)) {
-      switch (edge.onDelete) {
-        case "noAction":
-        case "restrict": {
-          const blocked = deleted.hasAny(edge.relatedStoreName)
-            ? (await liveChildren(scope, contract, edge, row, index, deleted)).length > 0
-            : await childExists(scope, contract, meta, edge, row);
-          if (blocked) {
-            const rowKey = keyToken(extractKeyFromRow(row, getKeyPath(contract, model)));
-            throw new Error(
-              `Cannot delete ${model} '${rowKey}': child records exist on relation '${edge.relationName}'. ` +
-                "Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation."
-            );
-          }
-          break;
+/** Runs the `onDelete` actions of one deleted row. */
+async function runOnDelete(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  meta: PlanMeta,
+  event: Extract<ActionEvent, { kind: "deleted" }>,
+  deleted: DeletedRows,
+  queue: ActionEvent[]
+): Promise<void> {
+  const { modelName: model, row, index } = event;
+  for (const edge of getChildEnforcementEdges(contract, model)) {
+    switch (edge.onDelete) {
+      case "noAction":
+      case "restrict": {
+        const blocked = deleted.hasAny(edge.relatedStoreName)
+          ? (await liveChildren(scope, contract, edge, row, index, deleted)).length > 0
+          : await childExists(scope, contract, meta, edge, row);
+        if (blocked) {
+          const rowKey = keyToken(extractKeyFromRow(row, getKeyPath(contract, model)));
+          throw new Error(
+            `Cannot delete ${model} '${rowKey}': child records exist on relation '${edge.relationName}'. ` +
+              "Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the relation."
+          );
         }
-        case "cascade": {
-          const childKeyPath = getKeyPath(contract, edge.relatedModelName);
-          for (const child of await liveChildren(scope, contract, edge, row, index, deleted)) {
-            const added = deleted.add(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath));
-            deleted.link(index, added.index);
-            queue.push({ kind: "deleted", modelName: edge.relatedModelName, row: child, index: added.index });
-          }
-          break;
+        break;
+      }
+      case "cascade": {
+        const childKeyPath = getKeyPath(contract, edge.relatedModelName);
+        for (const child of await liveChildren(scope, contract, edge, row, index, deleted)) {
+          const added = deleted.add(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath));
+          deleted.link(index, added.index);
+          queue.push({ kind: "deleted", modelName: edge.relatedModelName, row: child, index: added.index });
         }
-        case "setNull": {
-          const childPatch = Object.fromEntries(edge.targetFields.map((field) => [field, null]));
-          const children = await liveChildren(scope, contract, edge, row, index, deleted);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
-          break;
-        }
-        case "setDefault": {
-          const childPatch = buildSetDefaultPatch(contract, edge);
-          const children = await liveChildren(scope, contract, edge, row, index, deleted);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
-          queue.push(...setDefaultCheck(contract, model, edge, childPatch, children));
-          break;
-        }
+        break;
+      }
+      case "setNull":
+      case "setDefault": {
+        const children = await liveChildren(scope, contract, edge, row, index, deleted);
+        await writeChildren(scope, contract, model, edge, edge.onDelete, row, children, deleted, queue);
+        break;
       }
     }
   }
-  return deleted;
+}
+
+/** Runs the `onUpdate` actions of one written row, for the referenced fields its patch changed. */
+async function runOnUpdate(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  meta: PlanMeta,
+  event: Extract<ActionEvent, { kind: "updated" }>,
+  deleted: DeletedRows,
+  queue: ActionEvent[]
+): Promise<void> {
+  const { modelName: model, oldRow } = event;
+  const keyPath = getKeyPath(contract, model);
+  const patch = preserveDecimalKeySpelling(contract, model, event.patch, extractKeyFromRow(oldRow, keyPath));
+  for (const edge of getChildEnforcementEdges(contract, model)) {
+    const changedFields = edge.localFields.filter(
+      (f) => f in patch && fieldValueChanged(contract, model, f, patch[f], oldRow[f])
+    );
+    if (changedFields.length === 0) continue;
+
+    switch (edge.onUpdate) {
+      case "noAction":
+      case "restrict": {
+        const blocked = deleted.hasAny(edge.relatedStoreName)
+          ? (await undeletedChildren(scope, contract, edge, oldRow, deleted)).length > 0
+          : await childExists(scope, contract, meta, edge, oldRow);
+        if (!blocked) break;
+        throw new Error(
+          `Cannot update ${model} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
+            `would orphan child records on relation '${edge.relationName}'. ` +
+            "Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the relation."
+        );
+      }
+      case "cascade": {
+        const childPatch: Record<string, unknown> = {};
+        edge.localFields.forEach((field, index) => {
+          if (changedFields.includes(field)) childPatch[edge.targetFields[index]!] = patch[field];
+        });
+        const children = await undeletedChildren(scope, contract, edge, oldRow, deleted);
+        await writeChildPatch(scope, contract, edge, oldRow, children, childPatch, deleted);
+        for (const child of children) {
+          queue.push({ kind: "updated", modelName: edge.relatedModelName, oldRow: child, patch: childPatch });
+        }
+        break;
+      }
+      case "setNull":
+      case "setDefault": {
+        const children = await undeletedChildren(scope, contract, edge, oldRow, deleted);
+        await writeChildren(scope, contract, model, edge, edge.onUpdate, oldRow, children, deleted, queue);
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Writes a `setNull` or `setDefault` action's patch to `children`, then
+ * queues each child's own `onUpdate` actions and, for `setDefault`, the check
+ * of the default. Postgres changes the children with an `UPDATE`, which
+ * fires the children's own triggers like any other update.
+ */
+async function writeChildren(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  modelName: string,
+  edge: ChildEnforcementEdge,
+  action: "setNull" | "setDefault",
+  parentRow: Record<string, unknown>,
+  children: readonly Record<string, unknown>[],
+  deleted: DeletedRows,
+  queue: ActionEvent[]
+): Promise<void> {
+  const childPatch =
+    action === "setNull"
+      ? Object.fromEntries(edge.targetFields.map((field) => [field, null]))
+      : buildSetDefaultPatch(contract, edge);
+  await writeChildPatch(scope, contract, edge, parentRow, children, childPatch, deleted);
+  for (const child of children) {
+    queue.push({ kind: "updated", modelName: edge.relatedModelName, oldRow: child, patch: childPatch });
+  }
+  if (action === "setDefault") queue.push(...setDefaultCheck(contract, modelName, edge, childPatch, children));
+}
+
+/** Reads the children that reference `row` through `edge`, leaving out the rows being deleted. */
+async function undeletedChildren(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  edge: ChildEnforcementEdge,
+  row: Record<string, unknown>,
+  deleted: DeletedRows
+): Promise<Record<string, unknown>[]> {
+  const children = await readChildren(scope, contract, edge, row);
+  if (!deleted.hasAny(edge.relatedStoreName)) return children;
+  const childKeyPath = getKeyPath(contract, edge.relatedModelName);
+  return children.filter((child) => !deleted.has(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath)));
 }
 
 /**

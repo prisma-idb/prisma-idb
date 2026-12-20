@@ -201,8 +201,6 @@ When you delete a row, or update a field that other rows refer to, each relation
 | `SetNull`            | Their foreign key is set to `null`. The field must be optional.                          |
 | `SetDefault`         | Their foreign key is set to its `@default` value, which must point at a row that exists. |
 
-`SetNull` and `SetDefault` don't run the children's own `onUpdate` actions. Postgres does when the changed foreign key is a field other rows reference, so avoid referencing a foreign key that one of these actions resets.
-
 A parent with a null value in any referenced field has no children, as in SQL. Deleting it, changing its referenced key or calling nested `disconnect()` on it leaves rows with null foreign keys alone.
 
 Declare the actions on the relation that holds the foreign key, as in Prisma:
@@ -231,7 +229,7 @@ The actions run in the order Postgres runs them, so a write that Postgres accept
 
 1. The write changes or deletes all of its rows first. For `deleteAll()` and `updateAll()`, that is every row the filter matches.
 2. Then each row's actions run, one relation at a time: child tables in name order, then each child's relations in the order the schema declares them. The table name is the `@@map` name, or the model name. A `@@map` that only lowercases the model name's first letter, such as `@@map("comment")` on `Comment`, is ordered as the model name.
-3. When an action deletes or updates child rows, their own actions run after everything already waiting, not right away.
+3. When an action deletes or updates child rows, their own actions run after everything already waiting, not right away. This includes `SetNull` and `SetDefault`: when the foreign key they reset is part of a key other rows reference, those rows' `onUpdate` actions run too.
 
 The order decides some writes. For example, if `Comment` has two relations to `User`, deleting a user whose comment uses both works when the `Cascade` relation is declared first. The comment is gone before the other relation checks it. If the `Restrict` relation is declared first, the delete fails.
 
@@ -240,7 +238,7 @@ Some rows reference rows that the same write deletes. Those rows don't block the
 - **`deleteAll()` can delete a whole tree.** A self-relation with the default `Restrict` doesn't stop it when the filter matches every row in the tree.
 - **Cycles end.** Two rows that cascade to each other are both deleted once.
 
-Deleted rows are removed from their stores children first, so the outbox holds a child's delete before its parent's. An update writes the changed row before the child rows its `Cascade` changes.
+Deleted rows are removed from their stores children first, so the outbox holds a child's delete before its parent's. An update writes the changed row before the child rows its actions change.
 
 #### Referenced fields are unique
 

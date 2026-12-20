@@ -81,7 +81,7 @@ Whether a write succeeds can depend on the order of its actions. A `restrict` ch
 
 - **The statement writes first.** A delete marks every row it matches as deleted, and an update writes every row it changes. Then each row's actions are queued.
 - **Actions run in constraint order.** Postgres runs a row's foreign-key actions in the order the constraints were created. Prisma 8 creates tables in name order and a table's foreign keys in declaration order. So the actions run by child table name, then by the order of the child's foreign keys in `storage.foreignKeys`. A parent-side relation with no matching foreign key runs last.
-- **Rows a cascade reaches are queued at the end.** Postgres writes them at once but runs their own actions after the events already queued.
+- **Rows an action reaches are queued at the end.** Postgres writes them at once but runs their own actions after the events already queued. That holds for rows a `cascade` deletes or updates, and for rows `setNull` and `setDefault` reset, whose own `onUpdate` actions run when the reset field is referenced.
 - **Checks skip deleted rows.** A child that the statement deletes doesn't block the delete, and a row a cascade reaches twice is visited once, so cycles end.
 - **`setDefault` checks its default when the check reaches the front of the queue**, like the child's own foreign-key check in Postgres. A child the statement has deleted by then isn't checked.
 
@@ -118,7 +118,7 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 - **`deleteAll()`, `deleteCount()`, `updateAll()` and `updateCount()`** run as one statement: they write every row, then run the actions, inside the same transaction.
 - **Foreign-key checks cost one read per relation per write**, and only when the write sets a foreign key. For a primary-key reference, that read fetches only the key.
 - **Cascades follow the whole chain.** For `User → Post → Comment`, deleting a user deletes its posts and their comments, in the order section 4 describes.
-- **`setNull` and `setDefault` stop the chain.** Postgres also runs the child's own `onUpdate` actions when the foreign key they change is a field other rows reference. The client doesn't yet, so a grandchild that references that field keeps the old value.
+- **`setNull` and `setDefault` continue the chain.** Postgres resets the children with an `UPDATE`, which runs the children's own `onUpdate` actions. When the foreign key they reset is part of a key other rows reference, those rows cascade, reset or restrict in turn, in the same queue.
 - **Cascaded deletes are tracked one row at a time.** Each child is read and deleted individually. Sync writes one outbox event per row and emits an `outboxwrite` notification for each tracked driver write call after the transaction commits.
 - **`setDefault` needs a literal default.** `IdbModelStorage.fieldDefaults` only holds literal `@default(...)` values, never generators such as `uuid()` or `now()`. Prisma has the same restriction. If a child's foreign-key field has no default, `setDefault` throws.
 - **`setDefault` checks the default too.** The client checks that a parent with that value exists, matching every field of a compound relation and leaving out rows the statement deletes. Without this, `setDefault` could itself create a dangling reference, for example setting `authorId` to `"system"` when no `"system"` user exists. A real database gets this for free, because its foreign-key constraint re-checks the new value. An action with no children writes nothing and checks nothing, as in Postgres.
@@ -130,6 +130,6 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 - `target-idb/src/core/idb-contract-types.ts`: `IdbModelStorage`, `IdbForeignKeyStorage`, `IdbReferentialAction`.
 - `family-idb/src/core/contract-builder.ts` and `psl-interpreter.ts`: where `onDelete`/`onUpdate` are read from the schema.
 - `client-idb/src/exports/internal.ts`: shares delete-store collection and referential actions with `sync-extension-idb`. These helpers are not exported from `/orm`.
-- `client-idb/src/core/mutation-executor.ts`: `validateScalarFks`, `getChildEnforcementEdges`, `runDeleteActions`, `applyReferentialActionsForRow`, `applyOnUpdateActions`.
+- `client-idb/src/core/mutation-executor.ts`: `validateScalarFks`, `getChildEnforcementEdges`, `runActionQueue`, `applyReferentialActionsForRow`, `applyOnUpdateActions`.
 
 - `client-idb/src/core/mutation-defaults.ts`: literal and generated defaults applied before foreign-key validation.
