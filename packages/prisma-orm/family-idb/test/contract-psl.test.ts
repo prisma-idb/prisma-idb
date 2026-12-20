@@ -2152,7 +2152,16 @@ describe("relations reference unique fields", () => {
     expect(codes(post("email", "  email String"))).toEqual([
       [
         "IDB_NON_UNIQUE_RELATION_REFERENCE",
-        'Relation "Post.author" references fields (email) of "User" that are not unique. Reference the primary key of "User", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL).',
+        'Relation "Post.author" references fields (email) of "User" that are not unique. Reference the primary key of "User", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL, or unique: true on a TypeScript index).',
+      ],
+    ]);
+  });
+
+  it("reports IDB_INVALID_RELATION instead of IDB_NON_UNIQUE_RELATION_REFERENCE for an undeclared referenced field", () => {
+    expect(codes(post("doesNotExist", "  email String"))).toEqual([
+      [
+        "IDB_INVALID_RELATION",
+        'Relation "Post.author" references field "doesNotExist", which is not declared on "User".',
       ],
     ]);
   });

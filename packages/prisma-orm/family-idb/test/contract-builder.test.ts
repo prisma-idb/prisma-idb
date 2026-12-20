@@ -1167,6 +1167,121 @@ describe("defineContract — referenced fields must be unique", () => {
     ]);
   });
 
+  it("reports a reordered compound pair once, on the foreign-key side", () => {
+    const parentPosts: RelationDef = {
+      to: "Post",
+      cardinality: "1:N",
+      on: { local: ["tenant", "email"], target: ["authorTenant", "authorEmail"] },
+    };
+    const childAuthor: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorEmail", "authorTenant"], target: ["email", "tenant"] },
+    };
+    expect(
+      diagnostics({ User: user({ relations: { posts: parentPosts } }), Post: post({ author: childAuthor }) })
+    ).toEqual([["models", "Post", "fields", "author"]]);
+  });
+
+  it("does not pair compound relations whose field pairs are swapped", () => {
+    const parentPosts: RelationDef = {
+      to: "Post",
+      cardinality: "1:N",
+      on: { local: ["tenant", "email"], target: ["authorTenant", "authorEmail"] },
+    };
+    const childAuthor: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorTenant", "authorEmail"], target: ["email", "tenant"] },
+    };
+    expect(
+      diagnostics({ User: user({ relations: { posts: parentPosts } }), Post: post({ author: childAuthor }) })
+    ).toEqual([
+      ["models", "User", "fields", "posts"],
+      ["models", "Post", "fields", "author"],
+    ]);
+  });
+
+  it.each([
+    ["a single-field primary key", "id", ["authorEmail"], ["id"]],
+    ["a compound primary key", ["tenant", "email"], ["authorTenant", "authorEmail"], ["tenant", "email"]],
+    [
+      "a compound primary key in another order",
+      ["tenant", "email"],
+      ["authorEmail", "authorTenant"],
+      ["email", "tenant"],
+    ],
+  ] as const)("accepts references covered by %s", (_, key, local, target) => {
+    const relation: RelationDef = { to: "User", cardinality: "N:1", on: { local, target } };
+    expect(diagnostics({ User: user({ key }), Post: post({ author: relation }) })).toEqual([]);
+  });
+
+  it("reports IDB_INVALID_RELATION instead of IDB_NON_UNIQUE_RELATION_REFERENCE when a referenced field is undeclared", () => {
+    const missing: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorEmail"], target: ["doesNotExist"] },
+    };
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: { User: user(), Post: post({ author: missing }) },
+      })
+    ).toThrow(
+      'IDB_INVALID_RELATION: Relation "Post.author" references field "doesNotExist", which is not declared on "User".'
+    );
+  });
+
+  it("reports IDB_INVALID_RELATION once when a relation pair references multiple undeclared fields", () => {
+    const parentPosts: RelationDef = {
+      to: "Post",
+      cardinality: "1:N",
+      on: { local: ["missingA", "missingB"], target: ["authorEmail", "authorTenant"] },
+    };
+    const childAuthor: RelationDef = {
+      to: "User",
+      cardinality: "N:1",
+      on: { local: ["authorEmail", "authorTenant"], target: ["missingA", "missingB"] },
+    };
+    let caught: IdbContractError | undefined;
+    try {
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: { User: user({ relations: { posts: parentPosts } }), Post: post({ author: childAuthor }) },
+      });
+    } catch (error) {
+      if (error instanceof IdbContractError) caught = error;
+      else throw error;
+    }
+    expect(caught?.diagnostics).toEqual([
+      {
+        code: "IDB_INVALID_RELATION",
+        message: 'Relation "Post.author" references fields (missingA, missingB), which are not declared on "User".',
+        at: ["models", "Post", "fields", "author"],
+      },
+    ]);
+  });
+
+  it("does not emit IDB_NON_UNIQUE_RELATION_REFERENCE when a referenced field is excluded in client projection", () => {
+    let caught: IdbContractError | undefined;
+    try {
+      defineContract(
+        {
+          family: idbFamilyPack,
+          target: idbTargetPack,
+          models: { User: user({ excludeFields: ["email"] }), Post: post() },
+        },
+        { projection: "client" }
+      );
+    } catch (error) {
+      if (error instanceof IdbContractError) caught = error;
+      else throw error;
+    }
+    expect(caught?.diagnostics.map(({ code }) => code)).toEqual(["IDB_CANNOT_EXCLUDE_RELATION_FIELD"]);
+  });
+
   it.each([
     ["a single-field unique index", { byEmail: { keyPath: "email", unique: true } }, ["authorEmail"], ["email"]],
     [

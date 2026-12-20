@@ -534,6 +534,31 @@ function sameFieldSet(a: readonly string[], b: readonly string[]): boolean {
   );
 }
 
+/** Whether a relation's `(local, target)` field pairs match an inverse's reversed pairs in any order. */
+function sameFieldPairs(
+  aLocal: readonly string[],
+  aTarget: readonly string[],
+  bLocal: readonly string[],
+  bTarget: readonly string[]
+): boolean {
+  if (aLocal.length !== bLocal.length || aLocal.length !== aTarget.length || bLocal.length !== bTarget.length) {
+    return false;
+  }
+  const pairKey = (local: string, target: string) => JSON.stringify([local, target]);
+  const counts = new Map<string, number>();
+  for (let i = 0; i < aLocal.length; i++) {
+    const key = pairKey(aLocal[i]!, aTarget[i]!);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (let i = 0; i < bLocal.length; i++) {
+    const key = pairKey(bLocal[i]!, bTarget[i]!);
+    const count = counts.get(key);
+    if (!count) return false;
+    counts.set(key, count - 1);
+  }
+  return true;
+}
+
 /**
  * The parent fields a relation's foreign key points at. A `1:N` relation and the parent side
  * of a shared-primary-key `1:1` relation reference their own fields. Any other relation
@@ -556,8 +581,7 @@ function referencedFields(
       (inverse) =>
         inverse.cardinality !== "1:N" &&
         inverse.to === model.modelName &&
-        sameFields(inverse.localFields, relation.targetFields) &&
-        sameFields(inverse.targetFields, relation.localFields)
+        sameFieldPairs(inverse.localFields, inverse.targetFields, relation.targetFields, relation.localFields)
     );
   return isParentSide ? undefined : { model: target, fields: relation.targetFields };
 }
@@ -587,8 +611,7 @@ function reportsReference(model: IdbModelNode, relation: IdbRelationNode, target
     (inverse) =>
       inverse.cardinality !== "1:N" &&
       inverse.to === model.modelName &&
-      sameFields(inverse.localFields, relation.targetFields) &&
-      sameFields(inverse.targetFields, relation.localFields) &&
+      sameFieldPairs(inverse.localFields, inverse.targetFields, relation.targetFields, relation.localFields) &&
       referencedFields(target, inverse, model) !== undefined
   );
 }
@@ -622,16 +645,30 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
       );
     } else if (target) {
       const reference = referencedFields(model, relation, target);
-      if (
-        reference &&
-        !isUniqueFieldSet(reference.model, reference.fields) &&
-        reportsReference(model, relation, target)
-      ) {
-        report(
-          "IDB_NON_UNIQUE_RELATION_REFERENCE",
-          `Relation "${model.modelName}.${relation.name}" references fields (${reference.fields.join(", ")}) of "${reference.model.modelName}" that are not unique. Reference the primary key of "${reference.model.modelName}", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL).`,
-          relationAt
-        );
+      if (reference) {
+        const excludedFields = new Set(reference.model.exclusions?.fields);
+        const hasExcludedReference = reference.fields.some((name) => excludedFields.has(name));
+        const declaredFields = new Set(reference.model.fields.map((field) => field.name));
+        const missingFields = reference.fields.filter((name) => !declaredFields.has(name) && !excludedFields.has(name));
+        if (missingFields.length > 0) {
+          if (reportsReference(model, relation, target)) {
+            report(
+              "IDB_INVALID_RELATION",
+              `Relation "${model.modelName}.${relation.name}" references ${missingFields.length === 1 ? `field "${missingFields[0]}"` : `fields (${missingFields.join(", ")})`}, which ${missingFields.length === 1 ? "is" : "are"} not declared on "${reference.model.modelName}".`,
+              relationAt
+            );
+          }
+        } else if (
+          !hasExcludedReference &&
+          !isUniqueFieldSet(reference.model, reference.fields) &&
+          reportsReference(model, relation, target)
+        ) {
+          report(
+            "IDB_NON_UNIQUE_RELATION_REFERENCE",
+            `Relation "${model.modelName}.${relation.name}" references fields (${reference.fields.join(", ")}) of "${reference.model.modelName}" that are not unique. Reference the primary key of "${reference.model.modelName}", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL, or unique: true on a TypeScript index).`,
+            relationAt
+          );
+        }
       }
     }
     for (const inverse of target?.relations ?? []) {
