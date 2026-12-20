@@ -67,8 +67,19 @@ export const contract = defineContract({
         byPublisher: { keyPath: "publisherId", unique: false },
       },
       relations: {
-        author: { to: "Author", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] }, onDelete: "cascade" },
-        publisher: { to: "Publisher", cardinality: "N:1", on: { local: ["publisherId"], target: ["id"] } },
+        author: {
+          to: "Author",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "cascade",
+          index: false,
+        },
+        publisher: {
+          to: "Publisher",
+          cardinality: "N:1",
+          on: { local: ["publisherId"], target: ["id"] },
+          index: false,
+        },
       },
     },
   },

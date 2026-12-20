@@ -297,7 +297,7 @@
         "id": "__unbound__"
       }
     },
-    "storageHash": "aaf7db573dcc8c924f42aa9c63b830fb046cbe0606f533069fb11d20b9e2b8f9",
+    "storageHash": "898950d479642cee5ca9e5d5d7b7b61ab7879097bc354bfefec4e5c491977eb0",
     "stores": {
       "activityPreferences": {
         "indexes": {
@@ -386,16 +386,10 @@
       },
       "books": {
         "indexes": {
-          "authorId": {
-            "keyPath": "authorId"
-          },
           "byAuthor": {
             "keyPath": "authorId"
           },
           "byPublisher": {
-            "keyPath": "publisherId"
-          },
-          "publisherId": {
             "keyPath": "publisherId"
           }
         },
