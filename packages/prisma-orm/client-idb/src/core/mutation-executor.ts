@@ -29,6 +29,7 @@ import type { PlanMeta } from "@prisma/orm-framework/contract/types";
 import type { ContractReferenceRelation } from "@prisma/orm-framework/contract/types";
 import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 import type { IdbAtomicPlan, IdbPlanBody, IdbRowFilter } from "@prisma-idb/driver-idb/runtime";
+import { IdbExecuteError } from "@prisma-idb/driver-idb/runtime";
 import { andExpr, fieldFilter, shorthandToFilterExpr } from "@prisma-idb/adapter-idb/runtime";
 import { assertKnownFilterFields } from "./filter-fields";
 import { hasOrderBy } from "./store-state";
@@ -46,7 +47,7 @@ import {
   type MutationDefaultsCache,
 } from "./mutation-defaults";
 import { absentAsNull, fieldValueToken, snapshotJsonFields } from "@prisma-idb/target-idb/runtime";
-import { buildCatalog } from "./planner/catalog";
+import { buildCatalog, type CatalogSource } from "./planner/catalog";
 import {
   decimalFields,
   decimalPositions,
@@ -54,6 +55,7 @@ import {
   orderDeleteSteps,
   PendingPatches,
   rowMatchesValues,
+  StoredUniqueEntries,
   touchedUniqueSecondaryIndexes,
   type DeletePlan,
 } from "./delete-plan";
@@ -1628,7 +1630,8 @@ async function applyOrDeferPatches(
   patch: Record<string, unknown>,
   deleted: DeletedRows,
   parentIndex: number,
-  pendingPatches: PendingPatches
+  pendingPatches: PendingPatches,
+  storedEntries: StoredUniqueEntries
 ): Promise<void> {
   if (rows.length === 0) return;
   assertValidRecord(contract, modelName, "update", patch);
@@ -1644,11 +1647,87 @@ async function applyOrDeferPatches(
     const afterPatches = pendingPatches.releases(storeName, touchedIndexes, merged, rowToken, decimals);
     if (previous === undefined && afterDeleted.length === 0 && afterPatches.length === 0) {
       await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
+      storedEntries.noteWrite(storeName, key, patch);
       continue;
     }
+    await assertNoLiveUniqueHolder(
+      scope,
+      contract,
+      modelName,
+      key,
+      merged,
+      touchedIndexes,
+      deleted,
+      pendingPatches,
+      storedEntries
+    );
     // A row without an earlier deferred patch is read straight from its store.
     const stored = previous?.stored ?? row;
     pendingPatches.record(storeName, key, rowToken, stored, merged, patch, afterDeleted, afterPatches, parentIndex);
+  }
+}
+
+/**
+ * Throws the store's unique-constraint error when another row will still hold
+ * one of `merged`'s entries in `indexes` once its deferred patch runs. That
+ * patch reaches the store only after later actions run, and one of them could
+ * delete the other holder first, so the conflict is checked now, when
+ * Postgres would check it. A row the statement deletes, and a row whose own
+ * deferred patches release the entry, don't count as holders.
+ */
+async function assertNoLiveUniqueHolder(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  modelName: string,
+  key: IDBValidKey,
+  merged: Record<string, unknown>,
+  indexes: readonly CatalogSource[],
+  deleted: DeletedRows,
+  pendingPatches: PendingPatches,
+  storedEntries: StoredUniqueEntries
+): Promise<void> {
+  const storeName = getStoreName(contract, modelName);
+  const keyPath = getKeyPath(contract, modelName);
+  const rowToken = fieldValueToken(key);
+  const decimalNames = decimalFields(contract, modelName);
+  for (const index of indexes) {
+    // Referential actions write foreign keys, which are never list fields.
+    if (index.multiEntry) continue;
+    const values = index.fields.map((field) => merged[field]);
+    // IndexedDB leaves a row out of an index when any member is null or absent.
+    if (values.some((value) => value === null || value === undefined)) continue;
+    const decimals = decimalPositions(contract, modelName, index.fields);
+    const holds = (other: Record<string, unknown>): boolean => {
+      const otherKey = extractKeyFromRow(other, keyPath);
+      if (fieldValueToken(otherKey) === rowToken || deleted.has(storeName, otherKey)) return false;
+      const effective = pendingPatches.effectiveRow(storeName, otherKey) ?? other;
+      return rowMatchesValues(effective, index.fields, values, decimals);
+    };
+    let stored: Record<string, unknown>[];
+    if (decimals.some(Boolean)) {
+      // IndexedDB can't look up a Decimal by numeric value, so read the store once and match in memory.
+      if (!storedEntries.loaded(storeName)) {
+        storedEntries.load(storeName, keyPath, await readMutationRows(scope, contract, modelName, undefined));
+      }
+      stored = storedEntries.holders(storeName, index, decimalNames, merged);
+    } else {
+      const where = andExpr(index.fields.map((field, i) => fieldFilter(field, "eq", values[i])));
+      stored = await readMutationRows(scope, contract, modelName, where);
+    }
+    if (stored.some(holds) || pendingPatches.matching(storeName, index.fields, values, decimals).some(holds)) {
+      throw new IdbExecuteError(
+        {
+          code: "PUT_FAILED",
+          planKind: "update",
+          storeName,
+          cause: new DOMException(
+            `Another row holds this entry in unique index "${index.indexName}"`,
+            "ConstraintError"
+          ),
+        },
+        `IDB update failed on store "${storeName}": ConstraintError: another row holds this entry in unique index "${index.indexName}"`
+      );
+    }
   }
 }
 
@@ -1697,6 +1776,7 @@ async function runDeleteActions(
 ): Promise<DeletePlan> {
   const deleted = new DeletedRows();
   const pendingPatches = new PendingPatches();
+  const storedEntries = new StoredUniqueEntries();
   const storeName = getStoreName(contract, modelName);
   const keyPath = getKeyPath(contract, modelName);
   const queue: DeleteEvent[] = [];
@@ -1757,7 +1837,8 @@ async function runDeleteActions(
             childPatch,
             deleted,
             index,
-            pendingPatches
+            pendingPatches,
+            storedEntries
           );
           break;
         }
@@ -1775,7 +1856,8 @@ async function runDeleteActions(
             childPatch,
             deleted,
             index,
-            pendingPatches
+            pendingPatches,
+            storedEntries
           );
           queue.push(...setDefaultCheck(contract, model, edge, childPatch, children));
           break;

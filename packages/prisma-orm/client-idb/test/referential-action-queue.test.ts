@@ -1339,4 +1339,102 @@ describe("setDefault unique-index release", () => {
     expect(idx("nodes:delete:Y")).toBeGreaterThanOrEqual(0);
     expect(idx("nodes:delete:Y")).toBeLessThan(idx("nodes:delete:X"));
   });
+
+  it("rejects a deferred patch that another row still holds an entry for, even if a later cascade removes it", async () => {
+    // `d`'s reset waits for `c`'s patch on `(parentId, tag)`, but `v` holds `(x, keep_owner)` on `(parentId, tagOwner)`.
+    // Postgres rejects the update of `d` at once. The later cascade from `z` that deletes `v` must not hide it.
+    const env = await setup(tagOwnerContract);
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    const node = (row: Record<string, unknown>) =>
+      nodes.create({
+        parentId: null,
+        tag: null,
+        tagOwner: null,
+        tagCode: null,
+        cascadeCode: null,
+        removeWith: null,
+        ...row,
+      });
+    await node({ id: "x", group: "keep" });
+    await node({ id: "sys_owner", tagCode: "t_sys", group: "keep" });
+    await node({ id: "keep_owner", tagCode: "t_old", group: "keep" });
+    await node({ id: "k_old", cascadeCode: "t_old", group: "keep" });
+    await node({ id: "k_sys", cascadeCode: "t_sys", group: "keep" });
+    await node({ id: "a", tagCode: "t_old", group: "drop" });
+    await node({ id: "e", group: "drop" });
+    await node({ id: "z", group: "drop" });
+    await node({ id: "0", parentId: "x", tag: "t_sys", group: "drop" });
+    await node({ id: "c", parentId: "x", tag: "t_old", tagOwner: "a", group: "keep" });
+    await node({ id: "d", parentId: "e", tag: "t_old", tagOwner: "keep_owner", group: "keep" });
+    await node({ id: "v", parentId: "x", tagOwner: "keep_owner", removeWith: "z", group: "keep" });
+
+    await expect(nodes.where({ group: "drop" }).deleteAll().toArray()).rejects.toThrow(
+      /ConstraintError: another row holds this entry in unique index "byParentOwner"/
+    );
+    expect(await getAllRows(env.db, "nodes")).toHaveLength(12);
+  });
+
+  it("rejects a deferred patch that a live row holds a Decimal entry for", async () => {
+    // `c`'s reset to `parentCode = "1.00"` waits for `0` on `(parentCode, tag)`. `v` holds `("1", "u")` on
+    // `(parentCode, tag2)`, the same Decimal, so Postgres rejects the update. The cascade from `z` must not hide it.
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Node: {
+            store: "nodes",
+            key: "id",
+            fields: {
+              id: "String",
+              parentCode: "Decimal?",
+              code: "Decimal?",
+              tag: "String?",
+              tag2: "String?",
+              removeWith: "String?",
+              group: "String",
+            },
+            indexes: {
+              byCodeTag: { keyPath: ["parentCode", "tag"], unique: true },
+              byCodeTag2: { keyPath: ["parentCode", "tag2"], unique: true },
+              code: { keyPath: "code", unique: true },
+            },
+            fieldDefaults: { parentCode: "1.00" },
+            relations: {
+              byCode: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["parentCode"], target: ["code"] },
+                onDelete: "setDefault",
+              },
+              removedWith: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["removeWith"], target: ["id"] },
+                onDelete: "cascade",
+              },
+              codeChildren: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentCode"] } },
+              removes: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["removeWith"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    const node = (row: Record<string, unknown>) =>
+      nodes.create({ parentCode: null, code: null, tag: null, tag2: null, removeWith: null, ...row });
+    await node({ id: "sys", code: "1.00", group: "keep" });
+    await node({ id: "a", code: "2", group: "drop" });
+    await node({ id: "z", group: "drop" });
+    await node({ id: "0", parentCode: "1.00", tag: "t", group: "drop" });
+    await node({ id: "v", parentCode: "1", tag2: "u", removeWith: "z", group: "keep" });
+    await node({ id: "c", parentCode: "2", tag: "t", tag2: "u", group: "keep" });
+
+    await expect(nodes.where({ group: "drop" }).deleteAll().toArray()).rejects.toThrow(
+      /ConstraintError: another row holds this entry in unique index "byCodeTag2"/
+    );
+    expect(await getAllRows(env.db, "nodes")).toHaveLength(6);
+  });
 });

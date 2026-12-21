@@ -492,6 +492,97 @@ export class PendingPatches {
   }
 }
 
+/**
+ * A store's rows, looked up by their entries in unique indexes. It serves
+ * indexes that IndexedDB can't search by value, such as ones with a Decimal
+ * field, which match by number rather than by spelling. Each store is read at
+ * most once per statement, and patches written during the statement keep it
+ * current.
+ */
+export class StoredUniqueEntries {
+  readonly #rows = new Map<string, Map<unknown, Record<string, unknown>>>();
+  readonly #byIndex = new Map<string, Map<string, Map<unknown, Set<unknown>>>>();
+  readonly #indexes = new Map<string, Map<string, { index: CatalogSource; decimals: ReadonlySet<string> }>>();
+  readonly #keyPaths = new Map<string, Parameters<typeof extractKeyFromRow>[1]>();
+
+  loaded(storeName: string): boolean {
+    return this.#rows.has(storeName);
+  }
+
+  /** Records every row of `storeName`, as read once from the store. */
+  load(
+    storeName: string,
+    keyPath: Parameters<typeof extractKeyFromRow>[1],
+    rows: readonly Record<string, unknown>[]
+  ): void {
+    const byToken = new Map<unknown, Record<string, unknown>>();
+    for (const row of rows) byToken.set(fieldValueToken(extractKeyFromRow(row, keyPath)), row);
+    this.#rows.set(storeName, byToken);
+    this.#keyPaths.set(storeName, keyPath);
+  }
+
+  /** Stored rows of a loaded store that hold one of `row`'s entries in `index`. */
+  holders(
+    storeName: string,
+    index: CatalogSource,
+    decimals: ReadonlySet<string>,
+    row: Record<string, unknown>
+  ): Record<string, unknown>[] {
+    const rows = this.#rows.get(storeName)!;
+    const byToken = this.#indexFor(storeName, index, decimals);
+    const found = new Set<unknown>();
+    for (const token of uniqueIndexTokens(row, index, decimals)) {
+      for (const rowToken of byToken.get(token) ?? []) found.add(rowToken);
+    }
+    return [...found].map((rowToken) => rows.get(rowToken)!);
+  }
+
+  /** Applies a patch written to the store during the statement. */
+  noteWrite(storeName: string, key: IDBValidKey, patch: Record<string, unknown>): void {
+    const rows = this.#rows.get(storeName);
+    if (!rows) return;
+    const rowToken = fieldValueToken(key);
+    const before = rows.get(rowToken);
+    if (!before) return;
+    const after = { ...before, ...patch };
+    rows.set(rowToken, after);
+    for (const [indexName, byToken] of this.#byIndex.get(storeName) ?? []) {
+      const { index, decimals } = this.#indexes.get(storeName)!.get(indexName)!;
+      for (const token of uniqueIndexTokens(before, index, decimals)) byToken.get(token)?.delete(rowToken);
+      for (const token of uniqueIndexTokens(after, index, decimals)) addToken(byToken, token, rowToken);
+    }
+  }
+
+  #indexFor(storeName: string, index: CatalogSource, decimals: ReadonlySet<string>): Map<unknown, Set<unknown>> {
+    const indexName = index.indexName!;
+    let perStore = this.#byIndex.get(storeName);
+    if (!perStore) {
+      perStore = new Map();
+      this.#byIndex.set(storeName, perStore);
+      this.#indexes.set(storeName, new Map());
+    }
+    let byToken = perStore.get(indexName);
+    if (!byToken) {
+      byToken = new Map();
+      for (const [rowToken, row] of this.#rows.get(storeName)!) {
+        for (const token of uniqueIndexTokens(row, index, decimals)) addToken(byToken, token, rowToken);
+      }
+      perStore.set(indexName, byToken);
+      this.#indexes.get(storeName)!.set(indexName, { index, decimals });
+    }
+    return byToken;
+  }
+}
+
+function addToken(byToken: Map<unknown, Set<unknown>>, token: unknown, rowToken: unknown): void {
+  let holders = byToken.get(token);
+  if (!holders) {
+    holders = new Set();
+    byToken.set(token, holders);
+  }
+  holders.add(rowToken);
+}
+
 export interface DeletePlan {
   readonly deleted: DeletedRows;
   readonly pendingPatches: readonly PendingPatch[];
