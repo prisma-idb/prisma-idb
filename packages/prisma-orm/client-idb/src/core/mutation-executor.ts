@@ -45,9 +45,18 @@ import {
   createMutationDefaultsCache,
   type MutationDefaultsCache,
 } from "./mutation-defaults";
-import { absentAsNull, snapshotJsonFields } from "@prisma-idb/target-idb/runtime";
+import { absentAsNull, fieldValueToken, snapshotJsonFields } from "@prisma-idb/target-idb/runtime";
 import { buildCatalog } from "./planner/catalog";
-import { DeletedRows, orderDeleteSteps, type DeletePlan } from "./delete-plan";
+import {
+  decimalFields,
+  decimalPositions,
+  DeletedRows,
+  orderDeleteSteps,
+  PendingPatches,
+  rowMatchesValues,
+  touchedUniqueSecondaryIndexes,
+  type DeletePlan,
+} from "./delete-plan";
 import { fieldValueChanged, preserveDecimalKeySpelling } from "./decimal-identity";
 import { lowerExists, lowerRows, lowerWrite, type RowsRequest, type WriteRequest } from "./planner/lower";
 import { planQuery } from "./planner/plan";
@@ -918,29 +927,6 @@ async function readChildren(
 }
 
 /**
- * Writes `patch` to each of `rows`, one update by key. The patch is checked
- * against the model only when there is a row to write, so an action with no
- * children never fails, as in Postgres.
- */
-async function patchRows(
-  scope: IdbTransactionScope,
-  contract: IdbContract,
-  modelName: string,
-  rows: readonly Record<string, unknown>[],
-  patch: Record<string, unknown>
-): Promise<void> {
-  if (rows.length === 0) return;
-  assertValidRecord(contract, modelName, "update", patch);
-  const meta = makePlanMeta(contract);
-  const storeName = getStoreName(contract, modelName);
-  const keyPath = getKeyPath(contract, modelName);
-  for (const row of rows) {
-    const key = extractKeyFromRow(row, keyPath);
-    await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
-  }
-}
-
-/**
  * Builds a filter matching a relation's children against one specific parent
  * row's values. Used by `onUpdate` cascade (`applyReferentialActionsForRowOnUpdate`).
  */
@@ -1019,21 +1005,33 @@ async function runSetDefaultCheck(
   scope: IdbTransactionScope,
   contract: IdbContract,
   check: SetDefaultCheck,
-  deleted?: DeletedRows
+  deleted?: DeletedRows,
+  pendingPatches?: PendingPatches
 ): Promise<void> {
   const { modelName, def, patch, childKeys } = check;
   if (deleted && childKeys.every((key) => deleted.has(def.relatedStoreName, key))) return;
   const values = def.targetFields.map((field) => patch[field]);
-  const meta = makePlanMeta(contract);
-  const exists = await rowExists(
-    scope,
-    contract,
-    meta,
-    modelName,
-    def.localFields,
-    values,
-    deleted?.filterFor(contract, modelName)
-  );
+  const parentStoreName = getStoreName(contract, modelName);
+  const parentKeyPath = getKeyPath(contract, modelName);
+  const hasPending = pendingPatches?.hasAny(parentStoreName) ?? false;
+  const decimals = hasPending ? decimalPositions(contract, modelName, def.localFields) : [];
+  let exists =
+    hasPending &&
+    pendingPatches!
+      .matching(parentStoreName, def.localFields, values, decimals)
+      .some((row) => !deleted?.has(parentStoreName, extractKeyFromRow(row, parentKeyPath)));
+  if (!exists) {
+    const deletedFilter = deleted?.filterFor(contract, modelName);
+    const filter: IdbRowFilter | undefined = hasPending
+      ? (row) => {
+          if (deletedFilter && !deletedFilter(row)) return false;
+          const effective = pendingPatches!.effectiveRow(parentStoreName, extractKeyFromRow(row, parentKeyPath));
+          return effective === undefined || rowMatchesValues(effective, def.localFields, values, decimals);
+        }
+      : deletedFilter;
+    const meta = makePlanMeta(contract);
+    exists = await rowExists(scope, contract, meta, modelName, def.localFields, values, filter);
+  }
   if (!exists) {
     throw new Error(
       `setDefault referential action on relation '${def.relationName}' would set ` +
@@ -1610,6 +1608,50 @@ export function collectDeleteStoreNames(contract: IdbContract, modelName: string
   return [...stores];
 }
 
+/**
+ * Writes `patch` to each child row at once, or defers it when the store still
+ * holds a unique-index entry the patched row takes. Deferred patches run during
+ * {@link deleteFoundRows}. A patch is deferred when:
+ *
+ * - **A deleted row holds the entry.** It runs after that row's delete.
+ * - **A row with a deferred patch holds the entry** and its patches release it.
+ *   It runs after that patch, or after the row's delete.
+ * - **The row already has a deferred patch.** It runs after that patch.
+ */
+async function applyOrDeferPatches(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  meta: PlanMeta,
+  modelName: string,
+  storeName: string,
+  rows: readonly Record<string, unknown>[],
+  patch: Record<string, unknown>,
+  deleted: DeletedRows,
+  parentIndex: number,
+  pendingPatches: PendingPatches
+): Promise<void> {
+  if (rows.length === 0) return;
+  assertValidRecord(contract, modelName, "update", patch);
+  const keyPath = getKeyPath(contract, modelName);
+  const touchedIndexes = touchedUniqueSecondaryIndexes(contract, modelName, patch);
+  const decimals = decimalFields(contract, modelName);
+  for (const row of rows) {
+    const key = extractKeyFromRow(row, keyPath);
+    const rowToken = fieldValueToken(key);
+    const previous = pendingPatches.latest(storeName, rowToken);
+    const merged = { ...(previous?.row ?? row), ...patch };
+    const afterDeleted = deleted.uniqueConflicts(storeName, touchedIndexes, merged, decimals);
+    const afterPatches = pendingPatches.releases(storeName, touchedIndexes, merged, rowToken, decimals);
+    if (previous === undefined && afterDeleted.length === 0 && afterPatches.length === 0) {
+      await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
+      continue;
+    }
+    // A row without an earlier deferred patch is read straight from its store.
+    const stored = previous?.stored ?? row;
+    pendingPatches.record(storeName, key, rowToken, stored, merged, patch, afterDeleted, afterPatches, parentIndex);
+  }
+}
+
 /** A queued `onDelete` event: a deleted row whose children need their actions, or a `setDefault` check. */
 type DeleteEvent =
   | {
@@ -1624,7 +1666,8 @@ type DeleteEvent =
 /**
  * Runs the `onDelete` actions for `rows` of `modelName`, which one delete
  * statement removes, the way Postgres runs them. Returns the rows the
- * statement removes, `rows` first; nothing is deleted from a store yet.
+ * statement removes, `rows` first, and any patches deferred behind deleted rows'
+ * unique-index entries; nothing is deleted from a store yet.
  *
  * Postgres deletes the statement's rows first, then queues each row's
  * foreign-key actions and runs the queue in order. An action that deletes or
@@ -1653,11 +1696,12 @@ async function runDeleteActions(
   rows: readonly Record<string, unknown>[]
 ): Promise<DeletePlan> {
   const deleted = new DeletedRows();
+  const pendingPatches = new PendingPatches();
   const storeName = getStoreName(contract, modelName);
   const keyPath = getKeyPath(contract, modelName);
   const queue: DeleteEvent[] = [];
   for (const row of rows) {
-    const { index, added } = deleted.add(storeName, extractKeyFromRow(row, keyPath));
+    const { index, added } = deleted.add(storeName, extractKeyFromRow(row, keyPath), row);
     if (added) queue.push({ kind: "deleted", modelName, row, index });
   }
 
@@ -1665,7 +1709,7 @@ async function runDeleteActions(
   for (let i = 0; i < queue.length; i++) {
     const event = queue[i]!;
     if (event.kind === "setDefaultCheck") {
-      await runSetDefaultCheck(scope, contract, event, deleted);
+      await runSetDefaultCheck(scope, contract, event, deleted, pendingPatches);
       continue;
     }
 
@@ -1674,9 +1718,10 @@ async function runDeleteActions(
       switch (edge.onDelete) {
         case "noAction":
         case "restrict": {
-          const blocked = deleted.hasAny(edge.relatedStoreName)
-            ? (await liveChildren(scope, contract, edge, row, index, deleted)).length > 0
-            : await childExists(scope, contract, meta, edge, row);
+          const blocked =
+            deleted.hasAny(edge.relatedStoreName) || pendingPatches.hasAny(edge.relatedStoreName)
+              ? (await liveChildren(scope, contract, edge, row, index, deleted, pendingPatches)).length > 0
+              : await childExists(scope, contract, meta, edge, row);
           if (blocked) {
             const rowKey = keyToken(extractKeyFromRow(row, getKeyPath(contract, model)));
             throw new Error(
@@ -1688,39 +1733,65 @@ async function runDeleteActions(
         }
         case "cascade": {
           const childKeyPath = getKeyPath(contract, edge.relatedModelName);
-          for (const child of await liveChildren(scope, contract, edge, row, index, deleted)) {
-            const added = deleted.add(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath));
+          for (const child of await liveChildren(scope, contract, edge, row, index, deleted, pendingPatches)) {
+            const childKey = extractKeyFromRow(child, childKeyPath);
+            // `child` may carry deferred patches; the store still holds the unpatched row until the delete.
+            const stored = pendingPatches.storedRow(edge.relatedStoreName, childKey) ?? child;
+            const added = deleted.add(edge.relatedStoreName, childKey, stored);
             deleted.link(index, added.index);
             queue.push({ kind: "deleted", modelName: edge.relatedModelName, row: child, index: added.index });
           }
           break;
         }
         case "setNull": {
-          const children = await liveChildren(scope, contract, edge, row, index, deleted);
+          const children = await liveChildren(scope, contract, edge, row, index, deleted, pendingPatches);
           if (children.length === 0) break;
           const childPatch = Object.fromEntries(edge.targetFields.map((field) => [field, null]));
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
+          await applyOrDeferPatches(
+            scope,
+            contract,
+            meta,
+            edge.relatedModelName,
+            edge.relatedStoreName,
+            children,
+            childPatch,
+            deleted,
+            index,
+            pendingPatches
+          );
           break;
         }
         case "setDefault": {
-          const children = await liveChildren(scope, contract, edge, row, index, deleted);
+          const children = await liveChildren(scope, contract, edge, row, index, deleted, pendingPatches);
           if (children.length === 0) break;
           const childPatch = buildSetDefaultPatch(contract, edge);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
+          await applyOrDeferPatches(
+            scope,
+            contract,
+            meta,
+            edge.relatedModelName,
+            edge.relatedStoreName,
+            children,
+            childPatch,
+            deleted,
+            index,
+            pendingPatches
+          );
           queue.push(...setDefaultCheck(contract, model, edge, childPatch, children));
           break;
         }
       }
     }
   }
-  return { deleted, pendingPatches: [] };
+  return { deleted, pendingPatches: pendingPatches.items };
 }
 
 /**
  * Reads the children that reference the deleted `row` through `edge` and
- * returns those that are not being deleted. Each child that is being deleted
- * is linked after `row` instead, so it is deleted first. The sync server
- * applies each delete on its own, and while a child still references its
+ * returns those that are not being deleted, applying any deferred patches on
+ * `edge.relatedStoreName` so earlier changes stay visible. Each child that is
+ * being deleted is linked after `row` instead, so it is deleted first. The sync
+ * server applies each delete on its own, and while a child still references its
  * parent there, the parent's delete would cascade to it, null its foreign
  * key, or be rejected.
  */
@@ -1730,14 +1801,44 @@ async function liveChildren(
   edge: ChildEnforcementEdge,
   row: Record<string, unknown>,
   index: number,
-  deleted: DeletedRows
+  deleted: DeletedRows,
+  pendingPatches: PendingPatches
 ): Promise<Record<string, unknown>[]> {
+  const values = referencedValues(edge, row);
+  if (!values) return [];
   const childKeyPath = getKeyPath(contract, edge.relatedModelName);
+  const hasPending = pendingPatches.hasAny(edge.relatedStoreName);
+  const seenKeys = hasPending ? new Set<unknown>() : undefined;
+  const decimals = hasPending ? decimalPositions(contract, edge.relatedModelName, edge.targetFields) : [];
   const live: Record<string, unknown>[] = [];
   for (const child of await readChildren(scope, contract, edge, row)) {
-    const childIndex = deleted.indexOf(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath));
-    if (childIndex === undefined) live.push(child);
-    else deleted.link(index, childIndex);
+    const key = extractKeyFromRow(child, childKeyPath);
+    if (seenKeys) seenKeys.add(fieldValueToken(key));
+    const childIndex = deleted.indexOf(edge.relatedStoreName, key);
+    if (childIndex !== undefined) {
+      deleted.link(index, childIndex);
+      continue;
+    }
+    if (hasPending) {
+      const effective = pendingPatches.effectiveRow(edge.relatedStoreName, key);
+      if (effective !== undefined) {
+        if (rowMatchesValues(effective, edge.targetFields, values, decimals)) live.push(effective);
+        continue;
+      }
+    }
+    live.push(child);
+  }
+  if (hasPending) {
+    for (const effective of pendingPatches.matching(edge.relatedStoreName, edge.targetFields, values, decimals)) {
+      const key = extractKeyFromRow(effective, childKeyPath);
+      if (seenKeys!.has(fieldValueToken(key))) continue;
+      const childIndex = deleted.indexOf(edge.relatedStoreName, key);
+      if (childIndex !== undefined) {
+        deleted.link(index, childIndex);
+        continue;
+      }
+      live.push(effective);
+    }
   }
   return live;
 }
@@ -1761,7 +1862,9 @@ async function deleteFoundRows(
 /**
  * Runs the `onDelete` actions for one `row` of `modelName` about to be
  * deleted, and deletes the rows its cascades reach, children first. The
- * caller deletes `row` itself afterwards. See {@link runDeleteActions}.
+ * caller deletes `row` itself afterwards, unless a `setDefault` patch needs a
+ * unique-index value `row` holds, in which case `row` is deleted first. See
+ * {@link runDeleteActions}.
  */
 export async function applyReferentialActionsForRow(
   scope: IdbTransactionScope,

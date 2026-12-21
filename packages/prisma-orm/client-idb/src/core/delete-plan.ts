@@ -5,11 +5,109 @@
  * themselves run in `mutation-executor.ts`.
  */
 import type { IdbRowFilter } from "@prisma-idb/driver-idb/runtime";
+import {
+  compareDecimalValues,
+  decimalIdentityToken,
+  fieldValuesEqual,
+  fieldValueToken,
+  isDecimalString,
+  isValidIdbKey,
+} from "@prisma-idb/target-idb/runtime";
+import { buildCatalog, type CatalogSource, type QueryCatalog } from "./planner/catalog";
 import { extractKeyFromRow, getKeyPath, getStoreName, keyToken, type IdbContract } from "./types";
+
+const DECIMAL_CODEC = "idb/decimal@1";
+const decimalFieldsByCatalog = new WeakMap<QueryCatalog, ReadonlySet<string>>();
+
+/** The Decimal fields of `modelName`, which match by numeric value rather than by spelling. */
+export function decimalFields(contract: IdbContract, modelName: string): ReadonlySet<string> {
+  const catalog = buildCatalog(contract, getStoreName(contract, modelName), modelName);
+  let fields = decimalFieldsByCatalog.get(catalog);
+  if (!fields) {
+    fields = new Set(
+      Object.entries(catalog.fields)
+        .filter(([, field]) => field.codecId === DECIMAL_CODEC)
+        .map(([name]) => name)
+    );
+    decimalFieldsByCatalog.set(catalog, fields);
+  }
+  return fields;
+}
+
+/** Which of `fields` are Decimal fields of `modelName`. */
+export function decimalPositions(contract: IdbContract, modelName: string, fields: readonly string[]): boolean[] {
+  const decimals = decimalFields(contract, modelName);
+  return fields.map((field) => decimals.has(field));
+}
+
+/** One spelling per Decimal value, so `"1"` and `"1.00"` give the same token. */
+function canonical(value: unknown, decimal: boolean): unknown {
+  if (!decimal) return value;
+  return Array.isArray(value) ? value.map(decimalIdentityToken) : decimalIdentityToken(value);
+}
+
+/** Type-tagged token for a non-null IndexedDB key tuple, or `undefined` if any member is null or not a valid key. */
+function tupleToken(values: readonly unknown[], decimals: readonly boolean[]): unknown {
+  if (values.some((value) => !isValidIdbKey(value))) return undefined;
+  const parts = values.map((value, i) => canonical(value, decimals[i] ?? false));
+  return fieldValueToken(parts.length === 1 ? parts[0] : parts);
+}
+
+/**
+ * `true` if `row`'s `fields` equal `values` pairwise. Decimal positions compare
+ * by numeric value, as the store's own filters do.
+ */
+export function rowMatchesValues(
+  row: Record<string, unknown>,
+  fields: readonly string[],
+  values: readonly unknown[],
+  decimals: readonly boolean[]
+): boolean {
+  return fields.every((field, i) => {
+    const value = row[field];
+    if (decimals[i] && isDecimalString(value) && isDecimalString(values[i])) {
+      return compareDecimalValues(value, values[i]) === 0;
+    }
+    return fieldValuesEqual(value, values[i]);
+  });
+}
+
+/** Tokens for the valid IndexedDB keys `index` holds for `row`, one per Decimal value. */
+function uniqueIndexTokens(
+  row: Record<string, unknown>,
+  index: CatalogSource,
+  decimals: ReadonlySet<string>
+): unknown[] {
+  const value = extractKeyFromRow(row, index.keyPath);
+  const entries = index.multiEntry && Array.isArray(value) ? value : [value];
+  const tokens: unknown[] = [];
+  for (const entry of entries) {
+    if (!isValidIdbKey(entry)) continue;
+    const parts =
+      Array.isArray(index.keyPath) && Array.isArray(entry)
+        ? entry.map((part, i) => canonical(part, decimals.has(index.fields[i]!)))
+        : canonical(entry, decimals.has(index.fields[0]!));
+    tokens.push(fieldValueToken(parts));
+  }
+  return tokens;
+}
+
+/** Unique secondary indexes on `modelName`'s store that include at least one field in `patch`. */
+export function touchedUniqueSecondaryIndexes(
+  contract: IdbContract,
+  modelName: string,
+  patch: Record<string, unknown>
+): CatalogSource[] {
+  return buildCatalog(contract, getStoreName(contract, modelName), modelName).indexes.filter(
+    (index) => index.unique && index.indexName !== undefined && index.fields.some((field) => field in patch)
+  );
+}
 
 interface DeletedRow {
   readonly storeName: string;
   readonly key: IDBValidKey;
+  /** The row as the store holds it until the statement deletes it. */
+  readonly row: Record<string, unknown>;
   readonly children: number[];
 }
 
@@ -20,14 +118,24 @@ interface DeletedRow {
  */
 export class DeletedRows {
   readonly #byStore = new Map<string, Map<string, number>>();
+  readonly #indicesByStore = new Map<string, number[]>();
+  readonly #uniqueByStore = new Map<string, Map<string, { indexed: number; byValue: Map<unknown, number[]> }>>();
   readonly #rows: DeletedRow[] = [];
 
   get size(): number {
     return this.#rows.length;
   }
 
-  /** Marks a row as deleted. Returns its index, and whether it was new. */
-  add(storeName: string, key: IDBValidKey): { readonly index: number; readonly added: boolean } {
+  /**
+   * Marks a row as deleted. `row` must be the row as the store holds it, since
+   * its unique-index entries stay taken until the delete runs. Returns the
+   * row's index, and whether it was new.
+   */
+  add(
+    storeName: string,
+    key: IDBValidKey,
+    row: Record<string, unknown>
+  ): { readonly index: number; readonly added: boolean } {
     let keys = this.#byStore.get(storeName);
     if (!keys) {
       keys = new Map();
@@ -38,7 +146,13 @@ export class DeletedRows {
     if (existing !== undefined) return { index: existing, added: false };
     const index = this.#rows.length;
     keys.set(token, index);
-    this.#rows.push({ storeName, key, children: [] });
+    let storeIndices = this.#indicesByStore.get(storeName);
+    if (!storeIndices) {
+      storeIndices = [];
+      this.#indicesByStore.set(storeName, storeIndices);
+    }
+    storeIndices.push(index);
+    this.#rows.push({ storeName, key, row, children: [] });
     return { index, added: true };
   }
 
@@ -63,6 +177,47 @@ export class DeletedRows {
   /** The index of a deleted row, or `undefined` if the row is not deleted. */
   indexOf(storeName: string, key: IDBValidKey): number | undefined {
     return this.#byStore.get(storeName)?.get(keyToken(key));
+  }
+
+  /**
+   * Returns the deleted rows in `storeName` that hold an entry `row` would
+   * take in one of `indexes`. Indexes each store's deleted rows lazily, once.
+   */
+  uniqueConflicts(
+    storeName: string,
+    indexes: readonly CatalogSource[],
+    row: Record<string, unknown>,
+    decimals: ReadonlySet<string>
+  ): number[] {
+    const storeIndices = this.#indicesByStore.get(storeName);
+    if (!storeIndices || indexes.length === 0) return [];
+    let perIndex = this.#uniqueByStore.get(storeName);
+    if (!perIndex) {
+      perIndex = new Map();
+      this.#uniqueByStore.set(storeName, perIndex);
+    }
+    const conflicts = new Set<number>();
+    for (const index of indexes) {
+      const indexName = index.indexName;
+      if (indexName === undefined) continue;
+      let state = perIndex.get(indexName);
+      if (!state) {
+        state = { indexed: 0, byValue: new Map() };
+        perIndex.set(indexName, state);
+      }
+      for (; state.indexed < storeIndices.length; state.indexed++) {
+        const rowIndex = storeIndices[state.indexed]!;
+        for (const token of uniqueIndexTokens(this.#rows[rowIndex]!.row, index, decimals)) {
+          const holders = state.byValue.get(token);
+          if (holders) holders.push(rowIndex);
+          else state.byValue.set(token, [rowIndex]);
+        }
+      }
+      for (const token of uniqueIndexTokens(row, index, decimals)) {
+        for (const rowIndex of state.byValue.get(token) ?? []) conflicts.add(rowIndex);
+      }
+    }
+    return [...conflicts];
   }
 
   /**
@@ -124,6 +279,217 @@ export interface PendingPatch {
   readonly beforeDeleted: number;
   /** The earlier deferred patch for the same row, if any. */
   readonly afterPatch: number | undefined;
+}
+
+interface PendingRowState {
+  readonly order: number;
+  /** The row as the store holds it, before any deferred patch. */
+  readonly stored: Record<string, unknown>;
+  patchIndex: number;
+  /** The row with every deferred patch applied. */
+  row: Record<string, unknown>;
+}
+
+interface PendingTargetIndex {
+  readonly fields: readonly string[];
+  readonly decimals: readonly boolean[];
+  indexed: number;
+  readonly byValue: Map<unknown, Set<unknown>>;
+}
+
+function addTargetEntry(byValue: Map<unknown, Set<unknown>>, bucketKey: unknown, rowToken: unknown): void {
+  if (bucketKey === undefined) return;
+  let bucket = byValue.get(bucketKey);
+  if (!bucket) {
+    bucket = new Set();
+    byValue.set(bucketKey, bucket);
+  }
+  bucket.add(rowToken);
+}
+
+function removeTargetEntry(byValue: Map<unknown, Set<unknown>>, bucketKey: unknown, rowToken: unknown): void {
+  if (bucketKey === undefined) return;
+  const bucket = byValue.get(bucketKey);
+  if (!bucket) return;
+  bucket.delete(rowToken);
+  if (bucket.size === 0) byValue.delete(bucketKey);
+}
+
+/**
+ * Tracks deferred child patches and exposes the patched rows to the reads and
+ * checks that run later in the same delete statement.
+ */
+export class PendingPatches {
+  readonly items: PendingPatch[] = [];
+  readonly #byStore = new Map<string, Map<unknown, PendingRowState>>();
+  readonly #rowTokensByStore = new Map<string, unknown[]>();
+  readonly #byTarget = new Map<string, Map<string, PendingTargetIndex>>();
+  readonly #storedUnique = new Map<string, Map<string, { indexed: number; byValue: Map<unknown, unknown[]> }>>();
+
+  hasAny(storeName: string): boolean {
+    return this.#byStore.has(storeName);
+  }
+
+  latest(storeName: string, rowToken: unknown): Readonly<PendingRowState> | undefined {
+    return this.#byStore.get(storeName)?.get(rowToken);
+  }
+
+  /** The row with its deferred patches applied, or `undefined` if it has none. */
+  effectiveRow(storeName: string, key: IDBValidKey): Record<string, unknown> | undefined {
+    return this.#byStore.get(storeName)?.get(fieldValueToken(key))?.row;
+  }
+
+  /** The row as the store holds it, or `undefined` if it has no deferred patch. */
+  storedRow(storeName: string, key: IDBValidKey): Record<string, unknown> | undefined {
+    return this.#byStore.get(storeName)?.get(fieldValueToken(key))?.stored;
+  }
+
+  record(
+    storeName: string,
+    key: IDBValidKey,
+    rowToken: unknown,
+    stored: Record<string, unknown>,
+    merged: Record<string, unknown>,
+    patch: Record<string, unknown>,
+    afterDeleted: readonly number[],
+    afterPatches: readonly number[],
+    beforeDeleted: number
+  ): void {
+    let storePending = this.#byStore.get(storeName);
+    let rowTokens = this.#rowTokensByStore.get(storeName);
+    if (!storePending || !rowTokens) {
+      storePending = new Map();
+      rowTokens = [];
+      this.#byStore.set(storeName, storePending);
+      this.#rowTokensByStore.set(storeName, rowTokens);
+    }
+    const previous = storePending.get(rowToken);
+    const patchIndex = this.items.length;
+    this.items.push({
+      storeName,
+      key,
+      patch,
+      afterDeleted,
+      afterPatches,
+      beforeDeleted,
+      afterPatch: previous?.patchIndex,
+    });
+    if (previous === undefined) {
+      storePending.set(rowToken, { order: rowTokens.length, stored, patchIndex, row: merged });
+      rowTokens.push(rowToken);
+      return;
+    }
+    const oldRow = previous.row;
+    previous.patchIndex = patchIndex;
+    previous.row = merged;
+    const perTarget = this.#byTarget.get(storeName);
+    if (!perTarget) return;
+    for (const state of perTarget.values()) {
+      // Rows not yet indexed read the latest `merged` row when `indexed` catches up.
+      if (previous.order >= state.indexed) continue;
+      const oldToken = tupleToken(
+        state.fields.map((field) => oldRow[field]),
+        state.decimals
+      );
+      const newToken = tupleToken(
+        state.fields.map((field) => merged[field]),
+        state.decimals
+      );
+      removeTargetEntry(state.byValue, oldToken, rowToken);
+      addTargetEntry(state.byValue, newToken, rowToken);
+    }
+  }
+
+  /**
+   * Returns the latest deferred patch of each other row in `storeName` that
+   * still holds, in the store, an entry `row` would take in one of `indexes`,
+   * but no longer holds it once its patches run. A row whose patches keep the
+   * entry is left out, so the write still fails as a real conflict.
+   */
+  releases(
+    storeName: string,
+    indexes: readonly CatalogSource[],
+    row: Record<string, unknown>,
+    rowToken: unknown,
+    decimals: ReadonlySet<string>
+  ): number[] {
+    const rowTokens = this.#rowTokensByStore.get(storeName);
+    if (!rowTokens || indexes.length === 0) return [];
+    const storePending = this.#byStore.get(storeName)!;
+    let perIndex = this.#storedUnique.get(storeName);
+    if (!perIndex) {
+      perIndex = new Map();
+      this.#storedUnique.set(storeName, perIndex);
+    }
+    const releases = new Set<number>();
+    for (const index of indexes) {
+      const indexName = index.indexName;
+      if (indexName === undefined) continue;
+      let state = perIndex.get(indexName);
+      if (!state) {
+        state = { indexed: 0, byValue: new Map() };
+        perIndex.set(indexName, state);
+      }
+      // A row's stored values never change, so each row is indexed once.
+      for (; state.indexed < rowTokens.length; state.indexed++) {
+        const holder = rowTokens[state.indexed]!;
+        for (const token of uniqueIndexTokens(storePending.get(holder)!.stored, index, decimals)) {
+          const holders = state.byValue.get(token);
+          if (holders) holders.push(holder);
+          else state.byValue.set(token, [holder]);
+        }
+      }
+      for (const token of uniqueIndexTokens(row, index, decimals)) {
+        for (const holder of state.byValue.get(token) ?? []) {
+          if (holder === rowToken) continue;
+          const pending = storePending.get(holder)!;
+          if (uniqueIndexTokens(pending.row, index, decimals).includes(token)) continue;
+          releases.add(pending.patchIndex);
+        }
+      }
+    }
+    return [...releases];
+  }
+
+  /** Patched rows in `storeName` whose `fields` now match `values`. */
+  matching(
+    storeName: string,
+    fields: readonly string[],
+    values: readonly unknown[],
+    decimals: readonly boolean[]
+  ): Record<string, unknown>[] {
+    const targetKey = tupleToken(values, decimals);
+    if (targetKey === undefined) return [];
+    const rowTokens = this.#rowTokensByStore.get(storeName);
+    if (!rowTokens) return [];
+    const storePending = this.#byStore.get(storeName)!;
+    let perTarget = this.#byTarget.get(storeName);
+    if (!perTarget) {
+      perTarget = new Map();
+      this.#byTarget.set(storeName, perTarget);
+    }
+    const fieldsKey = JSON.stringify(fields);
+    let state = perTarget.get(fieldsKey);
+    if (!state) {
+      state = { fields, decimals, indexed: 0, byValue: new Map() };
+      perTarget.set(fieldsKey, state);
+    }
+    for (; state.indexed < rowTokens.length; state.indexed++) {
+      const token = rowTokens[state.indexed]!;
+      const entry = storePending.get(token)!;
+      addTargetEntry(
+        state.byValue,
+        tupleToken(
+          fields.map((field) => entry.row[field]),
+          decimals
+        ),
+        token
+      );
+    }
+    const bucket = state.byValue.get(targetKey);
+    if (!bucket) return [];
+    return [...bucket].map((token) => storePending.get(token)!.row);
+  }
 }
 
 export interface DeletePlan {

@@ -22,6 +22,7 @@ import {
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { idbOrm } from "../src/exports/orm";
 import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
+import { applyReferentialActionsForRow } from "../src/exports/internal";
 
 /** Records every write a transaction scope runs, in order, as `store:kind:key`. */
 class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
@@ -703,5 +704,639 @@ describe("setDefault checks", () => {
 
     expect(await getAllRows(env.db, "users")).toEqual([{ id: "u-used", code: "used" }]);
     expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorCode: "used" }]);
+  });
+});
+
+const uniqueSetDefaultSelfContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    Node: {
+      store: "nodes",
+      key: "id",
+      fields: { id: "String", parentId: "String?", group: "String" },
+      indexes: { parentId: { keyPath: "parentId", unique: true } },
+      fieldDefaults: { parentId: "system" },
+      relations: {
+        parent: {
+          to: "Node",
+          cardinality: "N:1",
+          on: { local: ["parentId"], target: ["id"] },
+          onDelete: "setDefault",
+        },
+        children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+      },
+    },
+  },
+});
+
+const uniqueSetDefaultCascadeContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    Parent: {
+      store: "parents",
+      key: "id",
+      fields: { id: "String", group: "String" },
+      relations: {
+        children: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+        delChildren: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["delParentId"] } },
+      },
+    },
+    Child: {
+      store: "children",
+      key: "id",
+      fields: { id: "String", parentId: "String", delParentId: "String?", tag: "String" },
+      indexes: { byParentTag: { keyPath: ["parentId", "tag"], unique: true } },
+      fieldDefaults: { parentId: "sys" },
+      relations: {
+        parent: {
+          to: "Parent",
+          cardinality: "N:1",
+          on: { local: ["parentId"], target: ["id"] },
+          onDelete: "setDefault",
+        },
+        delParent: {
+          to: "Parent",
+          cardinality: "N:1",
+          on: { local: ["delParentId"], target: ["id"] },
+          onDelete: "cascade",
+        },
+        grandchildren: { to: "Grandchild", cardinality: "1:N", on: { local: ["id"], target: ["childId"] } },
+      },
+    },
+    Grandchild: {
+      store: "grandchildren",
+      key: "id",
+      fields: { id: "String", childId: "String" },
+      relations: {
+        child: {
+          to: "Child",
+          cardinality: "N:1",
+          on: { local: ["childId"], target: ["id"] },
+          onDelete: "cascade",
+        },
+      },
+    },
+  },
+});
+
+describe("setDefault unique-index release", () => {
+  it("releases a unique value held by another row removed in the same deleteAll()", async () => {
+    // Postgres deletes `0` and `a` first, so `c` can take `parentId = "system"`.
+    const env = await setup(uniqueSetDefaultSelfContract);
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, group: "keep" });
+    await nodes.create({ id: "0", parentId: "system", group: "drop" });
+    await nodes.create({ id: "a", parentId: null, group: "drop" });
+    await nodes.create({ id: "c", parentId: "a", group: "keep" });
+    env.executor.writes.length = 0;
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", group: "keep" },
+      { id: "system", parentId: null, group: "keep" },
+    ]);
+    // `0` releases the unique slot before `c` updates, and `c` updates before `a` deletes.
+    expect(env.executor.writes).toEqual(["nodes:delete:0", "nodes:update:c", "nodes:delete:a"]);
+  });
+
+  it("releases a unique value held by the row being deleted in delete() and applyReferentialActionsForRow()", async () => {
+    const env = await setup(uniqueSetDefaultSelfContract);
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, group: "keep" });
+    await nodes.create({ id: "a", parentId: "system", group: "drop" });
+    await nodes.create({ id: "c", parentId: "a", group: "keep" });
+
+    await nodes.delete("a");
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", group: "keep" },
+      { id: "system", parentId: null, group: "keep" },
+    ]);
+
+    // Exercise the `skip = 1` path used by sync pull (`apply-pull.ts`).
+    await nodes.where({ id: "c" }).update({ parentId: null });
+    await nodes.create({ id: "a", parentId: "system", group: "drop" });
+    await nodes.where({ id: "c" }).update({ parentId: "a" });
+    const rowA = { id: "a", parentId: "system", group: "drop" };
+    env.executor.writes.length = 0;
+    const scope = await env.executor.transaction(["nodes"], "readwrite");
+    await applyReferentialActionsForRow(scope, uniqueSetDefaultSelfContract, "Node", rowA);
+    await scope.execute({
+      meta: { contractHash: "" } as never,
+      kind: "delete",
+      storeName: "nodes",
+      key: "a",
+    });
+    await scope.commit();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", group: "keep" },
+      { id: "system", parentId: null, group: "keep" },
+    ]);
+    expect(env.executor.writes).toEqual(["nodes:delete:a", "nodes:update:c", "nodes:delete:a"]);
+  });
+
+  it("releases a compound unique value held by a cascade-deleted row, keeping children-first order", async () => {
+    // Postgres runs `p1` (cascades `g1`, then `c1`) before `p2` (resets `c2` to `["sys", "x"]`).
+    const env = await setup(uniqueSetDefaultCascadeContract);
+    db = env.db;
+    await env.orm["parents"]!.create({ id: "sys", group: "keep" });
+    await env.orm["parents"]!.create({ id: "p1", group: "drop" });
+    await env.orm["parents"]!.create({ id: "p2", group: "drop" });
+    await env.orm["children"]!.create({ id: "c1", parentId: "sys", delParentId: "p1", tag: "x" });
+    await env.orm["children"]!.create({ id: "c2", parentId: "p2", delParentId: null, tag: "x" });
+    await env.orm["grandchildren"]!.create({ id: "g1", childId: "c1" });
+    env.executor.writes.length = 0;
+
+    await env.orm["parents"]!.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "parents")).toEqual([{ id: "sys", group: "keep" }]);
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "c2", parentId: "sys", delParentId: null, tag: "x" }]);
+    expect(await getAllRows(env.db, "grandchildren")).toEqual([]);
+    const idx = (entry: string) => env.executor.writes.indexOf(entry);
+    expect(idx("grandchildren:delete:g1")).toBeGreaterThanOrEqual(0);
+    expect(idx("grandchildren:delete:g1")).toBeLessThan(idx("children:delete:c1"));
+    expect(idx("children:delete:c1")).toBeLessThan(idx("children:update:c2"));
+    expect(idx("children:delete:c1")).toBeLessThan(idx("parents:delete:p1"));
+    expect(idx("children:update:c2")).toBeLessThan(idx("parents:delete:p2"));
+  });
+
+  it("still rejects when two surviving children collide on the freed unique value", async () => {
+    const env = await setup(uniqueSetDefaultSelfContract);
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, group: "keep" });
+    await nodes.create({ id: "0", parentId: "system", group: "drop" });
+    await nodes.create({ id: "a", parentId: null, group: "drop" });
+    await nodes.create({ id: "b", parentId: null, group: "drop" });
+    await nodes.create({ id: "c", parentId: "a", group: "keep" });
+    await nodes.create({ id: "d", parentId: "b", group: "keep" });
+
+    await expect(nodes.where({ group: "drop" }).deleteAll().toArray()).rejects.toThrow(/ConstraintError/);
+    expect(await getAllRows(env.db, "nodes")).toHaveLength(6);
+  });
+
+  it("still rejects when setDefault runs before the cascade that removes the colliding row", async () => {
+    // Postgres processes `p1` before `p2`, so `c2` collides with `c1` before `p2`'s cascade removes `c1`.
+    const env = await setup(uniqueSetDefaultCascadeContract);
+    db = env.db;
+    await env.orm["parents"]!.create({ id: "sys", group: "keep" });
+    await env.orm["parents"]!.create({ id: "p1", group: "drop" });
+    await env.orm["parents"]!.create({ id: "p2", group: "drop" });
+    await env.orm["children"]!.create({ id: "c1", parentId: "sys", delParentId: "p2", tag: "x" });
+    await env.orm["children"]!.create({ id: "c2", parentId: "p1", delParentId: null, tag: "x" });
+
+    await expect(env.orm["parents"]!.where({ group: "drop" }).deleteAll().toArray()).rejects.toThrow(/ConstraintError/);
+    expect(await getAllRows(env.db, "parents")).toHaveLength(3);
+    expect(await getAllRows(env.db, "children")).toHaveLength(2);
+  });
+
+  /** Builds a self-referencing model with `parentId -> id (setDefault)` and `parentId -> code (byCodeAction)`. */
+  const deferredVisibilityContract = (byCodeAction: "cascade" | "restrict") =>
+    defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Node: {
+          store: "nodes",
+          key: "id",
+          fields: { id: "String", parentId: "String?", code: "String?", group: "String" },
+          indexes: {
+            parentId: { keyPath: "parentId", unique: true },
+            code: { keyPath: "code", unique: true },
+          },
+          fieldDefaults: { parentId: "system" },
+          relations: {
+            parent: {
+              to: "Node",
+              cardinality: "N:1",
+              on: { local: ["parentId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+            byCode: {
+              to: "Node",
+              cardinality: "N:1",
+              on: { local: ["parentId"], target: ["code"] },
+              onDelete: byCodeAction,
+            },
+            children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+            codeChildren: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentId"] } },
+          },
+        },
+      },
+    });
+
+  it("hides a deferred patch's old foreign key from a later cascade on another relation", async () => {
+    // Postgres updates `c.parentId` to `"system"` while processing `a`, so `b` (`code = "a"`) no longer matches `c`.
+    const env = await setup(deferredVisibilityContract("cascade"));
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, code: "system", group: "keep" });
+    await nodes.create({ id: "0", parentId: "system", code: null, group: "drop" });
+    await nodes.create({ id: "a", parentId: null, code: null, group: "drop" });
+    await nodes.create({ id: "b", parentId: null, code: "a", group: "drop" });
+    await nodes.create({ id: "c", parentId: "a", code: null, group: "keep" });
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", code: null, group: "keep" },
+      { id: "system", parentId: null, code: "system", group: "keep" },
+    ]);
+  });
+
+  it("hides a deferred patch's old foreign key from a later restrict check on another relation", async () => {
+    const env = await setup(deferredVisibilityContract("restrict"));
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, code: "system", group: "keep" });
+    await nodes.create({ id: "0", parentId: "system", code: null, group: "drop" });
+    await nodes.create({ id: "a", parentId: null, code: null, group: "drop" });
+    await nodes.create({ id: "b", parentId: null, code: "a", group: "drop" });
+    await nodes.create({ id: "c", parentId: "a", code: null, group: "keep" });
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", code: null, group: "keep" },
+      { id: "system", parentId: null, code: "system", group: "keep" },
+    ]);
+  });
+
+  it("exposes a deferred patch's new foreign key to a later cascade or restrict check", async () => {
+    // Processing `a` defers `c.parentId = "system"` behind deleted row `0`; processing `b` (`code = "system"`) must see `c`.
+    const cascadeEnv = await setup(deferredVisibilityContract("cascade"));
+    db = cascadeEnv.db;
+    const cascadeNodes = cascadeEnv.orm["nodes"]!;
+    await cascadeNodes.create({ id: "system", parentId: null, code: null, group: "keep" });
+    await cascadeNodes.create({ id: "d", parentId: null, code: "a", group: "keep" });
+    await cascadeNodes.create({ id: "a", parentId: null, code: null, group: "drop" });
+    await cascadeNodes.create({ id: "b", parentId: null, code: "system", group: "drop" });
+    await cascadeNodes.create({ id: "0", parentId: "system", code: null, group: "drop" });
+    await cascadeNodes.create({ id: "c", parentId: "a", code: null, group: "keep" });
+    cascadeEnv.executor.writes.length = 0;
+
+    await cascadeNodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(cascadeEnv.db, "nodes")).toEqual([
+      { id: "d", parentId: null, code: "a", group: "keep" },
+      { id: "system", parentId: null, code: null, group: "keep" },
+    ]);
+    const idx = (entry: string) => cascadeEnv.executor.writes.indexOf(entry);
+    expect(idx("nodes:delete:c")).toBeGreaterThanOrEqual(0);
+    expect(idx("nodes:delete:c")).toBeLessThan(idx("nodes:delete:a"));
+    expect(idx("nodes:delete:c")).toBeLessThan(idx("nodes:delete:b"));
+    expect(cascadeEnv.executor.writes).not.toContain("nodes:update:c");
+
+    const restrictEnv = await setup(deferredVisibilityContract("restrict"));
+    db.close();
+    db = restrictEnv.db;
+    const restrictNodes = restrictEnv.orm["nodes"]!;
+    await restrictNodes.create({ id: "system", parentId: null, code: null, group: "keep" });
+    await restrictNodes.create({ id: "d", parentId: null, code: "a", group: "keep" });
+    await restrictNodes.create({ id: "a", parentId: null, code: null, group: "drop" });
+    await restrictNodes.create({ id: "b", parentId: null, code: "system", group: "drop" });
+    await restrictNodes.create({ id: "0", parentId: "system", code: null, group: "drop" });
+    await restrictNodes.create({ id: "c", parentId: "a", code: null, group: "keep" });
+
+    await expect(restrictNodes.where({ group: "drop" }).deleteAll().toArray()).rejects.toThrow(
+      /Cannot delete Node 'b': child records exist on relation 'codeChildren'/
+    );
+    expect(await getAllRows(restrictEnv.db, "nodes")).toHaveLength(6);
+  });
+  /**
+   * A self-referencing `Node` with unique `(parentId, tag)` and
+   * `(parentId, tagOwner)` entries. `tag` is reset by `byTagOwner` (with
+   * `tagOwner`) and cascades through `byTagCode`. `removeWith` cascades.
+   */
+  const tagOwnerContract = defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Node: {
+        store: "nodes",
+        key: "id",
+        fields: {
+          id: "String",
+          parentId: "String?",
+          tag: "String?",
+          tagOwner: "String?",
+          tagCode: "String?",
+          cascadeCode: "String?",
+          removeWith: "String?",
+          group: "String",
+        },
+        indexes: {
+          byParentTag: { keyPath: ["parentId", "tag"], unique: true },
+          byParentOwner: { keyPath: ["parentId", "tagOwner"], unique: true },
+          byTagCodeId: { keyPath: ["tagCode", "id"], unique: true },
+          cascadeCode: { keyPath: "cascadeCode", unique: true },
+        },
+        fieldDefaults: { parentId: "x", tag: "t_sys", tagOwner: "sys_owner" },
+        relations: {
+          byTagOwner: {
+            to: "Node",
+            cardinality: "N:1",
+            on: { local: ["tag", "tagOwner"], target: ["tagCode", "id"] },
+            onDelete: "setDefault",
+          },
+          byTagCode: {
+            to: "Node",
+            cardinality: "N:1",
+            on: { local: ["tag"], target: ["cascadeCode"] },
+            onDelete: "cascade",
+          },
+          parent: {
+            to: "Node",
+            cardinality: "N:1",
+            on: { local: ["parentId"], target: ["id"] },
+            onDelete: "setDefault",
+          },
+          tagOwned: {
+            to: "Node",
+            cardinality: "1:N",
+            on: { local: ["tagCode", "id"], target: ["tag", "tagOwner"] },
+          },
+          removedWith: {
+            to: "Node",
+            cardinality: "N:1",
+            on: { local: ["removeWith"], target: ["id"] },
+            onDelete: "cascade",
+          },
+          tagged: { to: "Node", cardinality: "1:N", on: { local: ["cascadeCode"], target: ["tag"] } },
+          children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+          removes: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["removeWith"] } },
+        },
+      },
+    },
+  });
+
+  it("keeps the stored unique entries of a cascade-deleted row that had a deferred patch", async () => {
+    // `a` defers `c`'s reset to `(t_sys, sys_owner)` behind `0`, then `b` cascades to `c` through that new tag.
+    // `c` still holds `(x, t_old)` in the store until it is deleted, so `d`'s reset to `(x, t_old)` must wait.
+    const env = await setup(tagOwnerContract);
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    const node = (row: Record<string, unknown>) =>
+      nodes.create({ parentId: null, tag: null, tagOwner: null, tagCode: null, cascadeCode: null, ...row });
+    await node({ id: "x", group: "keep" });
+    await node({ id: "sys_owner", tagCode: "t_sys", group: "keep" });
+    await node({ id: "keep_owner", tagCode: "t_old", group: "keep" });
+    await node({ id: "k_old", cascadeCode: "t_old", group: "keep" });
+    await node({ id: "a", tagCode: "t_old", group: "drop" });
+    await node({ id: "b", cascadeCode: "t_sys", group: "drop" });
+    await node({ id: "e", group: "drop" });
+    await node({ id: "0", parentId: "x", tag: "t_sys", group: "drop" });
+    await node({ id: "c", parentId: "x", tag: "t_old", tagOwner: "a", group: "keep" });
+    await node({ id: "d", parentId: "e", tag: "t_old", tagOwner: "keep_owner", group: "keep" });
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    const rows = await getAllRows(env.db, "nodes");
+    expect(rows.map((row) => row["id"])).toEqual(["d", "k_old", "keep_owner", "sys_owner", "x"]);
+    expect(rows[0]).toMatchObject({ parentId: "x", tag: "t_old", tagOwner: "keep_owner" });
+  });
+
+  it("matches deferred Decimal foreign keys by numeric value", async () => {
+    // `a` defers `c.parentCode = "1.00"` behind `0`. `b` has `altCode = "1"`, the same Decimal, so its cascade reaches `c`.
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Node: {
+            store: "nodes",
+            key: "id",
+            fields: { id: "String", parentCode: "Decimal?", code: "Decimal?", altCode: "Decimal?", group: "String" },
+            indexes: {
+              parentCode: { keyPath: "parentCode", unique: true },
+              code: { keyPath: "code", unique: true },
+              altCode: { keyPath: "altCode", unique: true },
+            },
+            fieldDefaults: { parentCode: "1.00" },
+            relations: {
+              byCode: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["parentCode"], target: ["code"] },
+                onDelete: "setDefault",
+              },
+              byAlt: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["parentCode"], target: ["altCode"] },
+                onDelete: "cascade",
+              },
+              codeChildren: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentCode"] } },
+              altChildren: { to: "Node", cardinality: "1:N", on: { local: ["altCode"], target: ["parentCode"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    const node = (row: Record<string, unknown>) =>
+      nodes.create({ parentCode: null, code: null, altCode: null, ...row });
+    await node({ id: "sys", code: "1.00", group: "keep" });
+    await node({ id: "a", code: "2", group: "drop" });
+    await node({ id: "b", altCode: "1", group: "drop" });
+    await node({ id: "k", altCode: "2", group: "keep" });
+    await node({ id: "0", parentCode: "1.00", group: "drop" });
+    await node({ id: "c", parentCode: "2", group: "keep" });
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect((await getAllRows(env.db, "nodes")).map((row) => row["id"])).toEqual(["k", "sys"]);
+  });
+
+  it("releases a Decimal unique value held under another spelling", async () => {
+    // `0` holds `parentCode = "1"`, the same Decimal as the default `"1.00"`, so `c`'s reset waits for `0`'s delete.
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Node: {
+            store: "nodes",
+            key: "id",
+            fields: { id: "String", parentCode: "Decimal?", code: "Decimal?", group: "String" },
+            indexes: {
+              parentCode: { keyPath: "parentCode", unique: true },
+              code: { keyPath: "code", unique: true },
+            },
+            fieldDefaults: { parentCode: "1.00" },
+            relations: {
+              byCode: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["parentCode"], target: ["code"] },
+                onDelete: "setDefault",
+              },
+              codeChildren: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentCode"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "sys", parentCode: null, code: "1.00", group: "keep" });
+    await nodes.create({ id: "a", parentCode: null, code: "2", group: "drop" });
+    await nodes.create({ id: "0", parentCode: "1", code: null, group: "drop" });
+    await nodes.create({ id: "c", parentCode: "2", code: null, group: "keep" });
+    env.executor.writes.length = 0;
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentCode: "1.00", code: null, group: "keep" },
+      { id: "sys", parentCode: null, code: "1.00", group: "keep" },
+    ]);
+    const idx = (entry: string) => env.executor.writes.indexOf(entry);
+    expect(idx("nodes:delete:0")).toBeGreaterThanOrEqual(0);
+    expect(idx("nodes:delete:0")).toBeLessThan(idx("nodes:update:c"));
+  });
+
+  it("deletes a row a cycle references after the cycle, when a patch waits on it", async () => {
+    // `d1` and `d2` reference each other, and `d2` references `d0`. `c`'s reset waits on `d0`, which holds
+    // `parentId = "system"`. With nothing ready, the cycle must be broken at `d1` or `d2`, never at `d0`.
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Node: {
+            store: "nodes",
+            key: "id",
+            fields: { id: "String", parentId: "String?", refId: "String?", group: "String" },
+            indexes: { parentId: { keyPath: "parentId", unique: true } },
+            fieldDefaults: { parentId: "system" },
+            relations: {
+              parent: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["parentId"], target: ["id"] },
+                onDelete: "setDefault",
+              },
+              ref: { to: "Node", cardinality: "N:1", on: { local: ["refId"], target: ["id"] }, onDelete: "cascade" },
+              children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+              referrers: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["refId"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, refId: null, group: "keep" });
+    await nodes.create({ id: "d0", parentId: "system", refId: null, group: "drop" });
+    await nodes.create({ id: "d1", parentId: null, refId: null, group: "drop" });
+    await nodes.create({ id: "d2", parentId: "d0", refId: "d1", group: "drop" });
+    await nodes.where({ id: "d1" }).update({ refId: "d2" });
+    await nodes.create({ id: "p", parentId: null, refId: null, group: "drop" });
+    await nodes.create({ id: "c", parentId: "p", refId: null, group: "keep" });
+    env.executor.writes.length = 0;
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", refId: null, group: "keep" },
+      { id: "system", parentId: null, refId: null, group: "keep" },
+    ]);
+    const idx = (entry: string) => env.executor.writes.indexOf(entry);
+    expect(idx("nodes:delete:d2")).toBeGreaterThanOrEqual(0);
+    expect(idx("nodes:delete:d2")).toBeLessThan(idx("nodes:delete:d0"));
+    expect(idx("nodes:delete:d0")).toBeLessThan(idx("nodes:update:c"));
+  });
+  it("waits for a deferred patch that releases a surviving row's unique entry", async () => {
+    // `a` defers `c`'s reset to `(t_sys, sys_owner)` behind `0`. `c` still holds `(x, t_old)` in the store, and its
+    // patch releases it, so `e`'s reset of `d` to `(x, t_old)` runs after that patch, as in Postgres.
+    const env = await setup(tagOwnerContract);
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    const node = (row: Record<string, unknown>) =>
+      nodes.create({ parentId: null, tag: null, tagOwner: null, tagCode: null, cascadeCode: null, ...row });
+    await node({ id: "x", group: "keep" });
+    await node({ id: "sys_owner", tagCode: "t_sys", group: "keep" });
+    await node({ id: "keep_owner", tagCode: "t_old", group: "keep" });
+    await node({ id: "k_old", cascadeCode: "t_old", group: "keep" });
+    await node({ id: "k_sys", cascadeCode: "t_sys", group: "keep" });
+    await node({ id: "a", tagCode: "t_old", group: "drop" });
+    await node({ id: "e", group: "drop" });
+    await node({ id: "0", parentId: "x", tag: "t_sys", group: "drop" });
+    await node({ id: "c", parentId: "x", tag: "t_old", tagOwner: "a", group: "keep" });
+    await node({ id: "d", parentId: "e", tag: "t_old", tagOwner: "keep_owner", group: "keep" });
+    env.executor.writes.length = 0;
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    const rows = new Map((await getAllRows(env.db, "nodes")).map((row) => [row["id"], row]));
+    expect([...rows.keys()]).toEqual(["c", "d", "k_old", "k_sys", "keep_owner", "sys_owner", "x"]);
+    expect(rows.get("c")).toMatchObject({ parentId: "x", tag: "t_sys", tagOwner: "sys_owner" });
+    expect(rows.get("d")).toMatchObject({ parentId: "x", tag: "t_old", tagOwner: "keep_owner" });
+    const idx = (entry: string) => env.executor.writes.indexOf(entry);
+    expect(idx("nodes:update:c")).toBeGreaterThanOrEqual(0);
+    expect(idx("nodes:update:c")).toBeLessThan(idx("nodes:update:d"));
+  });
+
+  it("breaks the cycles of deleted rows in the order their references require", async () => {
+    // `X` and `a2` reference each other, as do `Y` and `b`, and `Y` also references `X`. With a patch waiting
+    // on `0`, both cycles must be broken, and `Y`'s cycle must go first so `Y` is deleted before `X`.
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Node: {
+            store: "nodes",
+            key: "id",
+            fields: { id: "String", parentId: "String?", refId: "String?", group: "String" },
+            indexes: { parentId: { keyPath: "parentId", unique: true } },
+            fieldDefaults: { parentId: "system" },
+            relations: {
+              // Declared first, so a row's `ref` children are linked before its `parent` children.
+              ref: { to: "Node", cardinality: "N:1", on: { local: ["refId"], target: ["id"] }, onDelete: "cascade" },
+              parent: {
+                to: "Node",
+                cardinality: "N:1",
+                on: { local: ["parentId"], target: ["id"] },
+                onDelete: "setDefault",
+              },
+              referrers: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["refId"] } },
+              children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    const nodes = env.orm["nodes"]!;
+    await nodes.create({ id: "system", parentId: null, refId: null, group: "keep" });
+    await nodes.create({ id: "0", parentId: "system", refId: null, group: "drop" });
+    await nodes.create({ id: "X", parentId: null, refId: null, group: "drop" });
+    await nodes.create({ id: "a2", parentId: null, refId: "X", group: "drop" });
+    await nodes.where({ id: "X" }).update({ refId: "a2" });
+    await nodes.create({ id: "Y", parentId: "X", refId: null, group: "drop" });
+    await nodes.create({ id: "b", parentId: null, refId: "Y", group: "drop" });
+    await nodes.where({ id: "Y" }).update({ refId: "b" });
+    await nodes.create({ id: "p", parentId: null, refId: null, group: "drop" });
+    await nodes.create({ id: "c", parentId: "p", refId: null, group: "keep" });
+    env.executor.writes.length = 0;
+
+    await nodes.where({ group: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", parentId: "system", refId: null, group: "keep" },
+      { id: "system", parentId: null, refId: null, group: "keep" },
+    ]);
+    const idx = (entry: string) => env.executor.writes.indexOf(entry);
+    expect(idx("nodes:delete:Y")).toBeGreaterThanOrEqual(0);
+    expect(idx("nodes:delete:Y")).toBeLessThan(idx("nodes:delete:X"));
   });
 });

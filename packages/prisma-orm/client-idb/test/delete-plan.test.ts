@@ -13,8 +13,8 @@ function stepKeys(steps: readonly DeleteStep[]): string[] {
 describe("orderDeleteSteps", () => {
   it("runs a deferred patch after the deleted holder and before the parent that queued it", () => {
     const deleted = new DeletedRows();
-    const holder = deleted.add("nodes", "0").index;
-    const parent = deleted.add("nodes", "a").index;
+    const holder = deleted.add("nodes", "0", { id: "0" }).index;
+    const parent = deleted.add("nodes", "a", { id: "a" }).index;
     const patch: PendingPatch = {
       storeName: "nodes",
       key: "c",
@@ -34,7 +34,7 @@ describe("orderDeleteSteps", () => {
 
   it("drops the preferred beforeDeleted edge when the parent itself holds the unique entry", () => {
     const deleted = new DeletedRows();
-    const parent = deleted.add("nodes", "a").index;
+    const parent = deleted.add("nodes", "a", { id: "a" }).index;
     const patch: PendingPatch = {
       storeName: "nodes",
       key: "c",
@@ -54,8 +54,8 @@ describe("orderDeleteSteps", () => {
 
   it("deletes children of a promoted skipped row before the skipped row itself", () => {
     const deleted = new DeletedRows();
-    const root = deleted.add("parents", "p1").index;
-    const child = deleted.add("children", "c1").index;
+    const root = deleted.add("parents", "p1", { id: "p1" }).index;
+    const child = deleted.add("children", "c1", { id: "c1" }).index;
     deleted.link(root, child);
     const patch: PendingPatch = {
       storeName: "parents",
@@ -76,9 +76,9 @@ describe("orderDeleteSteps", () => {
 
   it("runs ready deferred patches in queue order and respects same-row and releasing-patch edges", () => {
     const deleted = new DeletedRows();
-    const holder = deleted.add("nodes", "0").index;
-    const p1 = deleted.add("nodes", "p1").index;
-    const p2 = deleted.add("nodes", "p2").index;
+    const holder = deleted.add("nodes", "0", { id: "0" }).index;
+    const p1 = deleted.add("nodes", "p1", { id: "p1" }).index;
+    const p2 = deleted.add("nodes", "p2", { id: "p2" }).index;
     const patches: PendingPatch[] = [
       {
         storeName: "nodes",
@@ -117,10 +117,10 @@ describe("orderDeleteSteps", () => {
 
   it("drops a patch for a row deleted later, keeps its parent link, and redirects downstream waiters to its delete", () => {
     const deleted = new DeletedRows();
-    const holder = deleted.add("nodes", "0").index;
-    const a = deleted.add("nodes", "a").index;
-    const b = deleted.add("nodes", "b").index;
-    const c = deleted.add("nodes", "c").index;
+    const holder = deleted.add("nodes", "0", { id: "0" }).index;
+    const a = deleted.add("nodes", "a", { id: "a" }).index;
+    const b = deleted.add("nodes", "b", { id: "b" }).index;
+    const c = deleted.add("nodes", "c", { id: "c" }).index;
     deleted.link(b, c);
     const patches: PendingPatch[] = [
       {
@@ -152,12 +152,12 @@ describe("orderDeleteSteps", () => {
 
   it("breaks cycles in component order so a referenced cycle or row is deleted after the cycle referencing it", () => {
     const deleted = new DeletedRows();
-    const holder = deleted.add("nodes", "0").index;
-    const x = deleted.add("nodes", "X").index;
-    const a2 = deleted.add("nodes", "a2").index;
-    const y = deleted.add("nodes", "Y").index;
-    const b = deleted.add("nodes", "b").index;
-    const p = deleted.add("nodes", "p").index;
+    const holder = deleted.add("nodes", "0", { id: "0" }).index;
+    const x = deleted.add("nodes", "X", { id: "X" }).index;
+    const a2 = deleted.add("nodes", "a2", { id: "a2" }).index;
+    const y = deleted.add("nodes", "Y", { id: "Y" }).index;
+    const b = deleted.add("nodes", "b", { id: "b" }).index;
+    const p = deleted.add("nodes", "p", { id: "p" }).index;
     // Cycle 1: X <-> a2. Cycle 2: Y <-> b. Y also references X, so Y's cycle must go first.
     deleted.link(x, a2);
     deleted.link(a2, x);
