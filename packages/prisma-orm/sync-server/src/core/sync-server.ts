@@ -118,7 +118,15 @@ export type GetKeyField = (contract: SyncServerContract, modelName: string) => s
  */
 export const defaultGetKeyField: GetKeyField = (contract, modelName) => {
   const model = domainModelsAtDefaultNamespace(contract.domain)[modelName];
-  const keyPath = (model?.storage as { readonly keyPath?: unknown } | undefined)?.keyPath;
+  const storage = model?.storage as { readonly keyPath?: unknown; readonly ignored?: unknown } | undefined;
+  const keyPath = storage?.keyPath;
+  if (keyPath === undefined && storage?.ignored === true) {
+    throw new Error(
+      `Model "${modelName}" is marked @@ignore and has no primary key, so it can't be on a synced model's ownership path. ` +
+        "The server checks each parent on that path by the parent's key. " +
+        "Give the model @id or @@id, or remove the relation that puts it on that path."
+    );
+  }
   if (typeof keyPath !== "string") {
     const hint = Array.isArray(keyPath)
       ? "This model has a compound primary key (an array keyPath), which sync-server doesn't support yet. " +

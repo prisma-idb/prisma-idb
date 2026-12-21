@@ -21,6 +21,7 @@ export type IdbContract = Contract<IdbStorage>;
  * 3. Every model's `storage.storeName` references an existing store, and
  *    only an ignored model has no `keyPath`. A store without a `keyPath`
  *    belongs to such a model.
+ * 4. No root names an ignored model, so the client has no accessor for one.
  *
  * @throws {@link ContractValidationError} with phase `'storage'` on failure.
  */
@@ -87,6 +88,18 @@ function validateIdbStorage(contract: Contract): void {
       `Store "${unusedKeylessStore}" has no keyPath, but no model uses it. Only an ignored model's store may omit it.`,
       "storage"
     );
+  }
+
+  // The client builds one accessor per root and reads rows by primary key, so
+  // a root for an ignored model would expose it, or crash on one without a key.
+  for (const [rootName, root] of Object.entries(contract.roots ?? {})) {
+    const model = Object.hasOwn(models, root.model) ? models[root.model] : undefined;
+    if (model?.storage?.ignored === true) {
+      throw new ContractValidationError(
+        `Root "${rootName}" names model "${root.model}", which is ignored. An ignored model has no root.`,
+        "storage"
+      );
+    }
   }
 }
 

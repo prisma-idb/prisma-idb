@@ -129,6 +129,13 @@ export function kanbanContractWithIgnored(): { contract: SyncServerContract; cli
       },
     },
     Orphan: { store: "orphans", key: "id", fields: { id: "String" }, ignored: true },
+    // No key: an ignored model's store can generate its keys.
+    Trail: {
+      store: "trail",
+      fields: { note: "String", boardId: "String" },
+      relations: { board: { to: "Board", cardinality: "N:1", on: { local: ["boardId"], target: ["id"] } } },
+      ignored: true,
+    },
   };
   const input = { family: idbFamilyPack, target: idbTargetPack, models };
   return { contract: defineContract(input), clientContract: defineContract(input, { projection: "client" }) };
@@ -182,6 +189,34 @@ export function kanbanContractWithCleanAndIgnoredPaths(): {
       relations: {
         legacy: { to: "Legacy", cardinality: "N:1", on: { local: ["legacyId"], target: ["id"] } },
         board: { to: "Board", cardinality: "N:1", on: { local: ["boardId"], target: ["id"] } },
+      },
+    },
+  };
+  const input = { family: idbFamilyPack, target: idbTargetPack, models };
+  return { contract: defineContract(input), clientContract: defineContract(input, { projection: "client" }) };
+}
+
+/** A synced Item that references an `@@ignore` Tag with no key, through Tag's unique code. */
+export function contractReferencingKeylessIgnored(): {
+  contract: SyncServerContract;
+  clientContract: SyncServerContract;
+} {
+  const models: DefineContractInput["models"] = {
+    User: { store: "users", key: "id", fields: { id: "String" } },
+    Tag: {
+      store: "tags",
+      fields: { code: "String", userId: "String" },
+      indexes: { code: { keyPath: "code", unique: true } },
+      relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
+      ignored: true,
+    },
+    Item: {
+      store: "items",
+      key: "id",
+      fields: { id: "String", userId: "String", tagCode: "String" },
+      relations: {
+        user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } },
+        tag: { to: "Tag", cardinality: "N:1", on: { local: ["tagCode"], target: ["code"] } },
       },
     },
   };

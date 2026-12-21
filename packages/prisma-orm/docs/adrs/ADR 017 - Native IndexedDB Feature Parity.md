@@ -23,7 +23,7 @@ An audit of the IndexedDB API against what these packages actually use found fou
 
 - **Key paths.** A key path is `IdbKeyPath = string | readonly string[]`. Field order matters: `["a", "b"]` and `["b", "a"]` are different keys.
 - **Building and comparing keys.** Keys are built from a row with `extractKeyFromRow`. They are compared with `keyEquals` and turned into `Map`/`Set` keys with `keyToken`. Both handle `Date`, binary and array keys by value, and `keyEquals` uses `indexedDB.cmp` when it's available.
-- **No silent fallback.** `getKeyPath` throws when a model has no `storage.keyPath`. It used to fall back to `"id"`, which hid broken contracts.
+- **No silent fallback.** `getKeyPath` throws when a model has no `storage.keyPath`. It used to fall back to `"id"`, which hid broken contracts. [ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md) adds one exception: an ignored model whose store generates its keys out of line has no key path, so `getKeyPath` returns `undefined` for it.
 - **Compound is not `multiEntry`.** A compound index combines several fields into one key. A `multiEntry` index turns one array field into several entries. They are separate features, and IndexedDB rejects combining them.
 - **No single-field acceleration.** Compound and `multiEntry` indexes aren't used to speed up single-field equality filters. One `eq` condition can't pin a whole compound key. Using them well is a job for a future query planner.
 

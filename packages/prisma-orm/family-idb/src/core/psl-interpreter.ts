@@ -3,6 +3,7 @@ import type { Contract } from "@prisma/orm-framework/contract/types";
 import { readWrittenValueIntoCodec } from "@prisma/orm-framework/components/authoring";
 import { nodePslSpan } from "@prisma/orm-framework/psl-parser";
 import { idbCodecLookup } from "@prisma-idb/target-idb/runtime";
+import { keyPathFields } from "@prisma-idb/target-idb/pack";
 import type { FieldSymbol, ModelSymbol, SymbolTable } from "@prisma/orm-framework/psl-parser";
 import { StringLiteralExprAst } from "@prisma/orm-framework/psl-parser/syntax";
 import type { KeyValuePairAst, PslSources } from "@prisma/orm-framework/psl-parser/syntax";
@@ -384,16 +385,17 @@ function interpretModel(
     keyPath = idFields[0]!.name;
   }
 
-  keyPath ??= [];
   // A relation field in a key or an index fails with its own error: it holds no value.
   const isIgnoredScalarName = (name: string) =>
     Object.hasOwn(model.fields, name) && isIgnoredScalar(model.fields[name]!);
-  const ignoredKeyFields = (typeof keyPath === "string" ? [keyPath] : keyPath).filter(isIgnoredScalarName);
+  const ignoredKeyFields = (keyPath === undefined ? [] : keyPathFields(keyPath)).filter(isIgnoredScalarName);
   if (ignoredKeyFields.length > 0) {
     for (const name of ignoredKeyFields) {
       diagnostics.push({
         code: "IDB_IGNORED_FIELD_REFERENCED",
-        message: `Field "${model.name}.${name}" is marked @ignore, but the primary key of model "${model.name}" uses it, and a model needs its key. Remove @ignore from the field.`,
+        message: ignored.models.has(model.name)
+          ? `Field "${model.name}.${name}" is marked @ignore, but the primary key of model "${model.name}" uses it. Remove @ignore from the field, or remove the key so IndexedDB generates one.`
+          : `Field "${model.name}.${name}" is marked @ignore, but the primary key of model "${model.name}" uses it, and a model needs its key. Remove @ignore from the field.`,
         sourceId,
         span: model.fields[name]?.span ?? model.span,
       });
@@ -1026,7 +1028,7 @@ function interpretModel(
     definition: {
       modelName: model.name,
       storeName,
-      key: keyPath,
+      ...(keyPath === undefined ? {} : { key: keyPath }),
       indexes: Object.entries(indexes).map(([name, node]) => ({ name, ...node })),
       fields: Object.values(fields).map((field) => ({
         ...field,

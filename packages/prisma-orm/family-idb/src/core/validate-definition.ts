@@ -284,7 +284,7 @@ function validateExecutionDefault(
   }
 
   // A primary key never changes, so no generator may rewrite one on update.
-  if (execution.onUpdate !== undefined && keyPathFields(model.key).includes(field.name)) {
+  if (execution.onUpdate !== undefined && modelKeyFields(model).includes(field.name)) {
     report(
       "IDB_ON_UPDATE_ON_KEY_FIELD",
       `${label} is part of the model's primary key and cannot generate a value on update. Primary keys never change.`,
@@ -323,28 +323,33 @@ function validateStoreNames(definition: IdbContractDefinition, report: Report): 
   }
 }
 
+/** The model's key fields, or none when it declares no key. */
+function modelKeyFields(model: IdbModelNode): readonly string[] {
+  return model.key === undefined ? [] : keyPathFields(model.key);
+}
+
 /** Validate the primary key against the fields that survive projection. */
 function validateKeys(model: IdbModelNode, report: Report): void {
   const at = ["models", model.modelName];
   const fields = new Map(model.fields.map((field) => [field.name, field]));
   const excluded = new Set(model.exclusions?.fields);
-  const keys = keyPathFields(model.key);
-  if (keys.length === 0) {
-    // An ignored model keeps its object store, and a store needs a key path.
-    const ignoredReason =
-      model.ignored === true
-        ? " It is marked @@ignore, but an ignored model keeps its object store, which needs a key."
-        : "";
+  const keys = modelKeyFields(model);
+  if (model.key === undefined) {
+    // Like upstream Prisma, an @@ignore model needs no primary key. Its store
+    // keeps rows under keys IndexedDB generates out of line.
+    if (model.ignored !== true) {
+      report(
+        "IDB_MISSING_ID",
+        `Model "${model.modelName}" has no @id field. Add @id to exactly one scalar field, or @@id([...]) for a compound key.`,
+        [...at, "key"]
+      );
+    }
+  } else if (!isWellFormedKeyPath(model.key)) {
     report(
-      "IDB_MISSING_ID",
-      `Model "${model.modelName}" has no @id field.${ignoredReason} Add @id to exactly one scalar field, or @@id([...]) for a compound key.`,
+      "IDB_INVALID_ID",
+      `Model "${model.modelName}" key is empty, has an empty field name or repeats a field name.`,
       [...at, "key"]
     );
-  } else if (!isWellFormedKeyPath(model.key)) {
-    report("IDB_INVALID_ID", `Model "${model.modelName}" key has an empty field name or repeats a field name.`, [
-      ...at,
-      "key",
-    ]);
   }
   for (const name of keys) {
     const field = fields.get(name);
@@ -447,7 +452,7 @@ function validateIndexes(model: IdbModelNode, report: Report): void {
 
 /** Validate requests for IndexedDB's storage-level key generator. */
 function validateAutoIncrement(model: IdbModelNode, report: Report): void {
-  const keys = keyPathFields(model.key);
+  const keys = modelKeyFields(model);
   for (const name of model.autoIncrementFields ?? []) {
     const at = ["models", model.modelName, "fields", name, "literalDefault"];
     const label = `Field "${model.modelName}.${name}"`;
@@ -581,7 +586,7 @@ function referencedFields(
   if (relation.cardinality === "1:N") return { model, fields: relation.localFields };
   const isParentSide =
     relation.cardinality === "1:1" &&
-    sameFields(keyPathFields(model.key), relation.localFields) &&
+    sameFields(modelKeyFields(model), relation.localFields) &&
     target.relations.some(
       (inverse) =>
         inverse.cardinality !== "1:N" &&
@@ -598,7 +603,7 @@ function referencedFields(
  */
 function isUniqueFieldSet(model: IdbModelNode, fields: readonly string[]): boolean {
   return (
-    sameFieldSet(keyPathFields(model.key), fields) ||
+    sameFieldSet(modelKeyFields(model), fields) ||
     model.indexes.some(
       (index) => index.unique && !index.multiEntry && sameFieldSet(keyPathFields(index.keyPath), fields)
     )

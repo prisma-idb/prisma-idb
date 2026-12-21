@@ -43,8 +43,11 @@ export interface IdbEnumMemberNode {
 export interface IdbModelNode {
   readonly modelName: string;
   readonly storeName: string;
-  /** The primary key field, or an ordered list of fields for a compound key. */
-  readonly key: IdbKeyPath;
+  /**
+   * The primary key field, or an ordered list of fields for a compound key.
+   * Absent when the model declares no key, which only an ignored model may do.
+   */
+  readonly key?: IdbKeyPath;
   /** `true` when the store generates its single-field key with IndexedDB's key generator. */
   readonly autoIncrement: boolean;
   /** Source fields requesting a storage key generator, retained until validation. */

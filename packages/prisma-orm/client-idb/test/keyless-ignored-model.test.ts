@@ -13,7 +13,7 @@ import idbTargetPack from "@prisma-idb/target-idb/pack";
 import type { IdbStorage } from "@prisma-idb/target-idb/pack";
 import { createIDBRuntimeDriver, type IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import { domainModelsAtDefaultNamespace, type Contract } from "@prisma/orm-framework/contract/types";
+import type { Contract } from "@prisma/orm-framework/contract/types";
 import { idbOrm, runOrmTransaction } from "../src/exports/orm";
 import { withDecimalIdentityScope } from "../src/exports/internal";
 import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
@@ -76,168 +76,129 @@ function addRows(db: IDBDatabase, storeName: string, rows: Record<string, unknow
   });
 }
 
-type MutableStorage = { keyPath?: unknown; storeName: string };
-type MutableStore = { keyPath?: unknown; autoIncrement?: boolean; record?: { fields: Record<string, unknown> } };
-
-/**
- * Removes the `rowId` key of each named model, so its store keeps generated
- * keys out of line, as an `@@ignore` model without `@id` or `@@id` does.
- * TypeScript authoring requires a key, so the models declare one to remove.
- */
-function withGeneratedKeys<T extends Contract<IdbStorage>>(built: T, modelNames: readonly string[]): T {
-  const result = structuredClone(built);
-  const models = domainModelsAtDefaultNamespace(result.domain);
-  for (const name of modelNames) {
-    const model = models[name] as unknown as { fields: Record<string, unknown>; storage: MutableStorage };
-    const store = result.storage.stores[model.storage.storeName] as unknown as MutableStore;
-    delete model.fields["rowId"];
-    delete model.storage.keyPath;
-    delete store.keyPath;
-    delete store.record?.fields["rowId"];
-    store.autoIncrement = true;
-  }
-  return result;
-}
-
-const contract = withGeneratedKeys(
-  defineContract({
-    family: idbFamilyPack,
-    target: idbTargetPack,
-    models: {
-      User: {
-        store: "users",
-        key: "id",
-        fields: { id: "String", slug: "String" },
-        indexes: { slug: { keyPath: "slug", unique: true } },
-        relations: {
-          loose: { to: "Loose", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
-          nullable: { to: "Nullable", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
-          bySlug: { to: "BySlug", cardinality: "1:N", on: { local: ["slug"], target: ["slug"] } },
-          tags: { to: "Tag", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
-          restricted: { to: "Restricted", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
-          nodes: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
-        },
-      },
-      // No key: the store generates out-of-line keys.
-      Loose: {
-        store: "loose",
-        key: "rowId",
-        fields: { rowId: "Int", userId: "String", note: "String" },
-        relations: {
-          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
-        },
-        ignored: true,
-      },
-      Nullable: {
-        store: "nullable",
-        key: "rowId",
-        fields: { rowId: "Int", userId: "String?", note: "String" },
-        relations: {
-          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "setNull" },
-        },
-        ignored: true,
-      },
-      BySlug: {
-        store: "bySlug",
-        key: "rowId",
-        fields: { rowId: "Int", slug: "String" },
-        relations: {
-          user: { to: "User", cardinality: "N:1", on: { local: ["slug"], target: ["slug"] }, onUpdate: "cascade" },
-        },
-        ignored: true,
-      },
-      // Keyless, but with a unique code that a visible model references.
-      Tag: {
-        store: "tags",
-        key: "rowId",
-        fields: { rowId: "Int", code: "String", userId: "String" },
-        indexes: { code: { keyPath: "code", unique: true } },
-        relations: {
-          items: { to: "Item", cardinality: "1:N", on: { local: ["code"], target: ["tagCode"] } },
-          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
-        },
-        ignored: true,
-      },
-      Item: {
-        store: "items",
-        key: "id",
-        fields: { id: "String", tagCode: "String" },
-        relations: {
-          tag: { to: "Tag", cardinality: "N:1", on: { local: ["tagCode"], target: ["code"] } },
-        },
-      },
-      // Keyless, with a self-relation that cascades deletes from parent to child rows.
-      Node: {
-        store: "nodes",
-        key: "rowId",
-        fields: { rowId: "Int", code: "String", parentCode: "String?", userId: "String?" },
-        indexes: { code: { keyPath: "code", unique: true } },
-        relations: {
-          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
-          parent: {
-            to: "Node",
-            cardinality: "N:1",
-            on: { local: ["parentCode"], target: ["code"] },
-            onDelete: "cascade",
-          },
-          children: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentCode"] } },
-        },
-        ignored: true,
-      },
-      // A separate parent, because setDefault checks that its default exists on every delete.
-      Owner: {
-        store: "owners",
-        key: "id",
-        fields: { id: "String" },
-        relations: {
-          defaulted: { to: "Defaulted", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
-          priced: { to: "Priced", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
-        },
-      },
-      Defaulted: {
-        store: "defaulted",
-        key: "rowId",
-        fields: { rowId: "Int", ownerId: "String", note: "String" },
-        fieldDefaults: { ownerId: "anon" },
-        relations: {
-          owner: {
-            to: "Owner",
-            cardinality: "N:1",
-            on: { local: ["ownerId"], target: ["id"] },
-            onDelete: "setDefault",
-          },
-        },
-        ignored: true,
-      },
-      // A Decimal unique index, and no foreign-key index, so setDefault scans the store.
-      Priced: {
-        store: "priced",
-        key: "rowId",
-        fields: { rowId: "Int", ownerId: "String", amount: "Decimal" },
-        fieldDefaults: { ownerId: "anon" },
-        indexes: { amountOwner: { keyPath: ["amount", "ownerId"], unique: true } },
-        relations: {
-          owner: {
-            to: "Owner",
-            cardinality: "N:1",
-            on: { local: ["ownerId"], target: ["id"] },
-            onDelete: "setDefault",
-            index: false,
-          },
-        },
-        ignored: true,
-      },
-      Restricted: {
-        store: "restricted",
-        key: "rowId",
-        fields: { rowId: "Int", userId: "String" },
-        relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
-        ignored: true,
+const contract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    User: {
+      store: "users",
+      key: "id",
+      fields: { id: "String", slug: "String" },
+      indexes: { slug: { keyPath: "slug", unique: true } },
+      relations: {
+        loose: { to: "Loose", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+        nullable: { to: "Nullable", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+        bySlug: { to: "BySlug", cardinality: "1:N", on: { local: ["slug"], target: ["slug"] } },
+        tags: { to: "Tag", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+        restricted: { to: "Restricted", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+        nodes: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
       },
     },
-  }),
-  ["Loose", "Nullable", "BySlug", "Tag", "Node", "Defaulted", "Priced", "Restricted"]
-);
+    // No key: the store generates out-of-line keys.
+    Loose: {
+      store: "loose",
+      fields: { userId: "String", note: "String" },
+      relations: {
+        user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+      },
+      ignored: true,
+    },
+    Nullable: {
+      store: "nullable",
+      fields: { userId: "String?", note: "String" },
+      relations: {
+        user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "setNull" },
+      },
+      ignored: true,
+    },
+    BySlug: {
+      store: "bySlug",
+      fields: { slug: "String" },
+      relations: {
+        user: { to: "User", cardinality: "N:1", on: { local: ["slug"], target: ["slug"] }, onUpdate: "cascade" },
+      },
+      ignored: true,
+    },
+    // Keyless, but with a unique code that a visible model references.
+    Tag: {
+      store: "tags",
+      fields: { code: "String", userId: "String" },
+      indexes: { code: { keyPath: "code", unique: true } },
+      relations: {
+        items: { to: "Item", cardinality: "1:N", on: { local: ["code"], target: ["tagCode"] } },
+        user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+      },
+      ignored: true,
+    },
+    Item: {
+      store: "items",
+      key: "id",
+      fields: { id: "String", tagCode: "String" },
+      relations: {
+        tag: { to: "Tag", cardinality: "N:1", on: { local: ["tagCode"], target: ["code"] } },
+      },
+    },
+    // Keyless, with a self-relation that cascades deletes from parent to child rows.
+    Node: {
+      store: "nodes",
+      fields: { code: "String", parentCode: "String?", userId: "String?" },
+      indexes: { code: { keyPath: "code", unique: true } },
+      relations: {
+        user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+        parent: {
+          to: "Node",
+          cardinality: "N:1",
+          on: { local: ["parentCode"], target: ["code"] },
+          onDelete: "cascade",
+        },
+        children: { to: "Node", cardinality: "1:N", on: { local: ["code"], target: ["parentCode"] } },
+      },
+      ignored: true,
+    },
+    // A separate parent, because setDefault checks that its default exists on every delete.
+    Owner: {
+      store: "owners",
+      key: "id",
+      fields: { id: "String" },
+      relations: {
+        defaulted: { to: "Defaulted", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
+        priced: { to: "Priced", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
+      },
+    },
+    Defaulted: {
+      store: "defaulted",
+      fields: { ownerId: "String", note: "String" },
+      fieldDefaults: { ownerId: "anon" },
+      relations: {
+        owner: { to: "Owner", cardinality: "N:1", on: { local: ["ownerId"], target: ["id"] }, onDelete: "setDefault" },
+      },
+      ignored: true,
+    },
+    // A Decimal unique index, and no foreign-key index, so setDefault scans the store.
+    Priced: {
+      store: "priced",
+      fields: { ownerId: "String", amount: "Decimal" },
+      fieldDefaults: { ownerId: "anon" },
+      indexes: { amountOwner: { keyPath: ["amount", "ownerId"], unique: true } },
+      relations: {
+        owner: {
+          to: "Owner",
+          cardinality: "N:1",
+          on: { local: ["ownerId"], target: ["id"] },
+          onDelete: "setDefault",
+          index: false,
+        },
+      },
+      ignored: true,
+    },
+    Restricted: {
+      store: "restricted",
+      fields: { userId: "String" },
+      relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
+      ignored: true,
+    },
+  },
+});
 
 type Accessor = {
   create(data: Record<string, unknown>): Promise<unknown>;

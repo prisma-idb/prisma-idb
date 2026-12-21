@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createSyncServer } from "../src/exports/server";
 import {
+  contractReferencingKeylessIgnored,
   contractWithUnexcludedIsland,
   cyclicContract,
   kanbanClientContract,
@@ -57,6 +58,44 @@ describe("createSyncServer ownership graph", () => {
       { scopeKey: "u1" }
     );
     expect(results.map((result) => result.check)).toEqual([{ kind: "unknown-model" }, { kind: "unknown-model" }]);
+  });
+
+  it("starts with an @@ignore model that has no key and refuses its events", () => {
+    const server = createSyncServer({ ...kanbanContractWithIgnored(), rootModel: "User" });
+    const [result] = server.validatePush(
+      [{ id: "e1", model: "Trail", operation: "create", payload: { note: "n", boardId: "b1" }, wireKey: 1 }],
+      { scopeKey: "u1" }
+    );
+    expect(result?.check).toEqual({ kind: "unknown-model" });
+  });
+
+  it("refuses a push for a model whose ownership path runs through an @@ignore model with no key, naming the reason", () => {
+    const server = createSyncServer({ ...contractReferencingKeylessIgnored(), rootModel: "User" });
+    expect(() =>
+      server.validatePush(
+        [
+          {
+            id: "e1",
+            model: "Item",
+            operation: "create",
+            payload: { id: "i1", userId: "u1", tagCode: "red" },
+            wireKey: "i1",
+          },
+        ],
+        { scopeKey: "u1" }
+      )
+    ).toThrow(
+      `Model "Tag" is marked @@ignore and has no primary key, so it can't be on a synced model's ownership path.`
+    );
+  });
+
+  it("refuses a pulled change for a model whose ownership path runs through an @@ignore model with no key", () => {
+    const server = createSyncServer({ ...contractReferencingKeylessIgnored(), rootModel: "User" });
+    expect(() =>
+      server.buildPullQueries([{ changelogId: "c1", model: "Item", key: "i1" }], { scopeKey: "u1" })
+    ).toThrow(
+      `Model "Tag" is marked @@ignore and has no primary key, so it can't be on a synced model's ownership path.`
+    );
   });
 
   it("counts an @ignore owning relation as an ownership path", () => {

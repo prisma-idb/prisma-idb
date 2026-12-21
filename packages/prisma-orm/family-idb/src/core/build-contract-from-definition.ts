@@ -151,7 +151,7 @@ function buildModel(model: IdbModelNode, ignoredModels: ReadonlySet<string>): Bu
     relations,
     storage: {
       storeName: model.storeName,
-      keyPath: model.key,
+      ...(model.key === undefined ? {} : { keyPath: model.key }),
       ...(foreignKeys.length > 0 ? { foreignKeys } : {}),
       ...(Object.keys(fieldDefaults).length > 0 ? { fieldDefaults } : {}),
       ...(model.ignored === true ? { ignored: true as const } : {}),
@@ -179,8 +179,10 @@ function buildStore(model: IdbModelNode, built: BuiltModel, enums: Record<string
   const indexes = buildIndexes([...model.indexes, ...foreignKeyIndexes(model)]);
   return {
     record: buildRecordShape(model.modelName, built.fields, { enum: enums }),
-    keyPath: model.key,
-    ...(model.autoIncrement ? { autoIncrement: true } : {}),
+    // An `@@ignore` model without `@id` or `@@id` keeps its rows in a store
+    // whose keys IndexedDB generates out of line.
+    ...(model.key === undefined ? {} : { keyPath: model.key }),
+    ...(model.autoIncrement || model.key === undefined ? { autoIncrement: true } : {}),
     ...(Object.keys(indexes).length > 0 ? { indexes } : {}),
   };
 }

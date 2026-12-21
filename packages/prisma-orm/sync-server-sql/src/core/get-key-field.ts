@@ -22,6 +22,13 @@ export const sqlGetKeyField: GetKeyField = (contract, modelName) => {
     }
   ).namespaces[storage.namespaceId]?.entries.table[storage.table];
   const columns = table?.primaryKey?.columns;
+  // A table without a primary key, such as an `@@ignore` model's, has no `primaryKey` entry.
+  if (table && !columns?.length) {
+    throw new Error(
+      `Model "${modelName}" has no primary key. Sync reads and checks rows by a single-column primary key, ` +
+        "so give the model @id, or remove the relations that put it on a synced model's ownership path."
+    );
+  }
   if (!columns || columns.length !== 1) {
     throw new Error(
       `Model "${modelName}" has no single-column primary key (got ${columns?.length ?? 0}) — ` +

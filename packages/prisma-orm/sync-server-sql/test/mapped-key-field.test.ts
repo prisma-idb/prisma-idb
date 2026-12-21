@@ -91,6 +91,47 @@ describe("a primary key mapped to another column", () => {
     ).toThrow(new RegExp(`Model "${modelName}" has no single-column primary key`));
   });
 
+  it("names a missing primary key on a parent at startup, instead of calling it compound", () => {
+    const contract = structuredClone(testContract);
+    const tables = (
+      contract.storage as unknown as {
+        namespaces: { public: { entries: { table: Record<string, { primaryKey?: { columns: string[] } }> } } };
+      }
+    ).namespaces.public.entries.table;
+    // The emitter leaves `primaryKey` out for a table without one.
+    delete tables["User"]!.primaryKey;
+
+    expect(() =>
+      createSyncServer({
+        contract,
+        clientContract: testClientContract,
+        rootModel: "User",
+        getKeyField: sqlGetKeyField,
+      })
+    ).toThrow('Model "User" has no primary key. Sync reads and checks rows by a single-column primary key');
+  });
+
+  it("refuses at startup a synced model whose ownership path runs through a parent without a primary key", () => {
+    const contract = structuredClone(testContract);
+    const tables = (
+      contract.storage as unknown as {
+        namespaces: { public: { entries: { table: Record<string, { primaryKey?: { columns: string[] } }> } } };
+      }
+    ).namespaces.public.entries.table;
+    // The server-only OwnerBridge is on the synced FoodEntry's path to User.
+    delete tables["OwnerBridge"]!.primaryKey;
+    const syncServer = createSyncServer({
+      contract,
+      clientContract: testClientContract,
+      rootModel: "User",
+      getKeyField: sqlGetKeyField,
+    });
+
+    expect(() => createSqlSyncAdapter({ contract, syncServer })).toThrow(
+      'Model "OwnerBridge" has no primary key. Sync reads and checks rows by a single-column primary key'
+    );
+  });
+
   it("starts when only a model that never syncs has a parent without a primary key", () => {
     const contract = structuredClone(testContract);
     const tables = (

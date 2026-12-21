@@ -250,6 +250,43 @@ it("emits the ignored model flag and hidden relation names in the model storage 
   });
 });
 
+const keylessContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    User: { store: "users", key: "id", fields: { id: "String" } },
+    Trail: {
+      store: "trail",
+      fields: { note: "String", userId: "String" },
+      relations: {
+        user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+      },
+      ignored: true,
+    },
+  },
+});
+
+it("emits no keyPath for an ignored model without a key, or for its store", () => {
+  const models = keylessContract.domain.namespaces["__unbound__"]!.models as Record<
+    string,
+    Parameters<typeof idbEmission.generateModelStorageType>[1]
+  >;
+  expect(idbEmission.generateModelStorageType("Trail", models["Trail"]!)).toBe(
+    '{ readonly storeName: "trail"; readonly ignored: true; readonly ignoredRelations: readonly ["user"] }'
+  );
+  const storage = idbEmission.generateStorageType(keylessContract, "string");
+  expect(storage).toContain('readonly trail: { readonly record: { readonly model: "Trail"');
+  expect(storage).toMatch(/readonly trail: \{ readonly record: [^]*?; readonly autoIncrement: true; readonly indexes:/);
+  expectTypechecks({
+    "keyless-store.ts": `
+ export type Storage = ${storage};
+ type ExpectTrue<T extends true> = T;
+ type NoKeyPath = ExpectTrue<"keyPath" extends keyof Storage["stores"]["trail"] ? false : true>;
+ type Generated = ExpectTrue<Storage["stores"]["trail"]["autoIncrement"]>;
+ `,
+  });
+});
+
 // ── validateContract ──────────────────────────────────────────────────────────
 
 describe("validateContract", () => {
@@ -287,6 +324,18 @@ describe("validateContract", () => {
       storageHash: "sha256:x",
     });
     expect(() => validateContract(raw)).toThrowError(/keyPath/);
+  });
+
+  it("accepts an ignored model whose store generates out-of-line keys", () => {
+    expect(() => validateContract(JSON.parse(JSON.stringify(keylessContract)))).not.toThrow();
+  });
+
+  it("throws when a root names an ignored model", () => {
+    const raw = JSON.parse(JSON.stringify(keylessContract));
+    raw.roots.trail = { namespace: "__unbound__", model: "Trail" };
+    expect(() => validateContract(raw)).toThrowError(
+      'Root "trail" names model "Trail", which is ignored. An ignored model has no root.'
+    );
   });
 
   it("throws when a store has an empty string keyPath", () => {
