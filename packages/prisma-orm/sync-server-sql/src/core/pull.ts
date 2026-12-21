@@ -29,7 +29,8 @@ export interface PullInput {
  * One pulled change — the wire shape `applyPull` (sync-extension-idb)
  * consumes. `record` is the row's *current* state, or `null` when it was
  * deleted or is no longer the caller's, which the client applies as a local
- * delete. Malformed keys instead carry `validationError` and omit `record`.
+ * delete. A malformed key, or a model that doesn't sync, instead carries
+ * `validationError` and omits `record`.
  */
 export type SqlPullLog = Readonly<LogWithRecordBody>;
 
@@ -103,12 +104,16 @@ async function readPage(
     const { model, check } = checksById.get(changelogId)!;
     const op = operation as SqlPullLog["operation"];
     let keyPath = storedKey;
+    if (check.kind === "unknown-model") {
+      // A model that doesn't sync, such as an `@@ignore` model, gets a marker
+      // instead of `record: null`, which a client would apply as a delete.
+      logs.push({ changelogId, model, operation: op, keyPath, validationError: "UNKNOWN_MODEL" });
+      continue;
+    }
     try {
       let resolvedCheck = check;
-      if (check.kind !== "unknown-model") {
-        keyPath = decodeStoredNumericKey(contract, model, check.keyField, storedKey);
-        if (keyPath !== storedKey) resolvedCheck = { ...check, key: keyPath };
-      }
+      keyPath = decodeStoredNumericKey(contract, model, check.keyField, storedKey);
+      if (keyPath !== storedKey) resolvedCheck = { ...check, key: keyPath };
       const record = await resolvePullRecord(tx, syncServer, contract, getKeyField, model, resolvedCheck, keyPath, op);
       logs.push({ changelogId, model, operation: op, keyPath, record });
     } catch (error) {

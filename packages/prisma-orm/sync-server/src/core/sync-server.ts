@@ -269,6 +269,7 @@ export interface CreateSyncServerOptions<
    * The model that owns every synced record. It must name a model in both
    * contracts. With emitted contract types, any other name is a type error;
    * untyped contracts accept any string and the check happens at startup.
+   * An `@@ignore` root fails at startup, because its rows never sync.
    */
   readonly rootModel: NoInfer<SyncRootModelName<TContract, TClientContract>>;
   /** @default defaultGetKeyField (IDB-shaped storage.keyPath) */
@@ -290,6 +291,8 @@ export interface SyncServer<TClientContract extends SyncServerContract = SyncSer
   readonly rootModel: string;
   /** The storage hash of the emitted client contract, including extension stores (ADR 015). */
   readonly clientStorageHash: string;
+  /** Whether rows of `model` sync: it is in the client contract and isn't `@@ignore`. */
+  isSyncedModel(model: string): boolean;
   /** Copies only top-level client-contract fields. Throws for an unknown client model. */
   projectRecord(model: string, row: Readonly<Record<string, unknown>>): Record<string, unknown>;
   /** Resolve every event's ownership check. Pure — never touches a database. */
@@ -343,6 +346,7 @@ export function createSyncServer<
   return {
     rootModel: dag.rootModel,
     clientStorageHash: options.clientContract.storage.storageHash,
+    isSyncedModel: (model) => dag.clientModels.has(model) && Object.hasOwn(models, model),
     projectRecord: (model, row) => {
       const fields = clientFields.get(model);
       if (!fields) throw new Error(`projectRecord: model "${model}" is not defined in the client contract.`);

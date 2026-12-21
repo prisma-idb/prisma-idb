@@ -8,8 +8,8 @@ function modelStorage(contract: ContractWithDomain, modelName: string): IdbModel
 }
 
 /**
- * `true` for an `@@ignore` model. The model keeps its store, records, foreign
- * keys and referential actions, but the client has no accessor for it.
+ * Reads the model's client visibility flag. A hidden model keeps its store
+ * and referential actions, and its rows stay local.
  */
 export function isIgnoredModel(contract: ContractWithDomain, modelName: string): boolean {
   return modelStorage(contract, modelName)?.ignored === true;

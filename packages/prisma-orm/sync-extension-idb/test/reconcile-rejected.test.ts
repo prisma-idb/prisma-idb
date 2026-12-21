@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createSyncWorker } from "../src/core/sync-worker";
+import { planReconciliation } from "../src/core/reconcile-rejected";
 import type { PushCompletedEvent } from "../src/core/sync-worker";
 import type { OutboxEvent, PushResult, VersionMetaRecord } from "../src/types";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
@@ -190,6 +191,16 @@ describe("a push the server rejected for good", () => {
 
     expect(push).toMatchObject({ failed: 1, unreconciled: 0, pullBlocked: true });
     expect(await scanAll(client, "users")).toEqual([{ id: "u1", name: "Alice" }]);
+  });
+
+  it("plans nothing for an event of an @@ignore model, so a rejection can't delete its local row", () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: { Legacy: { store: "legacy", key: "id", fields: { id: "String" }, ignored: true } },
+    });
+    const event = { id: "e1", entityType: "Legacy", operation: "create", versionMetaId: '["Legacy","l1"]' };
+    expect(planReconciliation(contract, event as OutboxEvent, { id: "e1", success: false, record: null })).toBeNull();
   });
 
   describe("when a later local event on the same row is still queued", () => {

@@ -90,4 +90,23 @@ describe("a primary key mapped to another column", () => {
       })
     ).toThrow(new RegExp(`Model "${modelName}" has no single-column primary key`));
   });
+
+  it("starts when only a model that never syncs has a parent without a primary key", () => {
+    const contract = structuredClone(testContract);
+    const tables = (
+      contract.storage as unknown as {
+        namespaces: { public: { entries: { table: Record<string, { primaryKey?: { columns: string[] } }> } } };
+      }
+    ).namespaces.public.entries.table;
+    // Only the server-only ProfileTask has a path through Profile.
+    delete tables["profiles"]!.primaryKey;
+    const syncServer = createSyncServer({
+      contract,
+      clientContract: testClientContract,
+      rootModel: "User",
+      getKeyField: sqlGetKeyField,
+    });
+
+    expect(() => createSqlSyncAdapter({ contract, syncServer })).not.toThrow();
+  });
 });

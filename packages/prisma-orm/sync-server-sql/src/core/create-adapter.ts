@@ -59,6 +59,10 @@ export interface SqlSyncAdapter {
   /**
    * Reads the authorized row and its ownership in one snapshot. Requires `syncServer`
    * and a top-level client that accepts `{ isolationLevel: "RepeatableRead" }`.
+   *
+   * Returns `null` for an `"unknown-model"` check. A custom pull must not send
+   * that as `record: null`, because the client deletes its row. Send the entry
+   * with `validationError: "UNKNOWN_MODEL"` and no `record`, as `pull` does.
    */
   resolvePullRecord(
     db: unknown,
@@ -120,7 +124,9 @@ export function createSqlSyncAdapter<
     }
   }
   if (syncServer) {
+    // Only rows of synced models are pushed, so only their parents need a single-column key.
     for (const model of models) {
+      if (!syncServer.isSyncedModel(model)) continue;
       const paths = resolveAuthorizationPaths(contract, syncServer.rootModel, model);
       assertNoParentDefaults(contract, model, resolveParentReferenceChecks(contract, getKeyField, model, paths));
     }
@@ -135,7 +141,8 @@ export function createSqlSyncAdapter<
     getKeyField: (model) => getKeyField(contract, model),
     toSyncPushPayload,
     applyPushEvent: async (db, event, model, check, scopeKey) => {
-      if (violatesWritePolicy(writePolicies, model, event)) {
+      // An unknown model fails as unknown, even when a write policy is left on it.
+      if (check.kind !== "unknown-model" && violatesWritePolicy(writePolicies, model, event)) {
         return { id: event.id, success: false, error: "WRITE_POLICY_VIOLATION", retryable: false };
       }
       return applyPushEventImpl(db, contract, getKeyField, event, model, check, scopeKey);

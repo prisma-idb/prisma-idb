@@ -51,6 +51,7 @@ import type {
 import { extractKeyFromRow, getKeyPath, getStoreName } from "@prisma-idb/client-idb/orm";
 import type { IdbKeyPath } from "@prisma-idb/client-idb/orm";
 import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
+import { isIgnoredModel } from "@prisma-idb/target-idb/runtime";
 import type { OutboxEvent, OutboxWriteEntry, VersionMetaRecord } from "../types";
 import { OUTBOX_STORE } from "./outbox-store";
 import { scanStore } from "./raw-store";
@@ -281,7 +282,7 @@ async function* trackOutboxWrite<Row>(
 export interface SyncInterceptorConfig {
   /** IDB contract — used to resolve store names and key paths. */
   readonly contract: IdbContract;
-  /** Models to intercept. `'*'` intercepts all models. */
+  /** Models to intercept. `'*'` intercepts all models. `@@ignore` models are never intercepted. */
   readonly trackedModels: ReadonlyArray<string> | "*";
   /**
    * Fired once per tracked IDB write call, after its outbox event(s) have
@@ -294,8 +295,12 @@ export interface SyncInterceptorConfig {
   readonly onOutboxWrite?: (entries: readonly OutboxWriteEntry[]) => void;
 }
 
-/** Matches the configured model names or store names against a mutation’s model. */
+/**
+ * Checks the tracking list by model or store name. Rows from `@@ignore`
+ * models stay local, including rows a cascade changes.
+ */
 function isTrackedModel(config: SyncInterceptorConfig, modelName: string): boolean {
+  if (isIgnoredModel(config.contract, modelName)) return false;
   const { trackedModels } = config;
   if (trackedModels === "*") return true;
   const storeName = getStoreName(config.contract, modelName);

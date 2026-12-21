@@ -62,8 +62,12 @@ const pullLogIdentitySchema = z.object({
 
 /**
  * Shared pull wire contract. Ordinary logs retain their record (null means
- * delete/revocation). A server-side key validation failure omits record and
- * is consumed as corruption, never as a local delete.
+ * delete/revocation). A log with a `validationError` marker omits record and
+ * is consumed without changing local rows:
+ *
+ * - `KEYPATH_VALIDATION_FAILURE`: the server could not decode the key. The
+ *   client counts it as corruption.
+ * - `UNKNOWN_MODEL`: the model doesn't sync, for example an `@@ignore` model.
  */
 export const logWithRecordSchema = z.union([
   pullLogIdentitySchema.extend({
@@ -71,11 +75,11 @@ export const logWithRecordSchema = z.union([
     validationError: z.never().optional(),
   }),
   pullLogIdentitySchema.extend({
-    validationError: z.literal("KEYPATH_VALIDATION_FAILURE"),
+    validationError: z.enum(["KEYPATH_VALIDATION_FAILURE", "UNKNOWN_MODEL"]),
     record: z.never().optional(),
   }),
 ]);
-/** A pulled record or an explicit key-validation failure from the server. */
+/** A pulled record, or a marker for a change the client consumes without applying. */
 export type LogWithRecordBody = z.infer<typeof logWithRecordSchema>;
 
 /**

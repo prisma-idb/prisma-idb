@@ -45,7 +45,7 @@ The implementation stays in `target-idb` next to `decodeJsonRecord`, and `sync-s
 
 ### Push validation
 
-`validatePush` validates keys first, then records, and only then resolves ownership paths. `PushValidationResult.check` can now be `{ kind: "validation-failure", error, issues }`, where `error` is `KEYPATH_VALIDATION_FAILURE` or `RECORD_VALIDATION_FAILURE`. Unknown or client-excluded models retain their existing unknown-model result.
+`validatePush` validates keys first, then records, and only then resolves ownership paths. `PushValidationResult.check` can now be `{ kind: "validation-failure", error, issues }`, where `error` is `KEYPATH_VALIDATION_FAILURE` or `RECORD_VALIDATION_FAILURE`. Unknown, client-excluded and `@@ignore` models retain their existing unknown-model result.
 
 Creates validate full input, allowing omitted nullable fields because the server ORM fills them with null. Updates validate supplied patch fields; absent fields remain unchanged. Deletes validate only the key. The standalone `validateRecord` default remains strict for complete synced records.
 
@@ -57,7 +57,7 @@ Its lower-level `applyPushEvent` also accepts and short-circuits validation-fail
 
 `applyPull` decodes each record and key, validates them and checks that the record's primary key matches the changelog key before opening the write transaction. Decode failures, invalid keys and invalid records skip the row without throwing. A null record still means an ownership revocation and applies as a delete; an explicit delete does not validate an unused record.
 
-The pull wire contract is defined once by `sync-extension-idb/schemas`'s `logWithRecordSchema`; both the client `LogWithRecord` and SQL adapter `SqlPullLog` derive from it. SQL key decode/validation failures retain the changelog id, model, operation and original wire key, but return `validationError: "KEYPATH_VALIDATION_FAILURE"` with **no `record` field**. The client counts this marker as validation-failed before decoding or opening a write transaction, including for delete operations. Ordinary record/null logs retain their existing wire shape and semantics. Deploy marker-aware clients before servers that emit these markers; older clients cannot safely interpret the new failure variant, especially for delete operations.
+The pull wire contract is defined once by `sync-extension-idb/schemas`'s `logWithRecordSchema`; both the client `LogWithRecord` and SQL adapter `SqlPullLog` derive from it. SQL key decode/validation failures retain the changelog id, model, operation and original wire key, but return `validationError: "KEYPATH_VALIDATION_FAILURE"` with **no `record` field**. The client counts this marker as validation-failed before decoding or opening a write transaction, including for delete operations. A change to a model the client doesn't sync, such as an `@@ignore` model, has the same shape with `validationError: "UNKNOWN_MODEL"`, so a client never applies it as a delete; the client skips it without counting a validation failure. Ordinary record/null logs retain their existing wire shape and semantics. Deploy marker-aware clients before servers that emit these markers; older clients cannot safely interpret the new failure variant, especially for delete operations.
 
 `ApplyPullResult` and the worker's `pullcompleted` event expose `validationFailed`, a subset of the total `skipped` count. Callers can distinguish corrupt server data from stale rows, pending local changes and transaction failures without losing the aggregate count.
 

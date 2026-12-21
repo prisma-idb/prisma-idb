@@ -50,6 +50,7 @@
  * unauthorized record has to stop existing locally, not just stop updating.
  */
 
+import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import { getStoreName, getKeyPath, extractKeyFromRow } from "@prisma-idb/client-idb/orm";
@@ -97,10 +98,17 @@ export async function applyPull<TContract extends IdbContract>(
     //
     // A model the client contract doesn't have, such as one a migration removed,
     // can never be applied, so its log is consumed like an already-applied one.
-    // Leaving the cursor behind it would request the same page forever.
-    const outcome = rawOrm[getStoreName(contract, log.model)]
-      ? await applyLog(syncClient, contract, log)
-      : "unknown-model";
+    // Leaving the cursor behind it would request the same page forever. The
+    // same holds for a model the server marks as not syncing, such as an
+    // `@@ignore` model, even when this client's contract still has an accessor.
+    // The model is looked up first, so a name that matches another model's
+    // store name isn't read as that model.
+    const outcome =
+      log.validationError !== "UNKNOWN_MODEL" &&
+      Object.hasOwn(domainModelsAtDefaultNamespace(contract.domain), log.model) &&
+      Object.hasOwn(rawOrm, getStoreName(contract, log.model))
+        ? await applyLog(syncClient, contract, log)
+        : "unknown-model";
 
     if (outcome === "halt") {
       skipped++;

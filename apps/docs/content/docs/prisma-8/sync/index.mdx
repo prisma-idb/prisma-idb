@@ -176,7 +176,7 @@ export const syncHandlers = createSqlSync({
 });
 ```
 
-`createSqlSync` throws at startup if a synced model has no relation path to `User`, or the relations form a cycle.
+`createSqlSync` throws at startup if a synced model has no relation path to `User`, if its only path runs through an `@@ignore` model, or if the relations form a cycle.
 
 </Step>
 <Step>
@@ -210,7 +210,7 @@ export async function GET(req: Request) {
 }
 ```
 
-`pull` returns `{ logs, hasMore }`: up to 50 changes after the cursor, in changelog-id order, and whether more follow. The worker keeps pulling while `hasMore` is true. A `record` of `null` tells the client to delete its copy: the record was deleted, or no longer belongs to this user. If key decoding throws `KEYPATH_VALIDATION_FAILURE`, the response includes a `validationError` marker; the client skips that entry without deleting a local record. A root-model ownership rejection can return `record: null` before decoding. See [Pull validation](/docs/prisma-8/sync/server#pull-validation) for details.
+`pull` returns `{ logs, hasMore }`: up to 50 changes after the cursor, in changelog-id order, and whether more follow. The worker keeps pulling while `hasMore` is true. A `record` of `null` tells the client to delete its copy: the record was deleted, or no longer belongs to this user. If key decoding throws `KEYPATH_VALIDATION_FAILURE`, the response includes a `validationError` marker; the client skips that entry without deleting a local record. A change to a model that doesn't sync, such as an `@@ignore` model, carries `validationError: "UNKNOWN_MODEL"` instead. The client skips it too, without counting a validation failure. A root-model ownership rejection can return `record: null` before decoding. See [Pull validation](/docs/prisma-8/sync/server#pull-validation) for details.
 
 </Step>
 </Steps>

@@ -18,7 +18,7 @@ All three functions come from `@prisma-idb/sync-extension-idb/client`.
 | `createAutoMigratingSyncIdbClient(options)` | You manage the client's lifetime yourself. Migrates, then returns a sync client.                                                                                      |
 | `createSyncIdbClient({ contract, dbName })` | The database is already migrated.                                                                                                                                     |
 
-The options are the same as `createAutoMigratingIdbClient`'s, plus `trackedModels`: an array of model names to record for sync, or `"*"` for every model, the default. Writes to other models stay local. Tracked models must use keys that are unique across devices, such as `uuid()` or `cuid()`. Sync rejects tracked stores with `autoincrement()` keys. Include `idbSyncExtension` from `@prisma-idb/sync-extension-idb/control` in `extensions`, so the database gets the sync stores, `_idb_sync_outbox` and `_idb_sync_version_meta`.
+The options are the same as `createAutoMigratingIdbClient`'s, plus `trackedModels`: an array of model names to record for sync, or `"*"` for every model except `@@ignore` ones, the default. Rows from `@@ignore` models are never recorded, even when listed. Writes to other models stay local. Tracked models must use keys that are unique across devices, such as `uuid()` or `cuid()`. Sync rejects tracked stores with `autoincrement()` keys. Include `idbSyncExtension` from `@prisma-idb/sync-extension-idb/control` in `extensions`, so the database gets the sync stores, `_idb_sync_outbox` and `_idb_sync_version_meta`.
 
 Middleware passed in `middleware` also sees the sync client's own statements inside transactions: the outbox and version metadata writes that go with each tracked write, the worker's bookkeeping of push results, and the writes a pull applies. Atomic statements have a single `plan.storeName`; filter on it if a middleware should only see your models. A plain tracked `create()` on a model without relations, though, reaches the middleware as one `batch` plan, which has `storeNames` and `ops` and no `storeName`. When a middleware should see every write to a model, check `plan.storeNames` too.
 
@@ -105,6 +105,8 @@ When the server rejects an event for good (`retryable: false`), the worker repla
 The rejected event stays in the outbox with `retryable: false` and its full payload, so the user's write is not lost. Do not delete it.
 
 If the result has no usable `record` (an older server, or a record that fails the client contract), the local write stays until a pull overwrites it. The `pushcompleted` event counts these in `unreconciled`.
+
+A rejected event for an `@@ignore` model, queued before the model became ignored, is also left unreconciled. A pull never changes that model's rows, so the local write stays.
 
 Avoid user-chosen natural-key unique constraints on models that clients create offline. Two devices can create the same value, and the server keeps only the first one. Use a surrogate `id` as the primary key. See [ADR 022](https://github.com/prisma-idb/prisma-idb/blob/main/packages/prisma-orm/docs/adrs/ADR%20022%20-%20Rejected%20Pushes%20Reconcile%20to%20the%20Server%20Row.md).
 

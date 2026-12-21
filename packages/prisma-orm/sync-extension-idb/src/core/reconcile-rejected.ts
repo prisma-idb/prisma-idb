@@ -17,6 +17,7 @@
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import { getKeyPath, getStoreName, extractKeyFromRow } from "@prisma-idb/client-idb/orm";
+import { isIgnoredModel } from "@prisma-idb/target-idb/runtime";
 import { decodePullLog } from "./apply-pull";
 import { deleteRecord, getRecord, putRecord } from "./raw-store";
 import { VERSION_META_STORE, versionMetaMatches, nativeVersionMetaKey, resolveVersionMeta } from "./version-meta";
@@ -36,11 +37,17 @@ export interface Reconciliation {
 
 /**
  * Decodes and validates a rejected event's `record`, before any transaction
- * opens. Returns `null` if there is nothing safe to write: the server sent no
- * `record` (an old server, or it could not read the key), the event's key is
- * unknown (`versionMetaId` is `null`), or the `record` fails the client
- * contract or is not the row the event was about. The caller then leaves the
- * row for the next pull.
+ * opens. Returns `null` if there is nothing safe to write:
+ *
+ * - The server sent no `record` (an old server, or it could not read the key).
+ * - The event's key is unknown (`versionMetaId` is `null`).
+ * - The event is for an `@@ignore` model. Its rows never sync, so the server's
+ *   answer says nothing about the local row. Such an event was queued before
+ *   the model became ignored.
+ * - The `record` fails the client contract or is not the row the event was about.
+ *
+ * The caller then leaves the local row as it is. A later pull can overwrite
+ * it, except for an `@@ignore` model, whose rows a pull never changes.
  */
 export function planReconciliation<TContract extends IdbContract>(
   contract: TContract,
@@ -49,7 +56,7 @@ export function planReconciliation<TContract extends IdbContract>(
 ): Reconciliation | null {
   const { record } = result;
   const { versionMetaId } = event;
-  if (record === undefined || versionMetaId === null) return null;
+  if (record === undefined || versionMetaId === null || isIgnoredModel(contract, event.entityType)) return null;
   try {
     const storeName = getStoreName(contract, event.entityType);
     if (record === null)

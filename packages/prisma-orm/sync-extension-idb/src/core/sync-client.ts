@@ -66,7 +66,8 @@ export interface SyncIdbClientOptions<TContract extends IdbContract> {
    * Models to write outbox events for.
    *
    * Pass an array of model names to scope tracking to specific models.
-   * Defaults to `'*'` (all models).
+   * Defaults to `'*'` (all models). Writes to `@@ignore` models never get
+   * events, even when this array lists them.
    */
   readonly trackedModels?: ReadonlyArray<string> | "*";
   /** Middleware for the client's runtime, as `createIdbClient` takes it. */

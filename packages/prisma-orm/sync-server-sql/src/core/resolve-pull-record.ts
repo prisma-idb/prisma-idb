@@ -7,6 +7,8 @@ import { assertParentJoinsTargetKeys, checkAuthorization, plainRowReader } from 
  * Authorizes a pulled changelog row, then returns the record's *current*
  * state projected to client-contract fields if allowed. Returns `null` for
  * unauthorized or deleted records; `applyPull` treats it as a local delete.
+ * It also returns `null` for an unknown model. `pull` sends that change with
+ * an `UNKNOWN_MODEL` marker instead, so the client keeps its row.
  *
  * A `"scoped"` check already fetches the row (`startRow`) to walk its
  * ownership path — that row is reused as the result instead of re-querying,

@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createSqlSyncAdapter } from "../src/core/create-adapter";
 import { ormRootFor } from "../src/core/orm-root";
 import { isDeterministicWriteFailure, sqlState } from "../src/core/sqlstate";
-import { seed, testContract, testDb, testSyncServer } from "./helpers";
+import { createSyncServer } from "@prisma-idb/sync-server";
+import { sqlGetKeyField } from "../src/core/get-key-field";
+import { seed, testClientContract, testContract, testDb, testSyncServer } from "./helpers";
 
 const adapter = createSqlSyncAdapter({
   contract: testContract,
@@ -156,5 +158,52 @@ describe("a push the database rejects for good", () => {
     } finally {
       errorLog.mockRestore();
     }
+  });
+
+  it("rejects an event for a model that doesn't sync without trying to read its key", async () => {
+    const contract = structuredClone(testContract);
+    const tables = (
+      contract.storage as unknown as {
+        namespaces: { public: { entries: { table: Record<string, { primaryKey: { columns: string[] } }> } } };
+      }
+    ).namespaces.public.entries.table;
+    // A compound key, which the server can't resolve, on a server-only model.
+    tables["ProfileTask"]!.primaryKey.columns.push("profileId");
+    const syncServer = createSyncServer({
+      contract,
+      clientContract: testClientContract,
+      rootModel: "User",
+      getKeyField: sqlGetKeyField,
+    });
+    const compoundAdapter = createSqlSyncAdapter({ contract, syncServer, contractCheck: "off" });
+    const db = await testDb();
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const outcome = await compoundAdapter.applyPush(db, {
+        scopeKey: "u1",
+        events: [{ id: "e1", entityType: "ProfileTask", operation: "create", payload: { id: "t1", profileId: "p1" } }],
+      });
+
+      expect(outcome).toEqual({
+        ok: true,
+        results: [{ id: "e1", success: false, error: "Unknown model", retryable: false }],
+      });
+      expect(errorLog).not.toHaveBeenCalled();
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
+
+  it("rejects an event for a model that doesn't sync as unknown before reading its payload", async () => {
+    const db = await testDb();
+    const outcome = await adapter.applyPush(db, {
+      scopeKey: "u1",
+      events: [{ id: "e1", entityType: "ProfileTask", operation: "create", payload: "not a record" }],
+    });
+
+    expect(outcome).toEqual({
+      ok: true,
+      results: [{ id: "e1", success: false, error: "Unknown model", retryable: false }],
+    });
   });
 });

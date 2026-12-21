@@ -59,6 +59,35 @@ describe("client field projection", () => {
     expect(await ormRootFor(db, "PrivateNote").first({ id: "n1" })).toEqual(serverRow);
   });
 
+  it("marks a pulled change to a model the client doesn't sync, instead of sending a delete", async () => {
+    const db = await testDb();
+    await seed(db, {
+      Changelog: [
+        {
+          id: "019a0000-0000-7000-8000-000000000002",
+          outboxEventId: "board-change",
+          scopeKey: "u1",
+          model: "Board",
+          keyPath: "b1",
+          operation: "update",
+        },
+      ],
+    });
+    expect(await adapter.pull(db, { scopeKey: "u1" })).toEqual({
+      ok: true,
+      hasMore: false,
+      logs: [
+        {
+          changelogId: "019a0000-0000-7000-8000-000000000002",
+          model: "Board",
+          operation: "update",
+          keyPath: "b1",
+          validationError: "UNKNOWN_MODEL",
+        },
+      ],
+    });
+  });
+
   it("projects a rejected push's current record", async () => {
     const db = await seedNote();
     expect(

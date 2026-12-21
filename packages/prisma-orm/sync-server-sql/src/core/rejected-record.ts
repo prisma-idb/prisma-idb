@@ -27,6 +27,8 @@ async function readCurrentRecord(
   scopeKey: string,
   event: SqlPushWireEvent
 ): Promise<Record<string, unknown> | null | undefined> {
+  // Only a synced model has a key the server resolved at startup. An `@@ignore` model may have none.
+  if (!syncServer.isSyncedModel(event.entityType)) return undefined;
   const keyField = getKeyField(contract, event.entityType);
   const key = wireKeyOf(event, keyField);
   if (key === undefined) return undefined;

@@ -90,14 +90,17 @@ export async function applyPush(
     seen.add(event.id);
   }
 
-  // Preflight the entire batch before any event opens a transaction.
+  // Preflight the entire batch before any event opens a transaction. An event
+  // for a model that doesn't sync fails on its own as unknown below, so a
+  // policy left on that model can't reject the whole batch.
   for (const event of events) {
+    if (!syncServer.isSyncedModel(event.entityType)) continue;
     if (violatesWritePolicy(writePolicies, event.entityType, event)) {
       return { ok: false, reason: "write-policy-violation", eventId: event.id };
     }
   }
 
-  const { pushEvents, resolved } = decodeWireEvents(contract, getKeyField, events);
+  const { pushEvents, resolved } = decodeWireEvents(syncServer, contract, getKeyField, events);
 
   const checksById = new Map(
     syncServer.validatePush(pushEvents, { scopeKey }).map((validation) => [validation.eventId, validation])
@@ -121,8 +124,13 @@ export async function applyPush(
  * Decodes each wire event into the `SyncPushEvent` shape `validatePush` takes.
  * An event that cannot be decoded gets its non-retryable failure result in
  * `resolved` instead, so one bad event never fails the batch.
+ *
+ * An event for a model that doesn't sync fails as unknown before decoding, as
+ * `validatePush` would report it. Its payload follows no contract the server
+ * checks, so a decode error would only hide that reason.
  */
 function decodeWireEvents(
+  syncServer: SyncServer,
   contract: SyncServerContract,
   getKeyField: GetKeyField,
   events: readonly SqlPushWireEvent[]
@@ -130,6 +138,10 @@ function decodeWireEvents(
   const pushEvents: SyncPushEvent[] = [];
   const resolved = new Map<string, SqlPushResult>();
   for (const event of events) {
+    if (!syncServer.isSyncedModel(event.entityType)) {
+      resolved.set(event.id, { id: event.id, success: false, error: "Unknown model", retryable: false });
+      continue;
+    }
     try {
       pushEvents.push(decodeWireEvent(contract, getKeyField, event.entityType, event));
     } catch (err) {

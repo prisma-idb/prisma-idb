@@ -484,6 +484,59 @@ describe("applyPull", () => {
     });
   });
 
+  it("skips a model name that matches an inherited object property, such as toString", async () => {
+    const { client } = await createTestSyncClient();
+
+    const result = await applyPull(client, [
+      log({ changelogId: "c1", operation: "delete", model: "toString", record: null }),
+    ]);
+
+    expect(result).toEqual({
+      changes: [],
+      applied: 0,
+      skipped: 1,
+      validationFailed: 0,
+      halted: false,
+      lastChangelogId: "c1",
+    });
+  });
+
+  it("skips a model name that matches another model's store name", async () => {
+    const { client } = await createTestSyncClient();
+
+    const result = await applyPull(client, [
+      log({ changelogId: "c1", operation: "delete", model: "users", keyPath: "u1", record: null }),
+    ]);
+
+    expect(result).toEqual({
+      changes: [],
+      applied: 0,
+      skipped: 1,
+      validationFailed: 0,
+      halted: false,
+      lastChangelogId: "c1",
+    });
+  });
+
+  it("keeps the local row when the server marks a model as not syncing, even for a delete", async () => {
+    const { client } = await createTestSyncClient();
+    await applyPull(client, [log({ changelogId: "c1", operation: "create" })]);
+
+    const result = await applyPull(client, [
+      { changelogId: "c2", model: "User", operation: "delete", keyPath: "u1", validationError: "UNKNOWN_MODEL" },
+    ]);
+
+    expect(result).toEqual({
+      changes: [],
+      applied: 0,
+      skipped: 1,
+      validationFailed: 0,
+      halted: false,
+      lastChangelogId: "c2",
+    });
+    expect(await scanAll(client, "users")).toEqual([{ id: "u1", name: "Alice" }]);
+  });
+
   it("treats a create/update log with a null record as a no-op when nothing is materialized locally yet", async () => {
     const { client } = await createTestSyncClient();
 

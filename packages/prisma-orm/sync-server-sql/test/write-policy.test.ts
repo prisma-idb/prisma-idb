@@ -18,6 +18,17 @@ async function push(writePolicies: ModelWritePolicies, events: readonly SqlPushW
 }
 
 describe("per-model write policies", () => {
+  it("leaves an event for a model that doesn't sync to fail as unknown, not as a policy violation", async () => {
+    const outcome = await push({ ProfileTask: { operations: [], writableFields: [] } }, [
+      { id: "e1", entityType: "ProfileTask", operation: "create", payload: { id: "t1" } },
+    ]);
+
+    expect(outcome).toEqual({
+      ok: true,
+      results: [{ id: "e1", success: false, error: "Unknown model", retryable: false }],
+    });
+  });
+
   it("rejects a policy for a model absent from the contract", () => {
     expect(() =>
       createSqlSyncAdapter({
@@ -229,5 +240,16 @@ describe("per-model write policies", () => {
     expect(result).toEqual({ id: "denied", success: false, error: "WRITE_POLICY_VIOLATION", retryable: false });
     expect(await db.orm.public.User.where({ id: "u1" }).first()).toMatchObject({ name: "Ann" });
     expect(await db.orm.public.Changelog.all().toArray()).toEqual([]);
+  });
+
+  it("rejects an unknown model through the single-event API as unknown, not as a policy violation", async () => {
+    const result = await adapter({ ProfileTask: { operations: [], writableFields: [] } }).applyPushEvent(
+      await testDb(),
+      { id: "e1", operation: "create", payload: { id: "t1" } },
+      "ProfileTask",
+      { kind: "unknown-model" },
+      "u1"
+    );
+    expect(result).toEqual({ id: "e1", success: false, error: "Unknown model", retryable: false });
   });
 });

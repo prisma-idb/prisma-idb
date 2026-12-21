@@ -14,10 +14,13 @@ describe("pull wire schema", () => {
     expect(logWithRecordSchema.parse(JSON.parse(JSON.stringify(log)))).toEqual(log);
   });
 
-  it("retains the server failure marker across JSON and schema parsing", () => {
-    const log = { ...identity, validationError: "KEYPATH_VALIDATION_FAILURE" };
-    expect(logWithRecordSchema.parse(JSON.parse(JSON.stringify(log)))).toEqual(log);
-  });
+  it.each(["KEYPATH_VALIDATION_FAILURE", "UNKNOWN_MODEL"])(
+    "retains the server marker %s across JSON and schema parsing",
+    (validationError) => {
+      const log = { ...identity, validationError };
+      expect(logWithRecordSchema.parse(JSON.parse(JSON.stringify(log)))).toEqual(log);
+    }
+  );
 
   it.each([null, { id: "invalid-bigint" }])("rejects a failure marker carrying a record: %s", (record) => {
     expect(

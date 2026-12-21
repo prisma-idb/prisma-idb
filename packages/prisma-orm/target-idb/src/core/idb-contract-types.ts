@@ -181,8 +181,8 @@ export type IdbModelStorage = {
   readonly foreignKeys?: readonly IdbForeignKeyStorage[];
   readonly fieldDefaults?: Record<string, string | number | boolean>;
   /**
-   * `true` for a PSL `@@ignore` model. Its store, records, foreign keys and
-   * referential actions stay, but the client has no accessor for it.
+   * `true` for a model hidden from the client. Its store, rows and referential
+   * actions stay in IndexedDB, and its rows stay local.
    */
   readonly ignored?: true;
   /**

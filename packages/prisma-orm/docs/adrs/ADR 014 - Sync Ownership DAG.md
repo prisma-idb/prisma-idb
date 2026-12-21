@@ -66,9 +66,11 @@ Both functions return descriptions, not results. The app runs them against its o
 
 ### The graph is built from the contract at startup
 
-There is no generated file. `buildOwnershipDag` walks every model's relations once, when `createSyncServer` runs. It checks two things, and throws if either fails:
+There is no generated file. `buildOwnershipDag` walks every model's relations once, when `createSyncServer` runs. It runs these checks, and throws if any fails:
 
-- **Every synced model can reach the root.** Every model in `clientContract` must have a path of owning relations to `rootModel`. Server-only models can appear partway along a path, but don't need their own path to the root. For example, the kanban example's `AuditLog` has no relations and is marked `@@idb.exclude`, so it is fine. A synced model with no path is almost always a missing `@@idb.exclude`, so it fails at startup rather than on its first push.
+- **The root syncs.** `rootModel` is in both contracts and isn't `@@ignore`.
+- **Every synced model can reach the root.** Every model in `clientContract` that isn't `@@ignore` must have a path of owning relations to `rootModel`. Server-only models can appear partway along a path, but don't need their own path to the root. For example, the kanban example's `AuditLog` has no relations and is marked `@@idb.exclude`, so it is fine. A synced model with no path is almost always a missing `@@idb.exclude`, so it fails at startup rather than on its first push.
+- **No synced model depends on ignored rows.** A synced model whose only path to the root runs through an `@@ignore` model fails. The browser never pushes ignored rows, so the server has no parent row to authorize the push against.
 - **The graph has no cycles.**
 
 A broken graph is a configuration error, so it fails when the server starts, not on a request.
@@ -80,7 +82,7 @@ A matching path through one tenant parent cannot authorize another tenant parent
 
 For each outbox event, the server and adapter follow this sequence:
 
-1. Reject models outside `clientContract` as `unknown-model`.
+1. Reject models outside `clientContract`, and `@@ignore` models, as `unknown-model`.
 2. Validate the payload against the client contract, as described in [ADR 015](ADR%20015%20-%20Contract-Derived%20Validation.md).
 3. Find every path from the event's model to the root.
 4. For updates and deletes, authorize the stored row through any path to the caller's scope.

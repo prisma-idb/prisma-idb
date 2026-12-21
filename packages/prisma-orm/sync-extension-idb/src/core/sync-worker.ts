@@ -137,7 +137,8 @@ export interface PushCompletedEvent {
   /**
    * Events the server rejected for good whose local write could not be
    * replaced by the server's row, because the push result carried no usable
-   * `record`. The local write stays until a pull overwrites it.
+   * `record` or the event is for an `@@ignore` model. The local write stays
+   * until a pull overwrites it, which never happens for an `@@ignore` model.
    */
   unreconciled: number;
   /**
