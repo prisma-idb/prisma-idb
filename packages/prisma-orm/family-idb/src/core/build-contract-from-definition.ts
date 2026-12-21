@@ -88,10 +88,18 @@ function buildFields(fields: readonly IdbFieldNode[]): Record<string, ContractFi
  * metadata, so they go to `storage.foreignKeys` and not to the domain relation.
  * `foreignKeys` keeps the declaration order of the `"N:1"` relations, which
  * decides the order their actions run in.
+ *
+ * A relation the client hides is named in `ignoredRelations`: it has its own
+ * flag, or one of its two models is ignored. It stays in the domain so its
+ * foreign key and referential actions are still enforced.
  */
-function buildRelations(model: IdbModelNode): {
+function buildRelations(
+  model: IdbModelNode,
+  ignoredModels: ReadonlySet<string>
+): {
   relations: BuiltModel["relations"];
   foreignKeys: IdbForeignKeyStorage[];
+  ignoredRelations: string[];
 } {
   const relations: BuiltModel["relations"] = Object.fromEntries(
     model.relations.map((node) => [
@@ -111,7 +119,10 @@ function buildRelations(model: IdbModelNode): {
       ...(node.onDelete !== undefined ? { onDelete: node.onDelete } : {}),
       ...(node.onUpdate !== undefined ? { onUpdate: node.onUpdate } : {}),
     }));
-  return { relations, foreignKeys };
+  const ignoredRelations = model.relations
+    .filter((node) => node.ignored === true || model.ignored === true || ignoredModels.has(node.to))
+    .map((node) => node.name);
+  return { relations, foreignKeys, ignoredRelations };
 }
 
 /** Collect the literal defaults that back the `setDefault` referential action. */
@@ -132,8 +143,8 @@ function storedLiteral<T>(field: IdbFieldNode, value: T): T | string {
 }
 
 /** Build a model's domain entry from its node. */
-function buildModel(model: IdbModelNode): BuiltModel {
-  const { relations, foreignKeys } = buildRelations(model);
+function buildModel(model: IdbModelNode, ignoredModels: ReadonlySet<string>): BuiltModel {
+  const { relations, foreignKeys, ignoredRelations } = buildRelations(model, ignoredModels);
   const fieldDefaults = buildFieldDefaults(model.fields);
   return {
     fields: buildFields(model.fields),
@@ -143,6 +154,8 @@ function buildModel(model: IdbModelNode): BuiltModel {
       keyPath: model.key,
       ...(foreignKeys.length > 0 ? { foreignKeys } : {}),
       ...(Object.keys(fieldDefaults).length > 0 ? { fieldDefaults } : {}),
+      ...(model.ignored === true ? { ignored: true as const } : {}),
+      ...(ignoredRelations.length > 0 ? { ignoredRelations } : {}),
     },
   };
 }
@@ -226,13 +239,18 @@ function buildExecutionDefaults(models: readonly IdbModelNode[]): ExecutionMutat
 export function buildIdbContractFromDefinition(definition: IdbContractDefinition): Contract<IdbStorage> {
   const ns = UNBOUND_DOMAIN_NAMESPACE_ID;
   const enums = buildEnums(definition.enums);
-  const builtModels = definition.models.map((model) => [model, buildModel(model)] as const);
+  const ignoredModels = new Set(definition.models.filter((model) => model.ignored === true).map((m) => m.modelName));
+  const builtModels = definition.models.map((model) => [model, buildModel(model, ignoredModels)] as const);
 
   const stores: Record<string, IdbStoreDefinition> = Object.fromEntries(
     builtModels.map(([model, built]) => [model.storeName, buildStore(model, built, enums)])
   );
+  // An ignored model has no root, so the client has no accessor for it, as an
+  // upstream `@@ignore` model has none.
   const roots: Record<string, CrossReference> = Object.fromEntries(
-    builtModels.map(([model]) => [model.storeName, crossRef(model.modelName)])
+    builtModels
+      .filter(([model]) => model.ignored !== true)
+      .map(([model]) => [model.storeName, crossRef(model.modelName)])
   );
   const domainModels: Record<string, BuiltModel> = Object.fromEntries(
     builtModels.map(([model, built]) => [model.modelName, built])
