@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { idbCodecLookup } from "@prisma-idb/target-idb/runtime";
 import { expectTypechecks } from "./_typecheck";
 import { idbEmission } from "../src/core/emission";
+import { createRawIdbContract } from "./_raw-contract";
 import { validateContract } from "../src/core/validate";
 import { defineContract } from "../src/core/contract-builder";
 import idbFamilyPack from "../src/exports/pack";
@@ -368,5 +369,33 @@ describe("validateContract", () => {
       profileHash: "sha256:test",
     };
     expect(() => validateContract(raw)).toThrowError(/storeName/);
+  });
+});
+
+it("emits no keyPath for a store without one, or for its ignored model", () => {
+  const contract = createRawIdbContract(
+    { trail: { autoIncrement: true, indexes: {} } },
+    {
+      Trail: {
+        fields: { note: { nullable: false, type: { kind: "scalar", codecId: "idb/string@1" } } },
+        relations: {},
+        storage: { storeName: "trail", ignored: true },
+      },
+    }
+  );
+  const model = contract.domain.namespaces["__unbound__"]!.models["Trail"]!;
+  expect(idbEmission.generateModelStorageType("Trail", model)).toBe(
+    '{ readonly storeName: "trail"; readonly ignored: true }'
+  );
+  const storage = idbEmission.generateStorageType(contract, "string");
+  expect(storage).toContain("readonly trail: { readonly autoIncrement: true");
+  expectTypechecks({
+    "keyless-raw-store.ts": `
+ import type { IdbStoreDefinition } from "@prisma-idb/target-idb/pack";
+ export type Storage = ${storage};
+ type ExpectTrue<T extends true> = T;
+ type NoKeyPath = ExpectTrue<"keyPath" extends keyof Storage["stores"]["trail"] ? false : true>;
+ const store: IdbStoreDefinition = {} as Storage["stores"]["trail"];
+ `,
   });
 });

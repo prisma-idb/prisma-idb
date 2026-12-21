@@ -63,8 +63,11 @@ async function writePackage(opts: {
 }
 
 /** Writes the head snapshot for `stores` and returns its storage hash, which the head migration must target. */
-async function writeSnapshot(stores: Parameters<typeof createRawIdbContract>[0]): Promise<string> {
-  const contract = createRawIdbContract(stores);
+async function writeSnapshot(
+  stores: Parameters<typeof createRawIdbContract>[0],
+  models?: Parameters<typeof createRawIdbContract>[1]
+): Promise<string> {
+  const contract = createRawIdbContract(stores, models);
   const hash = contract.storage.storageHash;
   await writeSnapshotFile(hash, contract);
   return hash;
@@ -332,6 +335,42 @@ describe("runPreflight", () => {
 
     expect(await runPreflight({ migrationsDir: join(cwd, "migrations"), err: (line) => errors.push(line) })).toBe(1);
     expect(errors.join("")).toContain(message);
+  });
+
+  // Validation accepts a store without a key path only for an ignored model.
+  const ignoredTrail = {
+    Trail: {
+      fields: { note: { nullable: false, type: { kind: "scalar", codecId: "idb/string@1" } } },
+      relations: {},
+      storage: { storeName: "trail", ignored: true },
+    },
+  };
+
+  it("passes a store that keeps generated keys out of line", async () => {
+    const head = await writeSnapshot({ trail: { autoIncrement: true } }, ignoredTrail);
+    const createTrail = { ...createUsers, id: "object-store.trail.create", storeName: "trail" };
+    await writePackage({
+      dirName: "0001_baseline",
+      from: null,
+      to: head,
+      ops: [createMarker, { ...createTrail, def: { autoIncrement: true } }],
+    });
+    expect(await runPreflight({ migrationsDir: join(cwd, "migrations") })).toBe(0);
+  });
+
+  it("fails when a store that should keep keys out of line has a key path", async () => {
+    const head = await writeSnapshot({ trail: { autoIncrement: true } }, ignoredTrail);
+    const createTrail = { ...createUsers, id: "object-store.trail.create", storeName: "trail" };
+    await writePackage({
+      dirName: "0001_baseline",
+      from: null,
+      to: head,
+      ops: [createMarker, { ...createTrail, def: { keyPath: "id", autoIncrement: true } }],
+    });
+    const errors: string[] = [];
+
+    expect(await runPreflight({ migrationsDir: join(cwd, "migrations"), err: (line) => errors.push(line) })).toBe(1);
+    expect(errors.join("")).toContain('keyPath mismatch: expected null, got "id"');
   });
 
   it("rejects extra stores and indexes but excludes the runtime marker", async () => {

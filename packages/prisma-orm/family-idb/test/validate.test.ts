@@ -70,3 +70,42 @@ it("accepts a raw contract with a well-formed store key", () => {
   const contract = createRawIdbContract({ items: { keyPath: "id" } });
   expect(validateContract(contract)).toBe(contract);
 });
+
+describe("a store without a key path", () => {
+  const note = { nullable: false, type: { kind: "scalar", codecId: "idb/string@1" } };
+  const keyless = (store: { autoIncrement?: boolean }, storage: Record<string, unknown>) =>
+    createRawIdbContract(
+      { trail: store },
+      { Trail: { fields: { note }, relations: {}, storage: { storeName: "trail", ...storage } } }
+    );
+
+  it("is accepted for an ignored model when the store generates its keys", () => {
+    const contract = keyless({ autoIncrement: true }, { ignored: true });
+    expect(validateContract(contract)).toBe(contract);
+  });
+
+  it("is refused when the store doesn't generate its keys", () => {
+    expect(() => validateContract(keyless({}, { ignored: true }))).toThrow(
+      'Store "trail" is missing a required keyPath (a non-empty field name, or a non-empty array of distinct field names for a compound key). Only a store with autoIncrement: true may omit it.'
+    );
+  });
+
+  it("is refused for a model that isn't ignored", () => {
+    expect(() => validateContract(keyless({ autoIncrement: true }, {}))).toThrow(
+      'Model "Trail" has no storage.keyPath. Only an ignored model may omit it.'
+    );
+  });
+
+  it("is refused when no model uses the store", () => {
+    const contract = createRawIdbContract({ trail: { autoIncrement: true } });
+    expect(() => validateContract(contract)).toThrow(
+      'Store "trail" has no keyPath, but no model uses it. Only an ignored model\'s store may omit it.'
+    );
+  });
+
+  it("is refused when the model and its store disagree on having a key path", () => {
+    expect(() => validateContract(keyless({ autoIncrement: true }, { ignored: true, keyPath: "note" }))).toThrow(
+      'Model "Trail" and its store "trail" disagree on whether the store has a keyPath.'
+    );
+  });
+});

@@ -41,6 +41,9 @@ export function hasDecimalPrimaryKey(contract: IdbContract, modelName: string): 
 /** Compare scalar or compound primary keys using Decimal codecs and native IDB equality elsewhere. */
 export function decimalKeysEqual(contract: IdbContract, modelName: string, left: unknown, right: unknown): boolean {
   const catalog = buildCatalog(contract, getStoreName(contract, modelName), modelName);
+  // A store without a key path keeps generated keys, which no field declares.
+  if (catalog.primaryKey.keyPath === undefined)
+    return isValidIdbKey(left) && isValidIdbKey(right) && keyEquals(left, right);
   const leftParts = typeof catalog.primaryKey.keyPath === "string" ? [left] : left;
   const rightParts = typeof catalog.primaryKey.keyPath === "string" ? [right] : right;
   if (
@@ -253,8 +256,15 @@ async function executeDecimalWrite(
     return scope.execute({ ...plan, key: row ? extractKeyFromRow(row, catalog.primaryKey.keyPath) : plan.key });
   }
   if (plan.kind !== "add" && plan.kind !== "put" && plan.kind !== "update") return scope.execute(plan);
-  const key = plan.kind === "update" ? plan.key : extractKeyFromRow(plan.record, catalog.primaryKey.keyPath);
-  const previous = plan.kind === "add" ? undefined : await resolveDecimalKey(scope, contract, modelName, key, snapshot);
+  // A store without a key path keeps the key out of the record: `put` names it, and `add` generates it.
+  const key =
+    plan.kind === "update" || catalog.primaryKey.keyPath === undefined
+      ? plan.key
+      : extractKeyFromRow(plan.record, catalog.primaryKey.keyPath);
+  const previous =
+    plan.kind === "add" || key === undefined
+      ? undefined
+      : await resolveDecimalKey(scope, contract, modelName, key, snapshot);
   const previousKey = previous && extractKeyFromRow(previous, catalog.primaryKey.keyPath);
   const record = preserveDecimalKeySpelling(
     contract,

@@ -212,6 +212,18 @@ describe("diffIdbSchema", () => {
     expect(() => diffIdbSchema(from, to)).toThrow(/keyPath/);
   });
 
+  it("names a missing key path when a store gains or loses one", () => {
+    const keyless: IdbSchemaDiffInput = { stores: { trail: { autoIncrement: true } } };
+    const keyed: IdbSchemaDiffInput = { stores: { trail: { keyPath: "id", autoIncrement: true } } };
+    expect(() => diffIdbSchema(keyless, keyed)).toThrow(
+      'Store "trail" keyPath changed from none (generated out-of-line keys) to "id".'
+    );
+    expect(() => diffIdbSchema(keyed, keyless)).toThrow(
+      'Store "trail" keyPath changed from "id" to none (generated out-of-line keys).'
+    );
+    expect(diffIdbSchema(keyless, keyless)).toEqual([]);
+  });
+
   it("throws when autoIncrement toggles on an existing store", () => {
     const from: IdbSchemaDiffInput = { stores: { users: { keyPath: "id", autoIncrement: false } } };
     const to: IdbSchemaDiffInput = { stores: { users: { keyPath: "id", autoIncrement: true } } };
@@ -350,6 +362,52 @@ describe("IdbMigrationPlanner", () => {
       spaceId: "app",
     });
     expect(result.kind).toBe("failure");
+  });
+
+  it("plan(): reports a storeKeyChange conflict when a store gains a key path", () => {
+    const from = { storage: { storageHash: "old", stores: { trail: { autoIncrement: true } } } };
+    const to = { storage: { storageHash: "new", stores: { trail: { keyPath: "id", autoIncrement: true } } } };
+    const result = planner.plan({
+      contract: to,
+      schema: null,
+      policy: ALLOW_ALL,
+      fromContract: from as never,
+      origin: planOriginOf(from as never),
+      statements: [],
+      frameworkComponents: [],
+      spaceId: "app",
+    });
+    expect(result).toEqual({
+      kind: "failure",
+      conflicts: [
+        {
+          kind: "storeKeyChange",
+          summary: 'Cannot change the primary key of store "trail".',
+          why:
+            "IDB does not support altering an existing store's keyPath. " +
+            'Store "trail" keyPath changed from none (generated out-of-line keys) to "id". ' +
+            "Author a manual migration that drops and re-creates the store with the desired data flow.",
+        },
+      ],
+    });
+  });
+
+  it("renderTypeScript() creates a store without a key path with only autoIncrement", () => {
+    const contract = { storage: { storageHash: "x", stores: { trail: { autoIncrement: true } } } };
+    const result = planner.plan({
+      contract,
+      schema: null,
+      policy: ALLOW_ALL,
+      fromContract: null,
+      origin: planOriginOf(null),
+      statements: [],
+      frameworkComponents: [],
+      spaceId: "app",
+    });
+    if (result.kind !== "success") throw new Error("expected success");
+    expect(result.plan.renderTypeScript(keepInternalSpecifiers)).toContain(
+      'createObjectStoreOp("trail", { autoIncrement: true })'
+    );
   });
 
   it("renderTypeScript() emits a class-based scaffold with MigrationCLI shim", () => {
@@ -620,6 +678,23 @@ describe("openAndUpgrade", () => {
       req.onerror = (e) => rej((e.target as IDBOpenDBRequest).error);
     });
     expect(db.objectStoreNames.contains("users")).toBe(true);
+    db.close();
+  });
+
+  it("creates a store without a key path that generates out-of-line keys", async () => {
+    const name = dbName();
+    const ops = diffIdbSchema(null, { stores: { trail: { autoIncrement: true } } });
+    expect(ops).toEqual([createObjectStoreOp("trail", { autoIncrement: true })]);
+    await openAndUpgrade({ factory: indexedDB, dbName: name, targetVersion: 1, ops });
+
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open(name);
+      req.onsuccess = (e) => res((e.target as IDBOpenDBRequest).result);
+      req.onerror = (e) => rej((e.target as IDBOpenDBRequest).error);
+    });
+    const store = db.transaction("trail", "readonly").objectStore("trail");
+    expect(store.keyPath).toBeNull();
+    expect(store.autoIncrement).toBe(true);
     db.close();
   });
 
