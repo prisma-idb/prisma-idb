@@ -47,7 +47,7 @@ import {
 } from "./mutation-defaults";
 import { absentAsNull, snapshotJsonFields } from "@prisma-idb/target-idb/runtime";
 import { buildCatalog } from "./planner/catalog";
-import { DeletedRows } from "./delete-plan";
+import { DeletedRows, orderDeleteSteps, type DeletePlan } from "./delete-plan";
 import { fieldValueChanged, preserveDecimalKeySpelling } from "./decimal-identity";
 import { lowerExists, lowerRows, lowerWrite, type RowsRequest, type WriteRequest } from "./planner/lower";
 import { planQuery } from "./planner/plan";
@@ -1651,7 +1651,7 @@ async function runDeleteActions(
   contract: IdbContract,
   modelName: string,
   rows: readonly Record<string, unknown>[]
-): Promise<DeletedRows> {
+): Promise<DeletePlan> {
   const deleted = new DeletedRows();
   const storeName = getStoreName(contract, modelName);
   const keyPath = getKeyPath(contract, modelName);
@@ -1713,7 +1713,7 @@ async function runDeleteActions(
       }
     }
   }
-  return deleted;
+  return { deleted, pendingPatches: [] };
 }
 
 /**
@@ -1743,20 +1743,18 @@ async function liveChildren(
 }
 
 /**
- * Deletes rows a delete statement removed from their stores, children first,
- * in the order {@link liveChildren} explains.
- * `skip` leaves out the rows the statement started with, for a caller that
- * deletes them itself.
+ * Runs the store writes that end a delete statement, in the order
+ * {@link orderDeleteSteps} gives.
  */
 async function deleteFoundRows(
   scope: IdbTransactionScope,
   contract: IdbContract,
-  deleted: DeletedRows,
+  plan: DeletePlan,
   skip = 0
 ): Promise<void> {
   const meta = makePlanMeta(contract);
-  for (const { storeName, key } of deleted.childrenFirst(skip)) {
-    await scope.execute({ meta, kind: "delete", storeName, key } as IdbAtomicPlan);
+  for (const step of orderDeleteSteps(plan, skip)) {
+    await scope.execute({ meta, ...step } as IdbAtomicPlan);
   }
 }
 
@@ -1771,8 +1769,8 @@ export async function applyReferentialActionsForRow(
   modelName: string,
   row: Record<string, unknown>
 ): Promise<void> {
-  const deleted = await runDeleteActions(scope, contract, modelName, [row]);
-  await deleteFoundRows(scope, contract, deleted, 1);
+  const plan = await runDeleteActions(scope, contract, modelName, [row]);
+  await deleteFoundRows(scope, contract, plan, 1);
 }
 
 /** Delete a keyed row with its child actions atomically, or throw `P2025` before committing if missing. */
