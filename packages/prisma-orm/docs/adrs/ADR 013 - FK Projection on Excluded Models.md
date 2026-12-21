@@ -55,12 +55,11 @@ Removing it would silently change the shape of records the client has already sy
 
 ## Ignored relations
 
-IndexedDB omits relations to an `@@ignore` model and leaves their foreign-key scalars as plain fields.
+IndexedDB preserves foreign-key enforcement and referential actions when the client hides a relation. [ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md)
 
-- **Ignored owning relation.** Its matching backrelation is omitted. The foreign-key scalars stay as plain fields.
-- **Ignored backrelation.** The owning relation and its foreign-key checks stay.
-- **Named relations.** Ignore handling pairs the two sides by name so that other relations between the same models stay.
-- **References to ignored fields.** A key, index or retained relation that uses an ignored field fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored field.
+- **Ignored models and owners.** An `@@ignore` model hides every relation of or to it. An ignored owning relation also hides its matching backrelation.
+- **Named relations.** Backrelations look for an owner by relation name before falling back to the target model.
+- **References to ignored scalars.** A key, index or relation that uses an ignored scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored scalar.
 
 ## Related
 

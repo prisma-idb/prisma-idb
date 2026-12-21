@@ -3,7 +3,7 @@ import type { Contract } from "@prisma/orm-framework/contract/types";
 import { readWrittenValueIntoCodec } from "@prisma/orm-framework/components/authoring";
 import { nodePslSpan } from "@prisma/orm-framework/psl-parser";
 import { idbCodecLookup } from "@prisma-idb/target-idb/runtime";
-import type { ModelSymbol, SymbolTable } from "@prisma/orm-framework/psl-parser";
+import type { FieldSymbol, ModelSymbol, PslSpan, SymbolTable } from "@prisma/orm-framework/psl-parser";
 import { StringLiteralExprAst } from "@prisma/orm-framework/psl-parser/syntax";
 import type { KeyValuePairAst, PslSources } from "@prisma/orm-framework/psl-parser/syntax";
 import type {
@@ -25,7 +25,7 @@ import type {
   IdbModelNode,
   IdbRelationNode,
 } from "./contract-definition";
-import { createIdbAttributeBinder, idbDataTypeSupport } from "./psl-binder";
+import { createIdbAttributeBinder, idbDataTypeSupport, ignoredReferenceMessages } from "./psl-binder";
 import { idbGeneratorFunctionRegistry, idbGeneratorNode } from "./generator-functions";
 import type { IdbAttributeBinder, IdbDefaultValue } from "./psl-binder";
 import { PslDefinitionSourceMap } from "./psl-definition-source-map";
@@ -182,20 +182,33 @@ function interpretEnums(
 /** A lowered model with mutable relations for the backrelation pass. */
 interface InterpretedModel {
   readonly definition: IdbModelNode & { readonly relations: IdbRelationNode[] };
-  /** FK-side declarations keyed by target model for backrelation resolution. */
+  /**
+   * FK-side declarations that aren't `@ignore`, keyed by target model. A
+   * visible backrelation pairs with the last one declared for its model.
+   */
   readonly fksByTarget: ReadonlyMap<string, { fieldName: string; localFields: string[]; targetFields: string[] }>;
+  /** Every FK-side declaration, `@ignore` ones included, keyed by {@link relationPairKey}. */
+  readonly fksByPair: ReadonlyMap<string, { fieldName: string; localFields: string[]; targetFields: string[] }>;
+  /** Every FK-side declaration, `@ignore` ones included, keyed by target model. */
+  readonly allFksByTarget: ReadonlyMap<string, { fieldName: string; localFields: string[]; targetFields: string[] }>;
 }
 
 // ── Core interpreter ───────────────────────────────────────────────────────────
 
-/** What `@ignore` and `@@ignore` leave out of the contract, in every projection. */
+/** The `@ignore` and `@@ignore` declarations of a schema, in every projection. */
 interface IgnoredDeclarations {
   /** Models marked `@@ignore`. */
   readonly models: ReadonlySet<string>;
   /** The `@ignore` fields of each model. */
   readonly fieldsByModel: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Relations with an ignored owning field, keyed by {@link relationPairKey}. */
-  readonly relationPairs: ReadonlySet<string>;
+  /**
+   * Whether the owning relation a backrelation resolves to is `@ignore`, so
+   * the backrelation is hidden too. A named backrelation is hidden only when
+   * every owning field with that relation name is `@ignore`. An unnamed one is
+   * hidden only when every owning field in `owningModel` that points to
+   * `targetModel` is `@ignore`.
+   */
+  readonly isOwnerIgnored: (owningModel: string, targetModel: string, name: string | undefined) => boolean;
   /** Unnamed list inverses of ignored owners, used only when no retained FK resolves the list. */
   readonly fallbackBackrelations: ReadonlySet<string>;
 }
@@ -208,29 +221,119 @@ function relationPairKey(owningModel: string, targetModel: string, name: string 
   return JSON.stringify([owningModel, targetModel, name === "" ? undefined : name]);
 }
 
-/** Collects the `@ignore`/`@@ignore` declarations of a schema. */
+/**
+ * The `IDB_IGNORED_FIELD_REFERENCED` messages for a relation whose foreign key
+ * uses `@ignore` fields, local or referenced.
+ */
+function ignoredJoinMessages(
+  model: string,
+  field: string,
+  ignoredLocalFields: readonly string[],
+  targetModel: string,
+  ignoredTargetFields: readonly string[]
+): string[] {
+  const relation = `relation field "${model}.${field}"`;
+  const fix = "The relation enforces its foreign key even when it is @ignore, so remove @ignore from the field.";
+  return [
+    ...ignoredLocalFields.map(
+      (name) => `Field "${model}.${name}" is marked @ignore, but ${relation} joins on it. ${fix}`
+    ),
+    ...ignoredTargetFields.map(
+      (name) => `Field "${targetModel}.${name}" is marked @ignore, but ${relation} references it. ${fix}`
+    ),
+  ];
+}
+
+/**
+ * Collects the `@ignore`/`@@ignore` declarations of a schema.
+ *
+ * An excluded model is never interpreted, so a relation of one that joins on
+ * `@ignore` fields is reported here, as the full projection reports it.
+ */
 function collectIgnoredDeclarations(
   models: readonly ModelSymbol[],
   excludedModelNames: ReadonlySet<string>,
-  attributes: IdbAttributeBinder
+  attributes: IdbAttributeBinder,
+  reportIgnoredJoin: (message: string, span: PslSpan) => void
 ): IgnoredDeclarations {
   const fieldsByModel = new Map<string, ReadonlySet<string>>();
-  const relationPairs = new Set<string>();
   const fallbackBackrelations = new Set<string>();
+  // Whether each owning relation is `@ignore`, by name, as backrelations pair.
+  // By target model, whether every owning relation to it is `@ignore`: an
+  // unnamed visible backrelation pairs with a visible owner whenever one exists.
+  const ownerIgnoredByPair = new Map<string, boolean>();
+  const ownerIgnoredByTarget = new Map<string, boolean>();
+  // Several owners can share a pair key, such as two unnamed relations. The
+  // backrelation is hidden only when all of them are `@ignore`.
+  const recordOwner = (owningModel: string, targetModel: string, name: string | undefined, ignored: boolean) => {
+    const pairKey = relationPairKey(owningModel, targetModel, name);
+    ownerIgnoredByPair.set(pairKey, (ownerIgnoredByPair.get(pairKey) ?? true) && ignored);
+    const targetKey = JSON.stringify([owningModel, targetModel]);
+    ownerIgnoredByTarget.set(targetKey, (ownerIgnoredByTarget.get(targetKey) ?? true) && ignored);
+  };
   const modelsByName = new Map(models.map((model) => [model.name, model]));
   const ignoredModels = new Set(models.filter((model) => attributes.isModelIgnored(model)).map((model) => model.name));
   for (const model of models) {
-    const fields = Object.values(model.fields).filter((field) => attributes.isFieldIgnored(field));
-    fieldsByModel.set(model.name, new Set(fields.map((field) => field.name)));
-    for (const field of fields) {
+    // An excluded model is projected out, and its attributes are unread. Its
+    // `@ignore` owning relations are bound, as the full projection binds them.
+    // Its other owning relations are read silently, so a backrelation pairs
+    // with them as in the full projection without reporting their argument
+    // errors. Neither happens when the full projection stops at the model.
+    // Its `@ignore` fields are recorded too, so a relation that joins on one
+    // from an interpreted model is refused in both projections.
+    fieldsByModel.set(
+      model.name,
+      new Set(
+        Object.values(model.fields)
+          .filter((field) => attributes.isFieldIgnored(field))
+          .map((field) => field.name)
+      )
+    );
+    if (excludedModelNames.has(model.name)) {
+      if (!attributes.isExcludedModelReadable(model)) continue;
+      for (const field of Object.values(model.fields)) {
+        if (field.list || !modelsByName.has(field.typeName)) continue;
+        const read = attributes.readExcludedRelation(model, field);
+        const fields = read?.relation.fields;
+        if (read === undefined || fields === undefined) continue;
+        const { relation, joinsChecked } = read;
+        recordOwner(model.name, field.typeName, relation.name, attributes.isFieldIgnored(field));
+        if (!joinsChecked || relation.references === undefined) continue;
+        const isIgnoredField = (owner: ModelSymbol | undefined, name: string): boolean => {
+          const symbol = owner === undefined || !Object.hasOwn(owner.fields, name) ? undefined : owner.fields[name];
+          return symbol !== undefined && attributes.isFieldIgnored(symbol);
+        };
+        const span = field.attributes.find(({ name }) => name === "relation")?.span ?? field.span;
+        const messages = ignoredJoinMessages(
+          model.name,
+          field.name,
+          fields.filter((name) => isIgnoredField(model, name)),
+          field.typeName,
+          relation.references.filter((name) => isIgnoredField(modelsByName.get(field.typeName), name))
+        );
+        for (const message of messages) reportIgnoredJoin(message, span);
+      }
+      continue;
+    }
+    // The model is never interpreted when its own attributes fail, so its fields stay unread.
+    if (attributes.model(model).failed) continue;
+    for (const field of Object.values(model.fields)) {
       if (field.list) continue;
       const target = modelsByName.get(field.typeName);
       if (target === undefined) continue;
       const relation = attributes.field(model, field).relation?.value;
       if (relation?.fields === undefined) continue;
-
-      relationPairs.add(relationPairKey(model.name, target.name, relation.name));
-      if (!relation.name || ignoredModels.has(target.name) || excludedModelNames.has(target.name)) continue;
+      const fieldIgnored = attributes.isFieldIgnored(field);
+      recordOwner(model.name, field.typeName, relation.name, fieldIgnored);
+      // A target whose own attributes fail is never interpreted, so its fields stay unread too.
+      if (
+        !fieldIgnored ||
+        !relation.name ||
+        ignoredModels.has(target.name) ||
+        excludedModelNames.has(target.name) ||
+        attributes.model(target).failed
+      )
+        continue;
 
       // Prefer the named inverse. List backrelations can also pair by model when unnamed.
       let hasExactInverse = false;
@@ -253,7 +356,12 @@ function collectIgnoredDeclarations(
   return {
     models: ignoredModels,
     fieldsByModel,
-    relationPairs,
+    // A named backrelation only pairs with the owner of that name. Without one,
+    // it is visible, and pairing fails as it would without `@ignore`.
+    isOwnerIgnored: (owningModel, targetModel, name) =>
+      name
+        ? (ownerIgnoredByPair.get(relationPairKey(owningModel, targetModel, name)) ?? false)
+        : (ownerIgnoredByTarget.get(JSON.stringify([owningModel, targetModel])) ?? false),
     fallbackBackrelations,
   };
 }
@@ -279,11 +387,13 @@ function interpretModel(
   const ignoredFieldNames = new Set(modelFields.filter((f) => attributes.isFieldIgnored(f)).map((f) => f.name));
   // Fields marked `@idb.exclude`. Empty (no-op) in "full" projection — the
   // attribute only takes effect when projecting the client contract. An
-  // `@ignore` field leaves the contract in every projection, so exclusion has
-  // nothing left to do for it.
+  // `@ignore` scalar leaves the contract in every projection, so exclusion has
+  // nothing left to do for it. An `@ignore` relation stays in the contract, so
+  // its exclusion is checked like any other relation's.
+  const isIgnoredScalar = (f: FieldSymbol) => ignoredFieldNames.has(f.name) && !modelNames.has(f.typeName);
   const excludedFieldNames = new Set(
     projection === "client"
-      ? modelFields.filter((f) => attributes.isFieldExcluded(f) && !ignoredFieldNames.has(f.name)).map((f) => f.name)
+      ? modelFields.filter((f) => attributes.isFieldExcluded(f) && !isIgnoredScalar(f)).map((f) => f.name)
       : []
   );
   // Server-only scalars need no attribute binding beyond exclusion validation.
@@ -335,14 +445,15 @@ function interpretModel(
   }
 
   keyPath ??= [];
-  const ignoredKeyFields = (typeof keyPath === "string" ? [keyPath] : keyPath).filter((name) =>
-    ignoredFieldNames.has(name)
-  );
+  // A relation field in a key or an index fails with its own error: it holds no value.
+  const isIgnoredScalarName = (name: string) =>
+    Object.hasOwn(model.fields, name) && isIgnoredScalar(model.fields[name]!);
+  const ignoredKeyFields = (typeof keyPath === "string" ? [keyPath] : keyPath).filter(isIgnoredScalarName);
   if (ignoredKeyFields.length > 0) {
     for (const name of ignoredKeyFields) {
       diagnostics.push({
         code: "IDB_IGNORED_FIELD_REFERENCED",
-        message: `Field "${model.name}.${name}" is marked @ignore, but the primary key of model "${model.name}" uses it, and a model needs its key. Remove @ignore from the field, or mark the model @@ignore.`,
+        message: ignoredReferenceMessages.key(model.name, name),
         sourceId,
         span: model.fields[name]?.span ?? model.span,
       });
@@ -415,12 +526,12 @@ function interpretModel(
   // a single field or an ordered list for a compound (multi-field) index.
   for (const index of modelAttributes.indexes) {
     const fields = [...index.fields];
-    const ignoredIndexFields = fields.filter((name) => ignoredFieldNames.has(name));
+    const ignoredIndexFields = fields.filter(isIgnoredScalarName);
     if (ignoredIndexFields.length > 0) {
       for (const name of ignoredIndexFields) {
         diagnostics.push({
           code: "IDB_IGNORED_FIELD_REFERENCED",
-          message: `Field "${model.name}.${name}" is marked @ignore, but an index of model "${model.name}" uses it, and the field is not in the contract. Remove @ignore from the field, or remove the field from the index.`,
+          message: ignoredReferenceMessages.index(model.name, name),
           sourceId,
           span: index.span,
         });
@@ -445,19 +556,21 @@ function interpretModel(
   const relations: Record<string, IdbRelationNode> = Object.create(null);
   const fieldDefaults: Record<string, string | number | boolean> = Object.create(null);
   const fksByTarget = new Map<string, { fieldName: string; localFields: string[]; targetFields: string[] }>();
+  const fksByPair = new Map<string, { fieldName: string; localFields: string[]; targetFields: string[] }>();
+  const allFksByTarget = new Map<string, { fieldName: string; localFields: string[]; targetFields: string[] }>();
   const fieldExecutionDefaults: FieldExecutionDefault[] = [];
   let autoIncrement = false;
   const autoIncrementFields: string[] = [];
 
   for (const field of modelFields) {
-    if (ignoredFieldNames.has(field.name)) {
-      const bound = attributes.field(model, field);
-      attributes.checkOmittedFieldDefault(model, field, bound.default);
-      const { unique } = bound;
+    // An `@ignore` scalar leaves the contract. An `@ignore` relation field stays, hidden from the client, below.
+    if (ignoredFieldNames.has(field.name) && !modelNames.has(field.typeName)) {
+      const { default: defaultValue, unique } = attributes.field(model, field);
+      attributes.checkOmittedFieldDefault(model, field, defaultValue);
       if (unique) {
         diagnostics.push({
           code: "IDB_IGNORED_FIELD_REFERENCED",
-          message: `Field "${model.name}.${field.name}" is marked @ignore, but @unique requires the field in the contract. Remove @ignore or remove @unique.`,
+          message: ignoredReferenceMessages.unique(model.name, field.name),
           sourceId,
           span: unique,
         });
@@ -480,14 +593,40 @@ function interpretModel(
     const fieldAttributes = attributes.field(model, field);
     if (fieldAttributes.failed) continue;
 
-    if (modelNames.has(field.typeName)) {
-      if (ignored.models.has(field.typeName)) continue;
-      const relation = fieldAttributes.relation?.value;
+    // A singular backrelation (a to-one field without foreign-key fields) has
+    // no field of its own here. When it or its owning relation is `@ignore`, or
+    // when either model is `@@ignore`, the client would hide it anyway, so the
+    // field is left out instead of refused. The second pass keeps a hidden
+    // parent-side relation entry, so delete enforcement still finds the child
+    // rows. An owning relation itself keeps its foreign key.
+    if (!field.list && modelNames.has(field.typeName) && fieldAttributes.relation?.value.fields === undefined) {
+      const relationName = fieldAttributes.relation?.value.name;
       if (
-        (field.list || relation?.fields === undefined) &&
-        ignored.relationPairs.has(relationPairKey(field.typeName, model.name, relation?.name))
-      )
+        ignoredFieldNames.has(field.name) ||
+        ignored.models.has(model.name) ||
+        ignored.models.has(field.typeName) ||
+        ignored.isOwnerIgnored(field.typeName, model.name, relationName)
+      ) {
+        // Hiding the field doesn't make the actions or join it declares valid.
+        // They belong on the relation field that holds the foreign key.
+        const declared = fieldAttributes.relation;
+        if (declared?.value.references) {
+          diagnostics.push({
+            code: "IDB_INVALID_RELATION",
+            message: `Back-relation field "${model.name}.${field.name}" can't declare references without fields. Declare them on the relation field in "${field.typeName}" that holds the foreign key.`,
+            sourceId,
+            span: declared.span,
+          });
+        } else if (declared?.value.onDelete || declared?.value.onUpdate) {
+          diagnostics.push({
+            code: "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
+            message: `Back-relation field "${model.name}.${field.name}" can't declare onDelete or onUpdate. Declare them on the relation field in "${field.typeName}" that holds the foreign key.`,
+            sourceId,
+            span: declared.span,
+          });
+        }
         continue;
+      }
     }
 
     // Relation list field (backrelation) — skip for now, resolved in second pass
@@ -503,6 +642,27 @@ function interpretModel(
     // FK-side relation field: non-list, type is a model, has @relation
     const relationAttr = fieldAttributes.relation;
     if (!field.list && modelNames.has(field.typeName) && relationAttr) {
+      const { references, onDelete: onDeleteRaw, onUpdate: onUpdateRaw } = relationAttr.value;
+      const localFields = relationAttr.value.fields?.slice();
+      const targetFields = references?.slice();
+      const joinsIgnored =
+        localFields && targetFields
+          ? ignoredJoinMessages(
+              model.name,
+              field.name,
+              localFields.filter((name) => ignoredFieldNames.has(name)),
+              field.typeName,
+              targetFields.filter((name) => ignored.fieldsByModel.get(field.typeName)?.has(name) === true)
+            )
+          : [];
+      // The join is checked before an excluded target drops the relation, so
+      // both projections refuse a join on an `@ignore` field.
+      if (joinsIgnored.length > 0) {
+        for (const message of joinsIgnored) {
+          diagnostics.push({ code: "IDB_IGNORED_FIELD_REFERENCED", message, sourceId, span: relationAttr.span });
+        }
+        continue;
+      }
       if (excludedModelNames.has(field.typeName)) {
         // Same reasoning as the backrelation case above: drop the relation
         // (required or not), keep the model, keep the FK scalar field (it's
@@ -510,9 +670,6 @@ function interpretModel(
         warnDroppedRelation(model.name, field.name, field.typeName);
         continue;
       }
-      const { references, onDelete: onDeleteRaw, onUpdate: onUpdateRaw } = relationAttr.value;
-      const localFields = relationAttr.value.fields?.slice();
-      const targetFields = references?.slice();
 
       if (!localFields || !targetFields) {
         diagnostics.push({
@@ -521,31 +678,6 @@ function interpretModel(
           sourceId,
           span: field.span,
         });
-        continue;
-      }
-      const joinsIgnored = [
-        ...localFields
-          .filter((name) => ignoredFieldNames.has(name))
-          .map(
-            (name) =>
-              `Field "${model.name}.${name}" is marked @ignore, but relation field "${model.name}.${field.name}" joins on it.`
-          ),
-        ...targetFields
-          .filter((name) => ignored.fieldsByModel.get(field.typeName)?.has(name) === true)
-          .map(
-            (name) =>
-              `Field "${field.typeName}.${name}" is marked @ignore, but relation field "${model.name}.${field.name}" references it.`
-          ),
-      ];
-      if (joinsIgnored.length > 0) {
-        for (const reason of joinsIgnored) {
-          diagnostics.push({
-            code: "IDB_IGNORED_FIELD_REFERENCED",
-            message: `${reason} Mark the relation field @ignore as well, or remove @ignore from the field.`,
-            sourceId,
-            span: relationAttr.span,
-          });
-        }
         continue;
       }
       const onDelete = onDeleteRaw ? REFERENTIAL_ACTION_MAP[onDeleteRaw] : undefined;
@@ -580,13 +712,13 @@ function interpretModel(
         nullable: field.optional,
         ...(onDelete !== undefined ? { onDelete } : {}),
         ...(onUpdate !== undefined ? { onUpdate } : {}),
+        ...(ignoredFieldNames.has(field.name) ? { ignored: true } : {}),
       };
       sourceMap.set(["models", model.name, "relations", field.name], relationAttr.span);
-      fksByTarget.set(field.typeName, {
-        fieldName: field.name,
-        localFields,
-        targetFields,
-      });
+      const fk = { fieldName: field.name, localFields, targetFields };
+      if (!ignoredFieldNames.has(field.name)) fksByTarget.set(field.typeName, fk);
+      allFksByTarget.set(field.typeName, fk);
+      fksByPair.set(relationPairKey(model.name, field.typeName, relationAttr.value.name), fk);
 
       for (const fkField of localFields) {
         if (excludedFieldNames.has(fkField)) continue;
@@ -962,6 +1094,7 @@ function interpretModel(
       })),
       relations: Object.values(relations),
       autoIncrement,
+      ...(ignored.models.has(model.name) ? { ignored: true } : {}),
       ...(autoIncrementFields.length > 0 ? { autoIncrementFields } : {}),
       ...(projection === "client"
         ? {
@@ -974,6 +1107,8 @@ function interpretModel(
         : {}),
     },
     fksByTarget,
+    fksByPair,
+    allFksByTarget,
   };
 }
 
@@ -1053,22 +1188,16 @@ export function lowerPslDocumentToIdbContractDefinition(
     projection === "client" ? allModelsUnprojected.filter((m) => attributes.isModelExcluded(m)).map((m) => m.name) : []
   );
 
-  // Drop ignored declarations from every IndexedDB contract projection.
-  const ignored = collectIgnoredDeclarations(allModelsUnprojected, excludedModelNames, attributes);
-  for (const model of allModelsUnprojected.filter((m) => ignored.models.has(m.name))) {
-    // Bind attributes and check scalar defaults before dropping the model.
-    attributes.model(model);
-    for (const field of Object.values(model.fields)) {
-      const bound = attributes.field(model, field);
-      attributes.checkOmittedFieldDefault(model, field, bound.default);
-    }
-  }
+  // `@@ignore` models and `@ignore` relations stay in the contract, flagged so
+  // the client hides them while their stores and foreign keys keep working.
+  // `@ignore` scalar fields leave the contract.
+  const ignored = collectIgnoredDeclarations(allModelsUnprojected, excludedModelNames, attributes, (message, span) =>
+    diagnostics.push({ code: "IDB_IGNORED_FIELD_REFERENCED", message, sourceId, span })
+  );
 
   // The models actually interpreted — excluded models are dropped entirely
   // in "client" projection, never reaching `interpretModel`.
-  const allModels = allModelsUnprojected.filter(
-    (m) => !ignored.models.has(m.name) && (projection !== "client" || !excludedModelNames.has(m.name))
-  );
+  const allModels = allModelsUnprojected.filter((m) => projection !== "client" || !excludedModelNames.has(m.name));
 
   const interpretedByName = new Map<string, InterpretedModel>();
 
@@ -1091,24 +1220,55 @@ export function lowerPslDocumentToIdbContractDefinition(
     }
   }
 
-  // Second pass: resolve backrelation list fields
+  // Second pass: resolve backrelation fields
   for (const model of allModels) {
     const interp = interpretedByName.get(model.name);
     if (!interp) continue;
 
     for (const field of Object.values(model.fields)) {
-      if (!field.list || !modelNames.has(field.typeName)) continue;
+      if (!modelNames.has(field.typeName)) continue;
       const relationAttr = attributes.field(model, field).relation;
       const relation = relationAttr?.value;
-      const pair = relationPairKey(field.typeName, model.name, relation?.name);
-      // An ignored owner removes its inverse. Ignoring the inverse alone preserves the owner.
-      if (
-        ignored.models.has(field.typeName) ||
-        ignored.fieldsByModel.get(model.name)?.has(field.name) === true ||
-        ignored.relationPairs.has(pair)
-      ) {
+
+      if (!field.list) {
+        // A singular backrelation the first pass left out — it, one of its
+        // models, or its owner is `@ignore`/`@@ignore` — keeps a hidden
+        // parent-side entry. Delete enforcement reads the deleted model's
+        // relations to find child rows, so without the entry a Cascade would
+        // orphan them and a Restrict would not block the delete. The FK side
+        // keeps the declared action.
+        if (relation?.fields !== undefined) continue; // an FK-side relation, handled by the first pass
+        const omitted =
+          ignored.fieldsByModel.get(model.name)?.has(field.name) === true ||
+          ignored.models.has(model.name) ||
+          ignored.models.has(field.typeName) ||
+          ignored.isOwnerIgnored(field.typeName, model.name, relation?.name);
+        if (!omitted) continue;
+        const targetInterp = interpretedByName.get(field.typeName);
+        if (!targetInterp) continue;
+        // A named backrelation only pairs with the owner of that name, as in
+        // Prisma. Only an unnamed one falls back to the last owner.
+        const fk =
+          targetInterp.fksByPair.get(relationPairKey(field.typeName, model.name, relation?.name)) ??
+          (relation?.name ? undefined : targetInterp.allFksByTarget.get(model.name));
+        if (fk === undefined) continue;
+        interp.definition.relations.push({
+          name: field.name,
+          to: field.typeName,
+          cardinality: "1:N",
+          localFields: fk.targetFields,
+          targetFields: fk.localFields,
+          ignored: true,
+        });
+        sourceMap.set(["models", model.name, "relations", field.name], field.span);
         continue;
       }
+
+      const pair = relationPairKey(field.typeName, model.name, relation?.name);
+      // An ignored owner hides its backrelation too. Ignoring the backrelation alone leaves the owner visible.
+      const hidden =
+        ignored.fieldsByModel.get(model.name)?.has(field.name) === true ||
+        ignored.isOwnerIgnored(field.typeName, model.name, relation?.name);
       // A list holds no foreign key, so the join and the actions belong on the
       // other model's `@relation(fields, references)`, as Prisma requires.
       if (relationAttr && (relation?.fields || relation?.references)) {
@@ -1136,10 +1296,21 @@ export function lowerPslDocumentToIdbContractDefinition(
       const targetInterp = interpretedByName.get(field.typeName);
       if (!targetInterp) continue;
 
-      // Find the FK in the target model that points back to this model
-      const fk = targetInterp.fksByTarget.get(model.name);
+      // Find the FK in the target model that points back to this model. A
+      // hidden list pairs with the owner of the same relation name. An unnamed
+      // one falls back to the last owner for this model. A visible list pairs with
+      // the last FK for this model that isn't `@ignore`.
+      const hiddenByModel = ignored.models.has(model.name) || ignored.models.has(field.typeName);
+      const fk =
+        hidden || hiddenByModel
+          ? (targetInterp.fksByPair.get(pair) ??
+            (relation?.name ? undefined : targetInterp.allFksByTarget.get(model.name)))
+          : targetInterp.fksByTarget.get(model.name);
       if (!fk) {
         if (ignored.fallbackBackrelations.has(pair)) continue;
+        // A hidden list with no foreign key, such as one side of an implicit
+        // many-to-many relation, has nothing to enforce, so it is left out.
+        if (hidden || hiddenByModel) continue;
         interp.definition.relations.push({
           name: field.name,
           to: field.typeName,
@@ -1158,6 +1329,7 @@ export function lowerPslDocumentToIdbContractDefinition(
         cardinality: "1:N",
         localFields: fk.targetFields,
         targetFields: fk.localFields,
+        ...(hidden ? { ignored: true } : {}),
       });
       sourceMap.set(["models", model.name, "relations", field.name], field.span);
     }

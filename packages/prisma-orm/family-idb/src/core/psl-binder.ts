@@ -72,7 +72,7 @@ import { intDefaultMessage, isIntNumeralText } from "./validate-definition";
 
 /** The attribute namespace family-idb owns. A foreign PSL parser rejects it, see `stripIdbExcludeAttributes`. */
 export const IDB_EXCLUDE_ATTR = "idb.exclude";
-/** Prisma's `@ignore`/`@@ignore`: the field or model is left out of the contract in every projection. */
+/** Prisma's `@ignore`/`@@ignore`: a scalar field leaves the contract; a model or relation is hidden from the client. */
 export const IGNORE_ATTR = "ignore";
 
 // ── Argument types ─────────────────────────────────────────────────────────────
@@ -272,7 +272,7 @@ const excludeModelSpec = modelAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreModelSpec = modelAttribute(IGNORE_ATTR, {
-  documentation: "Omits this model from every IndexedDB contract projection.",
+  documentation: "Hides this model from the client. IndexedDB keeps its store, records and foreign keys.",
 });
 
 const idFieldSpec = fieldAttribute("id", {
@@ -317,7 +317,8 @@ const excludeFieldSpec = fieldAttribute(IDB_EXCLUDE_ATTR, {
 });
 
 const ignoreFieldSpec = fieldAttribute(IGNORE_ATTR, {
-  documentation: "Omits this field from every IndexedDB contract projection.",
+  documentation:
+    "Omits this scalar from the contract. On a relation, hides it from the client and keeps foreign-key enforcement.",
 });
 
 /**
@@ -448,11 +449,27 @@ export interface IdbAttributeBinder {
   /** Checks the scalar default of a field that will be omitted from the contract. */
   checkOmittedFieldDefault(model: ModelSymbol, field: FieldSymbol, bound: BoundFieldAttributes["default"]): void;
   /**
-   * Whether `@@idb.exclude` is present. Only the exclusion attribute is bound, and a malformed one is reported,
-   * so an excluded model's other attributes go unread. Its `@ignore` fields are the exception: they are bound
-   * as in the full projection, because `@ignore` removes them from every projection.
+   * Whether `@@idb.exclude` is present. Only the exclusion and ignore attributes are bound, and a malformed one
+   * is reported, so an excluded model's other attributes go unread. Its `@ignore` scalars are the exception: the
+   * checks the full projection runs on them — keys, indexes, `@unique` and defaults — run here too, because an
+   * `@ignore` scalar leaves every projection. They run only when the model's attributes all read, because the
+   * full projection stops at a model whose attributes fail. The interpreter checks the relations that join on them.
    */
   isModelExcluded(model: ModelSymbol): boolean;
+  /**
+   * Whether every attribute of an excluded model reads, so the full projection would check its fields.
+   * Checked silently, after {@link IdbAttributeBinder.isModelExcluded}.
+   */
+  isExcludedModelReadable(model: ModelSymbol): boolean;
+  /**
+   * Reads the `@relation` of a field of an excluded model. An `@ignore` field is bound and its failures reported,
+   * as the full projection binds it. Another field is read silently. `joinsChecked` says whether the full
+   * projection would check the fields the relation joins on: it doesn't when the model's key or the field fails.
+   */
+  readExcludedRelation(
+    model: ModelSymbol,
+    field: FieldSymbol
+  ): { readonly relation: BoundRelation; readonly joinsChecked: boolean } | undefined;
   /** Whether `@idb.exclude` is present. Checked without binding. */
   isFieldExcluded(field: FieldSymbol): boolean;
   /** Whether `@ignore` is present. Checked without binding. */
@@ -483,6 +500,20 @@ function sourcesFromSymbolTable(table: SymbolTable, sourceId: string): PslSource
   }
   return new PslSources([...roots].map((root) => [root, new SourceFile(sourceId, printSyntax(root))] as const));
 }
+
+/**
+ * Diagnostics for an ignored field that a primary key, an index or `@unique`
+ * references. The interpreter reports them for interpreted models and the
+ * binder for excluded ones, so both projections refuse the same schema.
+ */
+export const ignoredReferenceMessages = {
+  key: (model: string, name: string) =>
+    `Field "${model}.${name}" is marked @ignore, but the primary key of model "${model}" uses it, and a model needs its key. Remove @ignore from the field.`,
+  index: (model: string, name: string) =>
+    `Field "${model}.${name}" is marked @ignore, but an index of model "${model}" uses it, and the field is not in the contract. Remove @ignore from the field, or remove the field from the index.`,
+  unique: (model: string, name: string) =>
+    `Field "${model}.${name}" is marked @ignore, but @unique requires the field in the contract. Remove @ignore or remove @unique.`,
+};
 
 /**
  * Binds the supported attributes of a parsed schema, mirroring how upstream's SQL
@@ -714,6 +745,9 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
   }
 
   const boundFields = new Map<FieldSymbol, BoundFieldAttributes>();
+  const unreadableExcludedModels = new Set<ModelSymbol>();
+  // Excluded models whose key check stops the full projection before their relations.
+  const keyStoppedExcludedModels = new Set<ModelSymbol>();
 
   function hasCompleteDefaultArgs(attribute: ResolvedAttribute<FieldAttributeAst>): boolean {
     if (attribute.name !== "default" && attribute.name !== "onCreate" && attribute.name !== "onUpdate") return true;
@@ -784,6 +818,90 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       checkOmittedFieldDefault(model, field, { value: read.value.value, span: attribute.span });
       return;
     }
+  }
+
+  /**
+   * The full projection refuses an ignored field that a primary key, an index or
+   * `@unique` references. An excluded model is never interpreted, so the same
+   * scan runs here and both projections refuse the same schema. Attributes the
+   * spec can't read are skipped silently, as for excluded defaults: a binding
+   * failure is the other projection's concern.
+   *
+   * Returns `true` when the full projection would stop at the model's key, so the
+   * caller checks nothing else. A conflicting key (`@id` on several fields, or with
+   * `@@id`) fails there with its own error, so nothing is reported for it here.
+   */
+  function checkIgnoredFieldReferences(
+    model: ModelSymbol,
+    ignoredFields: readonly FieldSymbol[],
+    refused: ReadonlySet<AttributeSymbol>
+  ): boolean {
+    // A relation field in a key or an index fails with its own error: it holds no value.
+    const ignoredNames = new Set(
+      ignoredFields.filter((field) => !modelNames.has(field.typeName)).map((field) => field.name)
+    );
+    const reportKey = (name: string, span: PslSpan): void => {
+      diagnostics.push({
+        code: "IDB_IGNORED_FIELD_REFERENCED",
+        message: ignoredReferenceMessages.key(model.name, name),
+        sourceId,
+        span,
+      });
+    };
+    // The key first, read as the interpreter reads it, then indexes.
+    let modelKey: readonly string[] | undefined;
+    for (const attribute of model.attributes) {
+      if (attribute.name !== "id" || refused.has(attribute)) continue;
+      const read = interpretAttribute(attribute.node, idModelSpec, { ...base, selfModel: model });
+      if (!read.ok) return true;
+      modelKey = read.value.fields;
+    }
+    // Fields that aren't `@ignore` stay unbound. Their `@id` counts when the
+    // full projection would accept it: not refused, and its arguments read.
+    const idFields = Object.values(model.fields).filter((field) => {
+      if (ignoredNames.has(field.name)) return bindField(model, field).id !== undefined;
+      const fieldRefused = refusedFieldAttributes(model, field);
+      return field.attributes.some(
+        (attribute) =>
+          attribute.name === "id" &&
+          !fieldRefused.has(attribute) &&
+          interpretAttribute(attribute.node, idFieldSpec, { ...base, selfModel: model, field }).ok
+      );
+    });
+    if (idFields.length > 1 || (idFields.length === 1 && modelKey !== undefined)) return true;
+    const keyFields = idFields.length === 1 ? [idFields[0]!.name] : (modelKey ?? []);
+    const ignoredKeyFields = keyFields.filter((name) => ignoredNames.has(name));
+    for (const name of ignoredKeyFields) reportKey(name, model.fields[name]?.span ?? model.span);
+    if (ignoredKeyFields.length > 0) return true;
+    for (const attribute of model.attributes) {
+      const spec =
+        attribute.name === "index" ? indexModelSpec : attribute.name === "unique" ? uniqueModelSpec : undefined;
+      if (spec === undefined || refused.has(attribute)) continue;
+      const read = interpretAttribute(attribute.node, spec, { ...base, selfModel: model });
+      if (!read.ok) continue;
+      for (const name of read.value.fields) {
+        if (!ignoredNames.has(name)) continue;
+        diagnostics.push({
+          code: "IDB_IGNORED_FIELD_REFERENCED",
+          message: ignoredReferenceMessages.index(model.name, name),
+          sourceId,
+          span: attribute.span,
+        });
+      }
+    }
+    for (const field of ignoredFields) {
+      if (modelNames.has(field.typeName)) continue;
+      const bound = bindField(model, field);
+      if (bound.unique !== undefined) {
+        diagnostics.push({
+          code: "IDB_IGNORED_FIELD_REFERENCED",
+          message: ignoredReferenceMessages.unique(model.name, field.name),
+          sourceId,
+          span: bound.unique,
+        });
+      }
+    }
+    return false;
   }
 
   /**
@@ -913,23 +1031,65 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       for (const field of Object.values(model.fields)) refusedFieldAttributes(model, field);
       const markers = model.attributes.filter(({ name }) => name === IDB_EXCLUDE_ATTR);
       if (markers.length === 0) return false;
-      // An @@ignore model is bound and checked in full when the interpreter drops it.
-      if (isModelIgnored(model)) return true;
       // The single-use scan reports repeats. Bind the first marker even when the model is excluded.
+      // `@@ignore` is read too, because the full projection reports a malformed one. The other model
+      // attributes are read silently, only to learn whether the full projection would stop at the model.
       let readable = refused.size === 0;
-      for (const marker of markers) {
-        if (!refused.has(marker) && interpret(excludeModelSpec, marker, { ...base, selfModel: model }) === undefined) {
-          readable = false;
+      const ctx: ModelAttributeCtx = { ...base, selfModel: model };
+      for (const attribute of model.attributes) {
+        if (refused.has(attribute)) continue;
+        const spec =
+          attribute.name === IDB_EXCLUDE_ATTR
+            ? excludeModelSpec
+            : attribute.name === IGNORE_ATTR
+              ? ignoreModelSpec
+              : undefined;
+        if (spec !== undefined) {
+          if (interpret(spec, attribute, ctx) === undefined) readable = false;
+          continue;
         }
+        const node = attribute.node;
+        const reads =
+          attribute.name === "map"
+            ? interpretAttribute(node, mapModelSpec, ctx).ok
+            : attribute.name === "id"
+              ? interpretAttribute(node, idModelSpec, ctx).ok
+              : attribute.name === "index"
+                ? interpretAttribute(node, indexModelSpec, ctx).ok
+                : attribute.name === "unique"
+                  ? interpretAttribute(node, uniqueModelSpec, ctx).ok
+                  : true;
+        if (!reads) readable = false;
       }
+      if (!readable) unreadableExcludedModels.add(model);
       // The full projection stops at a model whose attributes failed, so it never checks that model's fields.
       if (!readable) return true;
+      const ignoredFields = Object.values(model.fields).filter(isFieldIgnored);
+      // Runs even without `@ignore` fields: a conflicting key stops the full projection before the relations.
+      if (checkIgnoredFieldReferences(model, ignoredFields, refused)) {
+        keyStoppedExcludedModels.add(model);
+        return true;
+      }
       for (const field of Object.values(model.fields)) {
-        // An ignored field leaves the contract in every projection, so it is bound as the full projection binds it.
+        // An ignored scalar leaves the contract in every projection, so it is bound as the full projection binds it.
         if (isFieldIgnored(field)) checkOmittedFieldDefault(model, field, bindField(model, field).default);
         else checkExcludedFieldDefaults(model, field);
       }
       return true;
+    },
+    isExcludedModelReadable: (model) => !unreadableExcludedModels.has(model),
+    readExcludedRelation: (model, field) => {
+      const keyStopped = keyStoppedExcludedModels.has(model);
+      if (isFieldIgnored(field)) {
+        const bound = bindField(model, field);
+        const relation = bound.relation?.value;
+        return relation === undefined ? undefined : { relation, joinsChecked: !keyStopped && !bound.failed };
+      }
+      const attribute = field.attributes.find(({ name }) => name === "relation");
+      if (attribute === undefined) return undefined;
+      const read = interpretAttribute(attribute.node, relationFieldSpec, { ...base, selfModel: model, field });
+      if (!read.ok) return undefined;
+      return { relation: read.value, joinsChecked: !keyStopped && refusedFieldAttributes(model, field).size === 0 };
     },
     isFieldExcluded: (field) => field.attributes.some((attribute) => attribute.name === IDB_EXCLUDE_ATTR),
     isFieldIgnored,
