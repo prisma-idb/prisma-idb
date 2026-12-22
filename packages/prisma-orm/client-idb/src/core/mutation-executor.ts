@@ -47,7 +47,7 @@ import {
 } from "./mutation-defaults";
 import { absentAsNull, snapshotJsonFields } from "@prisma-idb/target-idb/runtime";
 import { buildCatalog } from "./planner/catalog";
-import { DeletedRows } from "./delete-plan";
+import { DeletedRows, indexEntryTokens } from "./delete-plan";
 import { ActionWrites, type RowCheck, type SatisfiedForeignKey } from "./action-writes";
 import { fieldValueChanged, preserveDecimalKeySpelling } from "./decimal-identity";
 import { lowerExists, lowerRows, lowerWrite, type RowsRequest, type WriteRequest } from "./planner/lower";
@@ -1664,13 +1664,19 @@ async function runDeleteActions(
 ): Promise<DeletedRows> {
   const deleted = new DeletedRows();
   const writes = new ActionWrites();
-  const storeName = getStoreName(contract, modelName);
-  const keyPath = getKeyPath(contract, modelName);
   const queue: DeleteEvent[] = [];
-  for (const row of rows) {
-    const { index, added } = deleted.add(storeName, extractKeyFromRow(row, keyPath));
-    if (added) queue.push({ kind: "deleted", modelName, row, index });
-  }
+  const markDeleted = (model: string, row: Record<string, unknown>): { index: number; added: boolean } => {
+    const storeName = getStoreName(contract, model);
+    const marked = deleted.add(model, storeName, extractKeyFromRow(row, getKeyPath(contract, model)), row);
+    writes.forgetParents();
+    if (marked.added) {
+      queue.push({ kind: "deleted", modelName: model, row, index: marked.index });
+      // A row with no child references has no actions to run.
+      if (getChildEnforcementEdges(contract, model).length === 0) deleted.markProcessed(marked.index);
+    }
+    return marked;
+  };
+  for (const row of rows) markDeleted(modelName, row);
 
   for (let i = 0; i < queue.length; i++) {
     const event = queue[i]!;
@@ -1680,7 +1686,8 @@ async function runDeleteActions(
     }
 
     const { modelName: model, row, index } = event;
-    for (const edge of getChildEnforcementEdges(contract, model)) {
+    const edges = getChildEnforcementEdges(contract, model);
+    for (const [edgePosition, edge] of edges.entries()) {
       switch (edge.onDelete) {
         case "noAction":
         case "restrict": {
@@ -1692,12 +1699,8 @@ async function runDeleteActions(
           break;
         }
         case "cascade": {
-          const childKeyPath = getKeyPath(contract, edge.relatedModelName);
           for (const child of await liveChildren(scope, contract, edge, row, index, deleted)) {
-            const added = deleted.add(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath));
-            writes.forgetParents();
-            deleted.link(index, added.index);
-            queue.push({ kind: "deleted", modelName: edge.relatedModelName, row: child, index: added.index });
+            deleted.link(index, markDeleted(edge.relatedModelName, child).index);
           }
           break;
         }
@@ -1713,6 +1716,7 @@ async function runDeleteActions(
           const children = await liveChildren(scope, contract, edge, row, index, deleted);
           if (children.length === 0) break;
           const childPatch = buildSetDefaultPatch(contract, edge);
+          await releaseDefaultEntries(scope, contract, edge, children, childPatch, deleted, { index, edgePosition });
           for (const check of await patchRows(scope, contract, edge.relatedModelName, children, childPatch, writes)) {
             queue.push(check);
           }
@@ -1725,8 +1729,101 @@ async function runDeleteActions(
         }
       }
     }
+    deleted.markProcessed(index);
   }
   return deleted;
+}
+
+/** The row whose actions are running, and the position of the action in its edge list. */
+interface RunningAction {
+  readonly index: number;
+  readonly edgePosition: number;
+}
+
+/**
+ * Removes the deleted rows that still hold a unique-index entry a `setDefault`
+ * patch is about to give one of `children`. Postgres removes a statement's
+ * deleted rows at once, so their entries are free, but here they stay in
+ * their stores until the statement ends.
+ *
+ * A holder leaves its store early, together with the deleted rows below it
+ * and children first, once no more rows that reference any of them can be
+ * found: each one's own actions have run, or no row references it through
+ * the ones still to run. Otherwise this throws, since the sync server needs
+ * those rows deleted first.
+ */
+async function releaseDefaultEntries(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  edge: ChildEnforcementEdge,
+  children: readonly Record<string, unknown>[],
+  patch: Record<string, unknown>,
+  deleted: DeletedRows,
+  running: RunningAction
+): Promise<void> {
+  const storeName = edge.relatedStoreName;
+  if (!deleted.hasAny(storeName)) return;
+  const catalog = buildCatalog(contract, storeName, edge.relatedModelName);
+  const indexes = catalog.indexes.filter(
+    (index) => index.unique && index.indexName !== undefined && index.fields.some((field) => field in patch)
+  );
+  if (indexes.length === 0) return;
+  const meta = makePlanMeta(contract);
+  const childKeyPath = getKeyPath(contract, edge.relatedModelName);
+  for (const child of children) {
+    const patched = { ...child, ...patch };
+    for (const index of indexes) {
+      for (const token of indexEntryTokens(patched, index, catalog)) {
+        for (const holder of deleted.holdersOf(storeName, index, catalog, token)) {
+          const subtree = deleted.subtree(holder);
+          for (const unfinished of subtree.unfinished) {
+            const fromEdge = unfinished === running.index ? running.edgePosition + 1 : 0;
+            const { modelName, row } = deleted.rowAt(unfinished);
+            if (await isReferenced(scope, contract, modelName, row, fromEdge)) {
+              const holderName = `${edge.relatedModelName} '${keyToken(deleted.rowAt(holder).key)}'`;
+              const blockerName = `${modelName} '${keyToken(deleted.rowAt(unfinished).key)}'`;
+              const blocked =
+                unfinished === holder
+                  ? "and rows still reference it through actions that haven't run"
+                  : `and ${blockerName}, which it removes with it, is still referenced through actions that haven't run`;
+              throw new Error(
+                `Cannot set ${edge.relatedModelName} '${keyToken(extractKeyFromRow(child, childKeyPath))}' to its default on relation '${edge.relationName}': ` +
+                  `${holderName}, which this delete also removes, still holds that value in unique index '${index.indexName}', ${blocked}. ` +
+                  `Change or delete the rows that reference ${blockerName} first, then retry.`
+              );
+            }
+            // No row references it now through the actions still to run.
+            deleted.markProcessed(unfinished);
+          }
+          for (const rowIndex of subtree.order) {
+            const { storeName: rowStore, key } = deleted.rowAt(rowIndex);
+            await scope.execute({ meta, kind: "delete", storeName: rowStore, key } as IdbAtomicPlan);
+            deleted.markRemoved(rowIndex);
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * `true` if any row references `row` through `modelName`'s child references
+ * from `fromEdge` on. A child that a `setNull` or `setDefault` action changes
+ * counts too: a later action of the same statement may still delete it, and
+ * its delete must reach the outbox before `row`'s.
+ */
+async function isReferenced(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  modelName: string,
+  row: Record<string, unknown>,
+  fromEdge: number
+): Promise<boolean> {
+  const meta = makePlanMeta(contract);
+  for (const edge of getChildEnforcementEdges(contract, modelName).slice(fromEdge)) {
+    if (await childExists(scope, contract, meta, edge, row)) return true;
+  }
+  return false;
 }
 
 function deleteRestricted(

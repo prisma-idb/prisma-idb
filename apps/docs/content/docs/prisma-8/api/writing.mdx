@@ -263,6 +263,7 @@ Deleted rows are removed from their stores children first, so the outbox holds a
 These differences can change which writes succeed:
 
 - **`SetNull` and `SetDefault`** don't run the child's own `onUpdate` actions, so grandchildren that reference the changed foreign key keep the old value instead of being updated or rejected.
+- **`SetDefault` onto a unique value that a deleted row holds.** Postgres frees a deleted row's unique values at once. The client keeps the rows a delete removes until the delete finishes, so it removes such a row early, after the rows that reference it. When a row still references it, or a deleted row below it, through an action that hasn't run yet, the delete fails and names the row whose references you need to change or delete first, even where Postgres would accept the delete.
 - **Table ordering** uses the store name rather than the SQL table name. A `@@map` that only lowercases the model name's first letter, such as `@@map("comment")` on `Comment`, is ordered as the model name.
 
 #### Referenced fields are unique
