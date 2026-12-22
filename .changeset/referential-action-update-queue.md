@@ -10,5 +10,4 @@ Queue `onUpdate` referential actions after an update writes its rows, following 
 - **`SetDefault` (behavior change).** An update-side `SetDefault` with no child rows no longer builds or checks its default. A default equal to the old referenced value now fails with the `Restrict` error, unless another row now holds that value.
 - **`NoAction` (the default).** An update no longer fails when an earlier action of the same update gave another row the values the children reference, as Postgres's `NO ACTION` check allows. `Restrict` still fails.
 - **Errors.** A primary-key change on a row that other rows reference now fails with the primary-key error instead of the `Restrict` error. The `Restrict` error on update now says that child records still reference the old values.
-- **Known difference.** `SetNull` and `SetDefault` don't run the child's own `onUpdate` actions.
 - **Sync limitation.** A child that `SetDefault` resets to a missing row, before a later action of the same update changes it again, still reaches the outbox as its own update, which the sync server rejects.
