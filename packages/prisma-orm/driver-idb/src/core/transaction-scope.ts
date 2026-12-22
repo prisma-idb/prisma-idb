@@ -113,8 +113,14 @@ class IdbTransactionScopeImpl implements IdbTransactionScope {
 
       const fail = (error: unknown) => {
         this.#pending.delete(fail);
+        // Abort in a microtask, not inside the request's error handler.
+        // fake-indexeddb aborts the transaction itself as soon as the handler
+        // returns, and an abort from inside the handler makes it undo the
+        // writes twice. A browser runs the microtask before its own abort.
+        // Queue it before rejecting, so the abort runs before any handler of
+        // the rejection can issue another request.
+        queueMicrotask(() => this.rollback());
         reject(error);
-        this.rollback();
       };
       this.#pending.add(fail);
       executeOpInTx(

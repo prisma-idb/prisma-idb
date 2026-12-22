@@ -98,6 +98,8 @@ Deleted rows stay in their stores until the statement's actions finish. Then the
 - **Rows that reference each other in a cycle.** The server refuses a `restrict` or `noAction` delete while the other row exists, and a `cascade` removes the other row before that row's own event arrives.
 - **A child that `setDefault` resets to a missing row** and a later action of the same statement deletes or writes again. The client skips the reset's check, as Postgres does, but the reset still reaches the outbox as its own update, and the server rejects it.
 
+A deleted row that stays in its store also keeps its unique index entries, and IndexedDB checks unique indexes on every write. So a `setDefault` onto a unique value that a deleted row holds would fail where Postgres succeeds. The client removes that row early, together with the deleted rows below it, once no row references it, or a deleted row below it, through an action that hasn't run yet. Otherwise the delete fails and names the row whose references you need to change or delete first, even where Postgres would accept the delete. The client can't yet tell whether a later action deletes such a row, and that row's delete must reach the outbox first.
+
 ### Why the defaults match Postgres, not Prisma 7
 
 Prisma 7 defaulted `onUpdate` to `cascade`, and `onDelete` to `setNull` for optional relations. Prisma 8 emits no `ON DELETE` or `ON UPDATE` clause for an action you don't declare, so Postgres uses `NO ACTION`, which rejects the change. Postgres checks `NO ACTION` in the same order as `RESTRICT`. It differs in two ways that can't arise here:
