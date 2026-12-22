@@ -174,7 +174,8 @@ model Todo {
 - **Cardinality.** One-to-one, many-to-one, and one-to-many relations are supported. A many-to-many relation requires an explicit join model.
 - **Compound foreign keys.** The `fields` and `references` lists pair the field names by position. For example, `@relation(fields: [orgId, userId], references: [orgId, id])`.
 - **Unique references.** `references` must name the parent's `@id` fields, or fields that one `@unique` or `@@unique([...])` covers exactly, in any order, as a Postgres foreign key requires. Otherwise contract emission fails with `IDB_NON_UNIQUE_RELATION_REFERENCE`. A wider `@@unique` doesn't count.
-- **Referential actions.** `onDelete` and `onUpdate` each default to `NoAction`, as in Postgres. Both accept `Cascade`, `SetNull`, `SetDefault`, `Restrict`, and `NoAction`. `NoAction` also passes when another row now holds the values the children reference.
+- **Optional relations.** A relation field with `fields` is optional (`User?`) exactly when one of its foreign-key fields is optional. Otherwise contract emission fails with `IDB_INVALID_RELATION`.
+- **Referential actions.** `onDelete` and `onUpdate` each default to `NoAction`, as in Postgres. Both accept `Cascade`, `SetNull`, `SetDefault`, `Restrict`, and `NoAction`. `NoAction` also passes when another row now holds the values the children reference. `SetNull` needs every foreign-key field to be optional.
 
 The client enforces foreign keys and referential actions. See [Foreign keys and referential actions](/docs/prisma-8/api/writing#foreign-keys-and-referential-actions) for the write rules.
 

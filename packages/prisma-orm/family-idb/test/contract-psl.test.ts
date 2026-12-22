@@ -832,9 +832,9 @@ describe("interpretPslDocumentToIdbContract", () => {
           posts Post[]
         }
         model Post {
-          id     String @id
-          userId String
-          user   User   @relation(fields: [userId], references: [id], onUpdate: SetNull)
+          id     String  @id
+          userId String?
+          user   User?   @relation(fields: [userId], references: [id], onUpdate: SetNull)
         }
       `);
       expect(result.ok).toBe(true);
@@ -842,6 +842,54 @@ describe("interpretPslDocumentToIdbContract", () => {
 
       const postModel = result.value.domain.namespaces[NS]!.models["Post"] as unknown as TestContractModel;
       expect(postModel.storage.foreignKeys).toEqual([{ relation: "user", onUpdate: "setNull" }]);
+    });
+
+    it.each([
+      ["String?", "User", "is required, but a foreign-key field it joins on is optional"],
+      ["String", "User?", "is optional, but every foreign-key field is required"],
+    ])("rejects a relation whose optionality contradicts its foreign key (%s, %s)", (fk, relation, message) => {
+      const result = interpret(`
+        model User {
+          id    String @id
+          posts Post[]
+        }
+        model Post {
+          id     String @id
+          userId ${fk}
+          user   ${relation} @relation(fields: [userId], references: [id])
+        }
+      `);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "IDB_INVALID_RELATION", message: expect.stringContaining(message) }),
+        ])
+      );
+    });
+
+    it.each(["onDelete", "onUpdate"])("rejects %s: SetNull on a required foreign-key field", (kind) => {
+      const result = interpret(`
+        model User {
+          id    String @id
+          posts Post[]
+        }
+        model Post {
+          id     String @id
+          userId String
+          user   User   @relation(fields: [userId], references: [id], ${kind}: SetNull)
+        }
+      `);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: "IDB_INVALID_RELATION",
+            message: expect.stringContaining(`declares ${kind}: SetNull, but its foreign key has a required field`),
+          }),
+        ])
+      );
     });
 
     it("lists every foreign key in field declaration order", () => {
