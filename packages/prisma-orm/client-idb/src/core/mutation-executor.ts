@@ -48,6 +48,7 @@ import {
 import { absentAsNull, snapshotJsonFields } from "@prisma-idb/target-idb/runtime";
 import { buildCatalog } from "./planner/catalog";
 import { DeletedRows } from "./delete-plan";
+import { ActionWrites, type RowCheck, type SatisfiedForeignKey } from "./action-writes";
 import { fieldValueChanged, preserveDecimalKeySpelling } from "./decimal-identity";
 import { lowerExists, lowerRows, lowerWrite, type RowsRequest, type WriteRequest } from "./planner/lower";
 import { planQuery } from "./planner/plan";
@@ -919,7 +920,8 @@ async function readChildren(
 }
 
 /**
- * Writes `patch` to each of `rows`, one update by key. The patch is checked
+ * Writes `patch` to each of `rows`, one update by key, and returns the
+ * foreign-key check to queue for each written row. The patch is checked
  * against the model only when there is a row to write, so an action with no
  * children never fails, as in Postgres.
  */
@@ -928,17 +930,22 @@ async function patchRows(
   contract: IdbContract,
   modelName: string,
   rows: readonly Record<string, unknown>[],
-  patch: Record<string, unknown>
-): Promise<void> {
-  if (rows.length === 0) return;
+  patch: Record<string, unknown>,
+  writes: ActionWrites,
+  satisfied?: SatisfiedForeignKey
+): Promise<RowCheck[]> {
+  if (rows.length === 0) return [];
   assertValidRecord(contract, modelName, "update", patch);
   const meta = makePlanMeta(contract);
   const storeName = getStoreName(contract, modelName);
   const keyPath = getKeyPath(contract, modelName);
+  const checks: RowCheck[] = [];
   for (const row of rows) {
     const key = extractKeyFromRow(row, keyPath);
     await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
+    checks.push(writes.record(modelName, storeName, key, { ...row, ...patch }, patch, satisfied));
   }
+  return checks;
 }
 
 /**
@@ -980,67 +987,62 @@ function buildSetDefaultPatch(contract: IdbContract, def: RelationDefinition): R
 }
 
 /**
- * A check that the default a `setDefault` action wrote references a real
- * parent row. Postgres checks the child's new foreign key when its own check
- * trigger runs, after the events queued before it, so the check is queued
- * the same way.
+ * Runs a queued foreign-key check for a child row an action wrote. It checks
+ * every foreign key of the row that an action changed during the statement,
+ * against parent rows that still exist, leaving out the rows in `deleted`.
+ * A key with a null field isn't checked, like SQL's default `MATCH SIMPLE`.
+ * Nothing is checked when the row was deleted, or written again, before the
+ * check runs, as in Postgres.
  */
-interface SetDefaultCheck {
-  readonly kind: "setDefaultCheck";
-  /** The parent model the default must reference. */
-  readonly modelName: string;
-  readonly def: RelationDefinition;
-  readonly patch: Record<string, unknown>;
-  /** The child rows the default was written to, by key. */
-  readonly childKeys: readonly IDBValidKey[];
-}
-
-/** Queue a check for each `setDefault` write whose default is not null. */
-function setDefaultCheck(
+async function runRowCheck(
+  scope: IdbTransactionScope,
   contract: IdbContract,
-  modelName: string,
-  def: RelationDefinition,
-  patch: Record<string, unknown>,
-  children: readonly Record<string, unknown>[]
-): SetDefaultCheck[] {
-  if (children.length === 0) return [];
-  if (def.targetFields.some((field) => patch[field] === null || patch[field] === undefined)) return [];
-  const keyPath = getKeyPath(contract, def.relatedModelName);
-  const childKeys = children.map((child) => extractKeyFromRow(child, keyPath));
-  return [{ kind: "setDefaultCheck", modelName, def, patch, childKeys }];
+  check: RowCheck,
+  writes: ActionWrites,
+  deleted?: DeletedRows
+): Promise<void> {
+  if (deleted?.has(check.storeName, check.key)) return;
+  const latest = writes.latest(check);
+  if (!latest) return;
+  const { row, fields, satisfied } = latest;
+  const meta = makePlanMeta(contract);
+  for (const def of getRelationDefinitions(contract, check.modelName)) {
+    if (def.cardinality !== "N:1") continue;
+    if (!def.localFields.some((field) => fields.has(field))) continue;
+    if (
+      satisfied &&
+      def.relatedModelName === satisfied.parentModel &&
+      sameFields(def.localFields, satisfied.fields) &&
+      sameFields(def.targetFields, satisfied.parentFields)
+    ) {
+      continue;
+    }
+    const values = def.localFields.map((field) => row[field]);
+    if (values.some((value) => value === null || value === undefined)) continue;
+    const filter = deleted?.filterFor(contract, def.relatedModelName);
+    if (await rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values, filter)) continue;
+    throw new Error(
+      `FK violation on relation '${def.relationName}': a referential action set ${check.modelName} ` +
+        `'${keyToken(check.key)}' to ${describeTuple(def.localFields, values)}, but no ${def.relatedModelName} with ` +
+        `${describeTuple(def.targetFields, values)} exists. A setDefault action needs a @default(...) that references an existing row.`
+    );
+  }
 }
 
 /**
- * Throws unless the default a `setDefault` action wrote references a parent
- * row that still exists, leaving out the rows in `deleted`. Without this
- * check, `setDefault` would leave a dangling foreign key. A child the same
- * statement deleted afterwards needs no check, as in Postgres.
+ * Adds the parent stores of `childModel`'s foreign keys that share a field
+ * with `fields`, which an action writes. The child's row check reads them.
  */
-async function runSetDefaultCheck(
-  scope: IdbTransactionScope,
+function addActionCheckStores(
   contract: IdbContract,
-  check: SetDefaultCheck,
-  deleted?: DeletedRows
-): Promise<void> {
-  const { modelName, def, patch, childKeys } = check;
-  if (deleted && childKeys.every((key) => deleted.has(def.relatedStoreName, key))) return;
-  const values = def.targetFields.map((field) => patch[field]);
-  const meta = makePlanMeta(contract);
-  const exists = await rowExists(
-    scope,
-    contract,
-    meta,
-    modelName,
-    def.localFields,
-    values,
-    deleted?.filterFor(contract, modelName)
-  );
-  if (!exists) {
-    throw new Error(
-      `setDefault referential action on relation '${def.relationName}' would set ` +
-        `${def.relatedModelName} to ${describeTuple(def.targetFields, values)}, but no ${modelName} with ` +
-        `${describeTuple(def.localFields, values)} exists — the declared default does not reference a real row.`
-    );
+  childModel: string,
+  fields: readonly string[],
+  stores: Set<string>
+): void {
+  for (const def of getRelationDefinitions(contract, childModel)) {
+    if (def.cardinality === "N:1" && def.localFields.some((field) => fields.includes(field))) {
+      stores.add(def.relatedStoreName);
+    }
   }
 }
 
@@ -1604,6 +1606,9 @@ export function collectDeleteStoreNames(contract: IdbContract, modelName: string
     for (const edge of getChildEnforcementEdges(contract, mName)) {
       stores.add(edge.relatedStoreName);
       if (edge.onDelete === "cascade") walk(edge.relatedModelName);
+      if (edge.onDelete === "setNull" || edge.onDelete === "setDefault") {
+        addActionCheckStores(contract, edge.relatedModelName, edge.targetFields, stores);
+      }
     }
   }
 
@@ -1611,7 +1616,7 @@ export function collectDeleteStoreNames(contract: IdbContract, modelName: string
   return [...stores];
 }
 
-/** A queued `onDelete` event: a deleted row whose children need their actions, or a `setDefault` check. */
+/** A queued `onDelete` event: a deleted row whose children need their actions, or a child row's foreign-key check. */
 type DeleteEvent =
   | {
       readonly kind: "deleted";
@@ -1620,7 +1625,7 @@ type DeleteEvent =
       /** The row's index in {@link DeletedRows}. */
       readonly index: number;
     }
-  | SetDefaultCheck;
+  | RowCheck;
 
 /**
  * Runs the `onDelete` actions for `rows` of `modelName`, which one delete
@@ -1640,9 +1645,9 @@ type DeleteEvent =
  *   child that is already marked, as in a cycle or a self-referencing tree,
  *   is not visited again.
  * - `setNull` and `setDefault` write the children that are not being deleted,
- *   and stop there. A `setDefault` with no matching children skips building
- *   and checking its default. A `setDefault` default is checked once the
- *   events queued before it have run.
+ *   and stop there. Each written child's foreign keys are checked once the
+ *   events queued before the check have run. A `setDefault` with no matching
+ *   children doesn't build its default.
  *
  * The order matters. A `restrict` that runs before a cascade removes the
  * child it checks rejects the delete, and one that runs after passes.
@@ -1654,6 +1659,7 @@ async function runDeleteActions(
   rows: readonly Record<string, unknown>[]
 ): Promise<DeletedRows> {
   const deleted = new DeletedRows();
+  const writes = new ActionWrites();
   const storeName = getStoreName(contract, modelName);
   const keyPath = getKeyPath(contract, modelName);
   const queue: DeleteEvent[] = [];
@@ -1662,11 +1668,10 @@ async function runDeleteActions(
     if (added) queue.push({ kind: "deleted", modelName, row, index });
   }
 
-  const meta = makePlanMeta(contract);
   for (let i = 0; i < queue.length; i++) {
     const event = queue[i]!;
-    if (event.kind === "setDefaultCheck") {
-      await runSetDefaultCheck(scope, contract, event, deleted);
+    if (event.kind === "rowCheck") {
+      await runRowCheck(scope, contract, event, writes, deleted);
       continue;
     }
 
@@ -1675,16 +1680,11 @@ async function runDeleteActions(
       switch (edge.onDelete) {
         case "noAction":
         case "restrict": {
-          const blocked = deleted.hasAny(edge.relatedStoreName)
-            ? (await liveChildren(scope, contract, edge, row, index, deleted)).length > 0
-            : await childExists(scope, contract, meta, edge, row);
-          if (blocked) {
-            const rowKey = keyToken(extractKeyFromRow(row, getKeyPath(contract, model)));
-            throw new Error(
-              `Cannot delete ${model} '${rowKey}': child records exist on relation '${edge.relationName}'. ` +
-                `Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in ${edge.relatedModelName}.`
-            );
+          if (await liveChildExists(scope, contract, edge, row, deleted)) {
+            throw deleteRestricted(contract, model, row, edge);
           }
+          // The children left are being deleted. Link them so they leave their stores first.
+          if (deleted.hasAny(edge.relatedStoreName)) await liveChildren(scope, contract, edge, row, index, deleted);
           break;
         }
         case "cascade": {
@@ -1698,23 +1698,61 @@ async function runDeleteActions(
         }
         case "setNull": {
           const children = await liveChildren(scope, contract, edge, row, index, deleted);
-          if (children.length === 0) break;
           const childPatch = Object.fromEntries(edge.targetFields.map((field) => [field, null]));
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
+          for (const check of await patchRows(scope, contract, edge.relatedModelName, children, childPatch, writes)) {
+            queue.push(check);
+          }
           break;
         }
         case "setDefault": {
           const children = await liveChildren(scope, contract, edge, row, index, deleted);
           if (children.length === 0) break;
           const childPatch = buildSetDefaultPatch(contract, edge);
-          await patchRows(scope, contract, edge.relatedModelName, children, childPatch);
-          queue.push(...setDefaultCheck(contract, model, edge, childPatch, children));
+          for (const check of await patchRows(scope, contract, edge.relatedModelName, children, childPatch, writes)) {
+            queue.push(check);
+          }
+          // A default equal to the deleted row's values leaves the children referencing it. Postgres
+          // checks for that right after the action, before any later action can delete them.
+          if (await liveChildExists(scope, contract, edge, row, deleted)) {
+            throw deleteRestricted(contract, model, row, edge);
+          }
           break;
         }
       }
     }
   }
   return deleted;
+}
+
+function deleteRestricted(
+  contract: IdbContract,
+  modelName: string,
+  row: Record<string, unknown>,
+  edge: ChildEnforcementEdge
+): Error {
+  const rowKey = keyToken(extractKeyFromRow(row, getKeyPath(contract, modelName)));
+  return new Error(
+    `Cannot delete ${modelName} '${rowKey}': child records exist on relation '${edge.relationName}'. ` +
+      `Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in ${edge.relatedModelName}.`
+  );
+}
+
+/**
+ * `true` if a child that the statement doesn't delete references the deleted
+ * `row` through `edge`. It stops at the first such child.
+ */
+async function liveChildExists(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  edge: ChildEnforcementEdge,
+  row: Record<string, unknown>,
+  deleted: DeletedRows
+): Promise<boolean> {
+  const values = referencedValues(edge, row);
+  if (!values) return false;
+  const filter = deleted.filterFor(contract, edge.relatedModelName);
+  const meta = makePlanMeta(contract);
+  return rowExists(scope, contract, meta, edge.relatedModelName, edge.targetFields, values, filter);
 }
 
 /**
@@ -1744,36 +1782,28 @@ async function liveChildren(
 }
 
 /**
- * Deletes rows a delete statement removed from their stores, children first,
- * in the order {@link liveChildren} explains.
- * `skip` leaves out the rows the statement started with, for a caller that
- * deletes them itself.
+ * Deletes the rows a delete statement removed from their stores, children
+ * first, in the order {@link liveChildren} explains.
  */
-async function deleteFoundRows(
-  scope: IdbTransactionScope,
-  contract: IdbContract,
-  deleted: DeletedRows,
-  skip = 0
-): Promise<void> {
+async function deleteFoundRows(scope: IdbTransactionScope, contract: IdbContract, deleted: DeletedRows): Promise<void> {
   const meta = makePlanMeta(contract);
-  for (const { storeName, key } of deleted.childrenFirst(skip)) {
+  for (const { storeName, key } of deleted.childrenFirst()) {
     await scope.execute({ meta, kind: "delete", storeName, key } as IdbAtomicPlan);
   }
 }
 
 /**
- * Runs the `onDelete` actions for one `row` of `modelName` about to be
- * deleted, and deletes the rows its cascades reach, children first. The
- * caller deletes `row` itself afterwards. See {@link runDeleteActions}.
+ * Deletes `row` of `modelName` inside `scope` and runs its `onDelete`
+ * actions, as {@link executeDeleteWithReferentialActions} does. For callers
+ * that already hold a transaction, such as sync pull.
  */
-export async function applyReferentialActionsForRow(
+export async function deleteRowWithReferentialActions(
   scope: IdbTransactionScope,
   contract: IdbContract,
   modelName: string,
   row: Record<string, unknown>
 ): Promise<void> {
-  const deleted = await runDeleteActions(scope, contract, modelName, [row]);
-  await deleteFoundRows(scope, contract, deleted, 1);
+  await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, [row]));
 }
 
 /** Delete a keyed row with its child actions atomically, or throw `P2025` before committing if missing. */

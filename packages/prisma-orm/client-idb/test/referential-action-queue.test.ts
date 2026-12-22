@@ -631,6 +631,45 @@ const setDefaultContract = defineContract({
   },
 });
 
+/**
+ * Child.(x, y) references Parent.(a, b) and resets to ("missing", "same").
+ * Child.(z, y), declared after it, references Parent.(c, b) and is set to
+ * null. The two foreign keys share y.
+ */
+function overlappingKeysContract() {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Parent: {
+        store: "parents",
+        key: "id",
+        fields: { id: "String", a: "String", b: "String", c: "String" },
+        indexes: { byAB: { keyPath: ["a", "b"], unique: true }, byCB: { keyPath: ["c", "b"], unique: true } },
+        relations: {
+          viaAB: { to: "Child", cardinality: "1:N", on: { local: ["a", "b"], target: ["x", "y"] } },
+          viaCB: { to: "Child", cardinality: "1:N", on: { local: ["c", "b"], target: ["z", "y"] } },
+        },
+      },
+      Child: {
+        store: "children",
+        key: "id",
+        fields: { id: "String", x: "String?", y: "String?", z: "String?" },
+        fieldDefaults: { x: "missing", y: "same" },
+        relations: {
+          ab: {
+            to: "Parent",
+            cardinality: "N:1",
+            on: { local: ["x", "y"], target: ["a", "b"] },
+            onDelete: "setDefault",
+          },
+          cb: { to: "Parent", cardinality: "N:1", on: { local: ["z", "y"], target: ["c", "b"] }, onDelete: "setNull" },
+        },
+      },
+    },
+  });
+}
+
 describe("setDefault checks", () => {
   it("rejects a default whose row the same statement deletes", async () => {
     const env = await setup(setDefaultContract);
@@ -639,7 +678,9 @@ describe("setDefault checks", () => {
     await env.orm["users"]!.create({ id: "u1" });
     await env.orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: null });
 
-    await expect(env.orm["users"]!.deleteAll().toArray()).rejects.toThrow(/does not reference a real row/);
+    await expect(env.orm["users"]!.deleteAll().toArray()).rejects.toThrow(
+      /a referential action set .*, but no User with .* exists/
+    );
     expect(await getAllRows(env.db, "users")).toHaveLength(2);
     expect((await getAllRows(env.db, "posts"))[0]?.["authorId"]).toBe("u1");
   });
@@ -657,6 +698,125 @@ describe("setDefault checks", () => {
 
     expect(await getAllRows(env.db, "users")).toEqual([]);
     expect(await getAllRows(env.db, "posts")).toEqual([]);
+  });
+
+  it("rejects a default equal to the deleted row's key before a later cascade deletes the child", async () => {
+    // The reset leaves the post referencing the deleted "system" user.
+    // Postgres checks for that right after the action and rejects the
+    // delete, before the editor cascade can remove the post.
+    const env = await setup(setDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["posts"]!.create({ id: "p1", authorId: "system", editorId: "system" });
+
+    await expect(env.orm["users"]!.delete("system")).rejects.toThrow(
+      /Cannot delete User 'system': child records exist/
+    );
+    expect(await getAllRows(env.db, "users")).toEqual([{ id: "system" }]);
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorId: "system", editorId: "system" }]);
+  });
+
+  it("checks the child's foreign keys as a later action leaves them", async () => {
+    // The first action sets (x, y) to ("missing", "same"). The second nulls
+    // (z, y), which nulls y too, so (x, y) references nothing under MATCH
+    // SIMPLE. Postgres checks only the row's latest version and commits.
+    const contract = overlappingKeysContract();
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["parents"]!.create({ id: "p", a: "pa", b: "same", c: "pc" });
+    await env.orm["children"]!.create({ id: "k", x: "pa", y: "same", z: "pc" });
+
+    await env.orm["parents"]!.delete("p");
+
+    expect(await getAllRows(env.db, "parents")).toEqual([]);
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "missing", y: null, z: null }]);
+  });
+
+  it("still checks a foreign key an earlier action set when a later action writes the row again", async () => {
+    // The first action sets x to "missing" and the second nulls z. Postgres
+    // checks every foreign key of a row version the transaction wrote, so the
+    // dangling x is rejected even though the second write didn't touch it.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            xs: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["x"] } },
+            zs: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["z"] } },
+          },
+        },
+        Child: {
+          store: "children",
+          key: "id",
+          fields: { id: "String", x: "String", z: "String?" },
+          fieldDefaults: { x: "missing" },
+          relations: {
+            xUser: { to: "User", cardinality: "N:1", on: { local: ["x"], target: ["id"] }, onDelete: "setDefault" },
+            zUser: { to: "User", cardinality: "N:1", on: { local: ["z"], target: ["id"] }, onDelete: "setNull" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u" });
+    await env.orm["children"]!.create({ id: "k", x: "u", z: "u" });
+
+    await expect(env.orm["users"]!.delete("u")).rejects.toThrow(
+      /FK violation on relation 'xUser': a referential action set Child 'k' to x='missing'/
+    );
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "u", z: "u" }]);
+  });
+
+  it("checks another model's foreign key on the reset field inside the same transaction", async () => {
+    // Child.x references both User.id and Team.id. Resetting x through the
+    // user relation must check the team relation too, so the delete opens
+    // the teams store as well.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: { children: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["x"] } } },
+        },
+        Team: {
+          store: "teams",
+          key: "id",
+          fields: { id: "String" },
+          relations: { children: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["x"] } } },
+        },
+        Child: {
+          store: "children",
+          key: "id",
+          fields: { id: "String", x: "String" },
+          fieldDefaults: { x: "system" },
+          relations: {
+            user: { to: "User", cardinality: "N:1", on: { local: ["x"], target: ["id"] }, onDelete: "setDefault" },
+            team: { to: "Team", cardinality: "N:1", on: { local: ["x"], target: ["id"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["users"]!.create({ id: "u" });
+    await env.orm["teams"]!.create({ id: "u" });
+    await env.orm["children"]!.create({ id: "k", x: "u" });
+
+    await expect(env.orm["users"]!.delete("u")).rejects.toThrow(
+      /FK violation on relation 'team': a referential action set Child 'k' to x='system', but no Team/
+    );
+    await env.orm["teams"]!.create({ id: "system" });
+    await env.orm["users"]!.delete("u");
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "system" }]);
   });
 
   it("skips building the default patch when no child matches, including for a null referenced tuple", async () => {

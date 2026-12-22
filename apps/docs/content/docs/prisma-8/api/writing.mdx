@@ -237,6 +237,34 @@ Cannot delete User 'user_1': child records exist on relation 'todos'. Delete tho
 
 Both actions default to `Restrict`, matching Postgres, where an undeclared action is `NO ACTION`. So a synced app's client and server refuse the same changes. An update only triggers `onUpdate` when a referenced value actually changes.
 
+#### Order of actions
+
+A delete follows Postgres's statement order:
+
+1. The delete marks all of its rows deleted first. For `deleteAll()`, that is every row the filter matches.
+2. Then each row's actions run, one relation at a time: child tables in name order, then each child's relations in the order the schema declares them.
+3. When a `Cascade` deletes child rows, their own actions run after everything already waiting, not right away.
+4. A child that `SetNull` or `SetDefault` changes has its changed foreign keys checked once the actions queued before the check have run. The check uses the child's latest values and is skipped if a later action deletes the child.
+
+The order decides some writes. For example, if `Comment` has two relations to `User`, deleting a user whose comment uses both works when the `Cascade` relation is declared first. The comment is gone before the other relation checks it. If the `Restrict` relation is declared first, the delete fails.
+
+Some rows reference rows that the same write deletes. Those rows don't block the delete:
+
+- **`deleteAll()` can delete a whole tree.** A self-relation with the default `Restrict` doesn't stop it when the filter matches every row in the tree.
+- **Cycles end.** Two rows that cascade to each other are both deleted once.
+
+Deleted rows are removed from their stores children first, so the outbox holds a child's delete before its parent's. The sync server applies each outbox event on its own, so it can't replay these writes:
+
+- **Rows that reference each other in a cycle.** The server refuses a `Restrict` or `NoAction` delete while the other row exists, and a `Cascade` removes the other row before its own event arrives.
+- **A child that `SetDefault` resets to a missing row** and a later action of the same write deletes or changes again. The client skips the reset's check, as Postgres does, but the reset reaches the outbox as its own update, and the server rejects it.
+
+#### Differences from Postgres
+
+These differences can change which writes succeed:
+
+- **`SetNull` and `SetDefault`** don't run the child's own `onUpdate` actions, so grandchildren that reference the changed foreign key keep the old value instead of being updated or rejected.
+- **Table ordering** uses the store name rather than the SQL table name. A `@@map` that only lowercases the model name's first letter, such as `@@map("comment")` on `Comment`, is ordered as the model name.
+
 #### Referenced fields are unique
 
 A relation references the parent's primary key, or fields that one unique index covers exactly, so each child has at most one parent. Contract emission rejects any other reference with `IDB_NON_UNIQUE_RELATION_REFERENCE`, as Postgres rejects a foreign key without a matching unique constraint. These indexes don't count:

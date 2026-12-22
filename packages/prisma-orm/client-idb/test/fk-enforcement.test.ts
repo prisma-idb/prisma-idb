@@ -518,7 +518,9 @@ describe("delete — setDefault", () => {
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
     // No "system" user exists — the delete must be rejected, not silently
     // write a dangling authorId.
-    await expect(orm["users"]!.delete("u1" as never)).rejects.toThrow(/does not reference a real row/i);
+    await expect(orm["users"]!.delete("u1" as never)).rejects.toThrow(
+      /a referential action set .*, but no User with .* exists/
+    );
     expect(await getAllRows(db, "users")).toHaveLength(1);
     const posts = await getAllRows(db, "posts");
     expect(posts).toHaveLength(1);
@@ -718,7 +720,7 @@ describe("delete — setDefault on a compound relation", () => {
   it("refuses when the default tuple matches no single parent", async () => {
     // A "system" user exists, but in the wrong org.
     await orm["users"]!.create({ id: "system", orgId: "org-X", name: "System" });
-    await expect(orm["users"]!.delete("u1")).rejects.toThrow(/does not reference a real row/);
+    await expect(orm["users"]!.delete("u1")).rejects.toThrow(/a referential action set .*, but no User with .* exists/);
     expect(await getAllRows(db, "users")).toHaveLength(2);
   });
 });
@@ -2309,7 +2311,7 @@ describe("setDefault validation — default references the parent's primary key"
   it("throws when the default points at no row", async () => {
     await orm["users"]!.create({ id: "u1", name: "Alice" });
     await orm["posts"]!.create({ id: "p1", title: "x", authorId: "u1" });
-    await expect(orm["users"]!.delete("u1")).rejects.toThrow(/does not reference a real row/);
+    await expect(orm["users"]!.delete("u1")).rejects.toThrow(/a referential action set .*, but no User with .* exists/);
     expect((await getAllRows(db, "posts"))[0]!["authorId"]).toBe("u1");
     expect(await getAllRows(db, "users")).toHaveLength(1);
   });
@@ -2318,7 +2320,7 @@ describe("setDefault validation — default references the parent's primary key"
     // Deleting "system" would reset p1.authorId to "system" — the very row going away.
     await orm["users"]!.create({ id: "system", name: "System" });
     await orm["posts"]!.create({ id: "p1", title: "x", authorId: "system" });
-    await expect(orm["users"]!.delete("system")).rejects.toThrow(/does not reference a real row/);
+    await expect(orm["users"]!.delete("system")).rejects.toThrow(/Cannot delete User .system.: child records exist/);
     expect(await getAllRows(db, "users")).toHaveLength(1);
   });
 });
