@@ -462,7 +462,7 @@ export class SyncInterceptorExecutor implements IdbQueryExecutorWithTransaction 
  * directly against it (`add`, `update`, `delete`, `scan-write`) — this is
  * how `executeScalarCreateWithFkValidation`/`executeDeleteWithReferentialActions`/
  * `executeScalarUpdateWithFkValidation` (single-model writes gated by FK
- * validation or referential actions), `applyReferentialActionsForRow`
+ * validation or referential actions), the `onDelete` actions of a delete
  * (cascade/setNull on children when a parent is deleted), and the nested
  * relation-mutation-callback writes (`rel.create(...)`, `rel.connect(...)`,
  * `rel.disconnect(...)` via `executeNestedCreateMutation`/

@@ -582,14 +582,15 @@ describe("setDefault self-exclusion with a compound-keyed parent", () => {
   it("throws instead of silently dangling when deleting the row that IS the default's target — the row being deleted must not validate itself", async () => {
     const orm = idbOrm({ contract: compoundSetDefaultContract, executor });
     // The post references "system", which is also the default. Deleting that
-    // user resets the post to the same "system", which no longer exists. The
-    // user is still in its store while the check runs, so the check has to
-    // leave it out.
+    // user resets the post to the same "system", so the post still references
+    // the deleted user, and the delete is rejected as Postgres rejects it.
     await orm["users"]!.create({ orgId: "org1", id: "system", name: "The System User" } as never);
     await orm["users"]!.create({ orgId: "org1", id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "system" } as never);
 
-    await expect(orm["users"]!.delete(["org1", "system"] as never)).rejects.toThrow(/does not reference a real row/i);
+    await expect(orm["users"]!.delete(["org1", "system"] as never)).rejects.toThrow(
+      /Cannot delete User .*: child records exist/
+    );
     // The whole transaction rolled back: user still present, post untouched.
     expect(await getAllRows(db, "users")).toHaveLength(2);
     const posts = await getAllRows(db, "posts");

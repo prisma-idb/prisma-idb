@@ -70,9 +70,9 @@ export class DeletedRows {
   /**
    * The rows with each row after the rows that reference it, so children come
    * before their parents. Rows in a cycle come in the order the walk meets
-   * them. `skip` leaves out the rows added first.
+   * them.
    */
-  childrenFirst(skip = 0): Array<{ readonly storeName: string; readonly key: IDBValidKey }> {
+  childrenFirst(): Array<{ readonly storeName: string; readonly key: IDBValidKey }> {
     const order: number[] = [];
     const visited = new Set<number>();
     for (let start = 0; start < this.#rows.length; start++) {
@@ -95,6 +95,6 @@ export class DeletedRows {
         order.push(frame.index);
       }
     }
-    return order.filter((index) => index >= skip).map((index) => this.#rows[index]!);
+    return order.map((index) => this.#rows[index]!);
   }
 }
