@@ -44,7 +44,7 @@ The sync server strips the IndexedDB exclusion attributes and passes the ignore 
 | `@ignore` on a list backrelation               | Reports `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` |
 
 - **Sync.** `@@ignore` hides a model from the client API only. Its rows still sync: a pull writes them to IndexedDB, and a cascade that changes them is pushed. The model needs a single-field primary key and an ownership path to the root, like any synced model.
-- **Models that can't sync.** Add `@@idb.exclude` to an `@@ignore` model that has no primary key, has a compound key or has no ownership path.
+- **Models that can't sync.** Add `@@idb.exclude` to an `@@ignore` model that has no primary key, a compound key, an `@default(autoincrement())` key or no ownership path.
 - **Creates.** Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.
 - **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server. A server-only model can use an `@ignore` field in a key, an index or a relation, because the SQL contract keeps the field.
 
