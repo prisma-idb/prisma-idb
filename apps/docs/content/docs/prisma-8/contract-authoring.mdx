@@ -54,11 +54,12 @@ Only the relation that holds the foreign key declares actions, as in Prisma:
 
 TypeScript uses `"1:N"` for a backrelation and `"1:1"` or `"N:1"` for a to-one relation. For a backrelation, `on.local` names the parent key and `on.target` names the child's foreign key.
 
-A to-one relation's `nullable` setting follows the foreign key, as in upstream Prisma:
+The foreign key decides how each kind of relation behaves:
 
-- **An `"N:1"` relation** holds the foreign key. It is optional exactly when one of its local fields is nullable. `nullable` defaults to that, and an explicit value that disagrees fails with `IDB_INVALID_RELATION`.
+- **An `"N:1"` relation** holds the foreign key. As in upstream Prisma, it is optional exactly when one of its local fields is nullable. `nullable` defaults to that, and an explicit value that disagrees fails with `IDB_INVALID_RELATION`.
 - **A `"1:1"` relation** is the referenced side of a one-to-one. It defaults to optional and can't be required, because nothing in storage guarantees that a row points back. The foreign key on the other model needs a primary key or a unique, non-`multiEntry` index over exactly its fields, or several rows could point at one parent.
 - **Every `"1:1"` relation pairs with an `"N:1"`** on the other model that points back over the same fields and holds the foreign key. A `"1:1"` without one fails with `IDB_UNRESOLVED_BACKRELATION`, and so do two `"1:1"` relations that point at each other. Declare the foreign key on one side with cardinality `"N:1"`.
+- **A `"1:N"` relation can stand alone**, as `hasMany` can in upstream Prisma. Without an `"N:1"` on the other model there is no foreign key: `include()` works, but the client checks no foreign key and runs no referential action. Declare the `"N:1"` side to enforce it.
 - **`setNull`** writes `null` into every foreign-key field, so each of them must be optional.
 
 The parent fields a relation references must be its primary key, or fields that one unique, non-`multiEntry` index covers exactly. Otherwise both paths report `IDB_NON_UNIQUE_RELATION_REFERENCE` on the relation that holds the foreign key. When a `"1:N"` relation has no matching `"N:1"` relation, the code is reported on that relation.

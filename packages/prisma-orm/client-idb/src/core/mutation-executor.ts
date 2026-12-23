@@ -846,9 +846,8 @@ function sameJoinPairs(
  * relations are declared. The edges follow the same order: child tables by
  * name, then each child's foreign keys in declaration order.
  *
- * A parent-side relation with no matching foreign key, such as a one-to-many
- * declared only on the parent, has no constraint in Postgres, so it runs
- * last, with the default actions.
+ * A one-to-many declared only on the parent adds no foreign key, in Postgres
+ * or here, so it has no edge and nothing is enforced for it.
  */
 function getChildEnforcementEdges(contract: IdbContract, modelName: string): ChildEnforcementEdge[] {
   let perContract = childEdgesCache.get(contract);
@@ -859,12 +858,7 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
   const cached = perContract.get(modelName);
   if (cached) return cached;
 
-  // Any parent-side relation can name a foreign key's edge. A list relation that
-  // matches no foreign key still gets a default edge. A one-to-one always pairs
-  // with a foreign key, since authoring refuses one that doesn't.
   const parentSide = getRelationDefinitions(contract, modelName).filter((def) => def.cardinality !== "N:1");
-  const declared = parentSide.filter((def) => def.cardinality === "1:N");
-  const matched = new Set<RelationDefinition>();
   const edges: ChildEnforcementEdge[] = [];
   const childModels = Object.keys(domainModelsAtDefaultNamespace(contract.domain))
     .map((name) => ({ name, table: sqlTableName(contract, name) }))
@@ -872,14 +866,11 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
   for (const { name: childModelName } of childModels) {
     for (const { def: fk, storage } of getForeignKeysInOrder(contract, childModelName)) {
       if (fk.relatedModelName !== modelName) continue;
-      // More than one parent-side relation can describe the same join.
-      const inverses = parentSide.filter(
+      const named = parentSide.find(
         (def) =>
           def.relatedModelName === childModelName &&
           sameJoinPairs(def.localFields, def.targetFields, fk.targetFields, fk.localFields)
       );
-      for (const inverse of inverses) matched.add(inverse);
-      const named = inverses[0];
       edges.push({
         relationName: named?.relationName ?? `${childModelName}.${fk.relationName}`,
         relatedModelName: childModelName,
@@ -891,9 +882,6 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
         onUpdate: storage.onUpdate ?? "noAction",
       });
     }
-  }
-  for (const def of declared) {
-    if (!matched.has(def)) edges.push({ ...def, onDelete: "noAction", onUpdate: "noAction" });
   }
 
   perContract.set(modelName, edges);
