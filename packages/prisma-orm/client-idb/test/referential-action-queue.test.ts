@@ -2013,39 +2013,37 @@ describe("children written by setNull and setDefault", () => {
  * deletes `gone`'s widget before `kept`'s update cascades onto the unique
  * value that widget held.
  */
-const slotContract = defineContract({
-  family: idbFamilyPack,
-  target: idbTargetPack,
-  models: {
-    User: { store: "users", key: "id", fields: { id: "String" } },
-    Slot: {
-      store: "slots",
-      key: "id",
-      fields: { id: "String", a: "String", b: "String", doomedBy: "String?" },
-      fieldDefaults: { a: "d" },
-      indexes: { byAB: { keyPath: ["a", "b"], unique: true } },
-      relations: {
-        doomer: { to: "User", cardinality: "N:1", on: { local: ["doomedBy"], target: ["id"] }, onDelete: "cascade" },
-        owner: { to: "User", cardinality: "N:1", on: { local: ["a"], target: ["id"] }, onDelete: "setDefault" },
-      },
+const slotModels = {
+  User: { store: "users", key: "id", fields: { id: "String" } },
+  Slot: {
+    store: "slots",
+    key: "id",
+    fields: { id: "String", a: "String", b: "String", doomedBy: "String?" },
+    fieldDefaults: { a: "d" },
+    indexes: { byAB: { keyPath: ["a", "b"], unique: true } },
+    relations: {
+      doomer: { to: "User", cardinality: "N:1", on: { local: ["doomedBy"], target: ["id"] }, onDelete: "cascade" },
+      owner: { to: "User", cardinality: "N:1", on: { local: ["a"], target: ["id"] }, onDelete: "setDefault" },
     },
-    Widget: {
-      store: "widgets",
-      key: "id",
-      fields: { id: "String", a: "String", b: "String" },
-      indexes: { byA: { keyPath: "a", unique: true } },
-      relations: {
-        slot: {
-          to: "Slot",
-          cardinality: "N:1",
-          on: { local: ["a", "b"], target: ["a", "b"] },
-          onDelete: "cascade",
-          onUpdate: "cascade",
-        },
+  },
+  Widget: {
+    store: "widgets",
+    key: "id",
+    fields: { id: "String", a: "String", b: "String" },
+    indexes: { byA: { keyPath: "a", unique: true } },
+    relations: {
+      slot: {
+        to: "Slot",
+        cardinality: "N:1",
+        on: { local: ["a", "b"], target: ["a", "b"] },
+        onDelete: "cascade",
+        onUpdate: "cascade",
       },
     },
   },
-});
+} as const;
+
+const slotContract = defineContract({ family: idbFamilyPack, target: idbTargetPack, models: slotModels });
 
 describe("a cascade inside a delete", () => {
   it("takes a unique value a row the delete removes still holds", async () => {
@@ -2062,6 +2060,41 @@ describe("a cascade inside a delete", () => {
 
     expect(await getAllRows(env.db, "slots")).toEqual([{ id: "kept", a: "d", b: "1", doomedBy: null }]);
     expect(await getAllRows(env.db, "widgets")).toEqual([{ id: "wk", a: "d", b: "1" }]);
+  });
+
+  it("refuses when a row still references the widget that holds the value", async () => {
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          ...slotModels,
+          Part: {
+            store: "parts",
+            key: "id",
+            fields: { id: "String", widgetId: "String" },
+            relations: {
+              widget: { to: "Widget", cardinality: "N:1", on: { local: ["widgetId"], target: ["id"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    await env.orm["users"]!.create({ id: "p" });
+    await env.orm["users"]!.create({ id: "d" });
+    await env.orm["slots"]!.create({ id: "kept", a: "p", b: "1", doomedBy: null });
+    await env.orm["slots"]!.create({ id: "gone", a: "d", b: "2", doomedBy: "p" });
+    await env.orm["widgets"]!.create({ id: "wk", a: "p", b: "1" });
+    await env.orm["widgets"]!.create({ id: "wg", a: "d", b: "2" });
+    await env.orm["parts"]!.create({ id: "x", widgetId: "wg" });
+
+    await expect(env.orm["users"]!.delete("p")).rejects.toThrow(
+      "Cannot set Widget 'wk' to its parent's new values on relation 'Widget.slot': Widget 'wg', which this delete also removes, " +
+        "still holds that value in unique index 'byA', and rows still reference it through actions that haven't run. " +
+        "Change or delete the rows that reference Widget 'wg' first, then retry."
+    );
+    expect(await getAllRows(env.db, "widgets")).toHaveLength(2);
   });
 });
 
