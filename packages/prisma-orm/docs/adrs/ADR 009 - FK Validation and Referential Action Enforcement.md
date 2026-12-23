@@ -63,7 +63,7 @@ Writes that don't touch any foreign key take the ordinary write path, with no ex
 
 ### 3. Run referential actions on deletes and updates
 
-When a record is deleted, the client finds every `"N:1"` relation whose children point at it and applies that relation's `onDelete`. The parent doesn't need to declare the inverse relation, since Postgres enforces the foreign key either way. A TypeScript `"1:N"` relation with no `"N:1"` side has no foreign key, as with a lone `hasMany` upstream, so nothing is enforced for it. The actions are:
+When a record is deleted, the client finds every `"N:1"` relation whose children point at it and applies that relation's `onDelete`. The parent doesn't need to declare the inverse relation, since Postgres enforces the foreign key either way. A parent-side relation with no `"N:1"` relation to pair with has no foreign key, so contract validation refuses it. The actions are:
 
 | Action               | What happens to the children                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------- |
