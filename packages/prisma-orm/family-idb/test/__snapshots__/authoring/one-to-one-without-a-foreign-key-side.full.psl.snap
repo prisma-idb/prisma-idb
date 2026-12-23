@@ -1,0 +1,27 @@
+{
+  "contract": null,
+  "diagnostics": {
+    "interpretation": [
+      {
+        "code": "IDB_UNRESOLVED_BACKRELATION",
+        "message": "Backrelation field \"User.profile\" (Profile) has no matching foreign key in \"Profile\" pointing to \"User\". Declare the foreign key on one side, with cardinality \"N:1\" in TypeScript or @relation(fields: [...], references: [...]) in PSL: on \"Profile\", pointing to \"User\", or on \"User\" in place of this field.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 25,
+            "line": 4,
+            "offset": 73
+          },
+          "start": {
+            "column": 9,
+            "line": 4,
+            "offset": 57
+          }
+        }
+      }
+    ],
+    "parse": [],
+    "symbols": []
+  },
+  "hashes": null
+}

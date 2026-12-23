@@ -14,7 +14,9 @@ import type { SyncServerContract } from "../src/core/ownership-dag";
 
 /**
  * `Profile.user` is a 1:1 that owns the foreign key `userId`, recorded the way
- * a Prisma 8 SQL contract records it: a table foreign key on `user_id`.
+ * a Prisma 8 SQL contract records it: a table foreign key on `user_id`. The
+ * IndexedDB builder only accepts a foreign key on an `N:1`, so the relation is
+ * built as one and then given the SQL contract's `1:1`.
  */
 function contract(withForeignKey: boolean, targetNamespace: string | null = "public"): SyncServerContract {
   const built = structuredClone(
@@ -28,15 +30,26 @@ function contract(withForeignKey: boolean, targetNamespace: string | null = "pub
           key: "id",
           fields: { id: "String", userId: "String" },
           indexes: { byUser: { keyPath: "userId", unique: true } },
-          relations: { user: { to: "User", cardinality: "1:1", on: { local: ["userId"], target: ["id"] } } },
+          relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
         },
       },
     })
   ) as unknown as {
-    domain: { namespaces: Record<string, { models: Record<string, { storage: Record<string, unknown> }> }> };
+    domain: {
+      namespaces: Record<
+        string,
+        {
+          models: Record<
+            string,
+            { storage: Record<string, unknown>; relations: Record<string, { cardinality: string }> }
+          >;
+        }
+      >;
+    };
     storage: { namespaces: Record<string, unknown> };
   };
   const models = built.domain.namespaces["unbound"]!.models;
+  models["Profile"]!.relations["user"]!.cardinality = "1:1";
   models["User"]!.storage = { ...models["User"]!.storage, namespaceId: "public", table: "user", fields: {} };
   models["Profile"]!.storage = {
     ...models["Profile"]!.storage,
@@ -125,6 +138,7 @@ describe("a one-to-one foreign key", () => {
 /**
  * `Profile.user` joins `User` on `userId` (the key) or on `userEmail` (a unique column that isn't
  * the key), as a SQL contract records either one. The ownership walk reads each parent by its key.
+ * The relation is built as an `N:1`, which the IndexedDB builder requires, then given `cardinality`.
  */
 function contractJoiningOn(cardinality: "1:1" | "N:1", targetField: "id" | "email"): SyncServerContract {
   const local = targetField === "id" ? "userId" : "userEmail";
@@ -147,15 +161,26 @@ function contractJoiningOn(cardinality: "1:1" | "N:1", targetField: "id" | "emai
             byUser: { keyPath: "userId", unique: true },
             byUserEmail: { keyPath: "userEmail", unique: true },
           },
-          relations: { user: { to: "User", cardinality, on: { local: [local], target: [targetField] } } },
+          relations: { user: { to: "User", cardinality: "N:1", on: { local: [local], target: [targetField] } } },
         },
       },
     })
   ) as unknown as {
-    domain: { namespaces: Record<string, { models: Record<string, { storage: Record<string, unknown> }> }> };
+    domain: {
+      namespaces: Record<
+        string,
+        {
+          models: Record<
+            string,
+            { storage: Record<string, unknown>; relations: Record<string, { cardinality: string }> }
+          >;
+        }
+      >;
+    };
     storage: { namespaces: Record<string, unknown> };
   };
   const models = built.domain.namespaces["unbound"]!.models;
+  models["Profile"]!.relations["user"]!.cardinality = cardinality;
   models["User"]!.storage = { ...models["User"]!.storage, namespaceId: "public", table: "user", fields: {} };
   models["Profile"]!.storage = {
     ...models["Profile"]!.storage,
