@@ -29,34 +29,9 @@ model Session {
 }
 ```
 
-### Ignore attributes in shared schemas
-
-The sync server strips the IndexedDB exclusion attributes and passes the ignore attributes through to SQL. In every IndexedDB projection:
-
-- **Scalars.** An `@ignore` scalar leaves the contract.
-- **Models and relations.** An `@@ignore` model or `@ignore` relation stays in the contract, and the client hides it.
-- **Singular backrelations.** A to-one field without `fields:` holds no foreign key. An ignored one stays in the contract as a hidden relation entry, so delete enforcement applies the owning relation's action.
-
-| Declaration                                    | SQL contract in Prisma 8 rc.24            |
-| ---------------------------------------------- | ----------------------------------------- |
-| `@ignore` on a scalar or `@@ignore` on a model | Keeps the scalar or model                 |
-| `@ignore` on an owning relation                | Keeps the relation                        |
-| `@ignore` on a list backrelation               | Reports `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` |
-
-- **Creates.** Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.
-- **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server. A server-only model can use an `@ignore` field in a key, an index or a relation, because the SQL contract keeps the field.
-
 Each side reads the schema differently:
 
-- **The browser** reads it through the IndexedDB family, with `prismaIdbContract(path, { projection: "client" })`. The projection decides what `@idb.exclude` and `@@idb.exclude` leave out:
-
-  | Projection         | `@idb.exclude` and `@@idb.exclude` | `@ignore` on a scalar | `@@ignore` and `@ignore` on a relation |
-  | ------------------ | ---------------------------------- | --------------------- | -------------------------------------- |
-  | `"client"`         | Left out                           | Left out              | Kept and hidden                        |
-  | Omitted (`"full"`) | Kept                               | Left out              | Kept and hidden                        |
-
-  Exclusion takes precedence: a model marked both `@@ignore` and `@@idb.exclude` is left out of the `"client"` contract. The ignore behavior applies only to declarations that survive projection.
-
+- **The browser** reads it through the IndexedDB family, with `prismaIdbContract(path, { projection: "client" })`. The `"client"` projection leaves out everything marked. Without `projection`, nothing is left out.
 - **The server** can't use the IndexedDB family: a Postgres contract comes from the SQL family, and its parser rejects the unknown `idb` attributes. So `defineConfig` from `@prisma-idb/sync-server/postgres` removes the attributes from the schema text, adds a `Changelog` model, and passes the result to the SQL family, all in memory. Nothing extra is written to disk.
 
 The two sides are separate projects that happen to share a schema. Each has its own contract, its own migrations folder and its own migration history. The browser's client never sees the server's contract.

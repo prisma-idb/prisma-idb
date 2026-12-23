@@ -72,8 +72,6 @@ import { intDefaultMessage, isIntNumeralText } from "./validate-definition";
 
 /** The attribute namespace family-idb owns. A foreign PSL parser rejects it, see `stripIdbExcludeAttributes`. */
 export const IDB_EXCLUDE_ATTR = "idb.exclude";
-/** Prisma's `@ignore`/`@@ignore`: a scalar field leaves the contract; a model or relation is hidden from the client. */
-export const IGNORE_ATTR = "ignore";
 
 // ── Argument types ─────────────────────────────────────────────────────────────
 
@@ -271,10 +269,6 @@ const excludeModelSpec = modelAttribute(IDB_EXCLUDE_ATTR, {
   documentation: "Leaves this model out of the client contract.",
 });
 
-const ignoreModelSpec = modelAttribute(IGNORE_ATTR, {
-  documentation: "Hides this model from the client. IndexedDB keeps its store, records and foreign keys.",
-});
-
 const idFieldSpec = fieldAttribute("id", {
   documentation: "Makes this field the primary key.",
   named: portableKeyArgs,
@@ -316,11 +310,6 @@ const excludeFieldSpec = fieldAttribute(IDB_EXCLUDE_ATTR, {
   documentation: "Leaves this field out of the client contract.",
 });
 
-const ignoreFieldSpec = fieldAttribute(IGNORE_ATTR, {
-  documentation:
-    "Omits this scalar from the contract. On a relation, hides it from the client and keeps foreign-key enforcement.",
-});
-
 /**
  * Every attribute the IDB interpreter reads, keyed by PSL name. Upstream expects a
  * factory per entry because a spec may depend on the field or model; none of
@@ -333,7 +322,6 @@ export const idbAttributeSpecs = {
     unique: () => uniqueModelSpec,
     index: () => indexModelSpec,
     [IDB_EXCLUDE_ATTR]: () => excludeModelSpec,
-    [IGNORE_ATTR]: () => ignoreModelSpec,
   },
   field: {
     id: () => idFieldSpec,
@@ -344,14 +332,13 @@ export const idbAttributeSpecs = {
     onUpdate: generatorAttributeSpec("onUpdate"),
     relation: () => relationFieldSpec,
     [IDB_EXCLUDE_ATTR]: () => excludeFieldSpec,
-    [IGNORE_ATTR]: () => ignoreFieldSpec,
   },
 } satisfies AttributeSpecNamespace;
 
 // ── Binding ────────────────────────────────────────────────────────────────────
 
 /** Model attributes IDB reads at most once per model. `@@index` and `@@unique` may repeat. */
-const SINGLE_MODEL_ATTRIBUTES = new Set(["map", "id", IDB_EXCLUDE_ATTR, IGNORE_ATTR]);
+const SINGLE_MODEL_ATTRIBUTES = new Set(["map", "id", IDB_EXCLUDE_ATTR]);
 
 /**
  * Model attributes IDB accepts: the indexes it reads, and `@@schema`, which
@@ -371,7 +358,6 @@ const SINGLE_FIELD_ATTRIBUTES = new Set([
   "onUpdate",
   "relation",
   IDB_EXCLUDE_ATTR,
-  IGNORE_ATTR,
 ]);
 
 /** Field attributes that describe a stored value, so a relation field, which stores none, can't take them. */
@@ -412,7 +398,6 @@ export interface BoundModelAttributes {
 
 /** The arguments of `@relation(...)` that the interpreter reads. */
 export interface BoundRelation {
-  readonly name?: string | undefined;
   readonly fields?: readonly string[] | undefined;
   readonly references?: readonly string[] | undefined;
   readonly onDelete?: string | undefined;
@@ -446,21 +431,13 @@ export interface IdbAttributeBinder {
   field(model: ModelSymbol, field: FieldSymbol): BoundFieldAttributes;
   /** Validates exclusion markers and retains only key/index presence for a projected-out scalar. */
   excludedField(model: ModelSymbol, field: FieldSymbol): Pick<BoundFieldAttributes, "id" | "unique">;
-  /** Checks the scalar default of a field that will be omitted from the contract. */
-  checkOmittedFieldDefault(model: ModelSymbol, field: FieldSymbol, bound: BoundFieldAttributes["default"]): void;
   /**
-   * Whether `@@idb.exclude` is present. Only the exclusion and ignore attributes are bound, and a malformed one
-   * is reported, so an excluded model's other attributes go unread. Its `@ignore` fields are the exception: they
-   * are bound, so their malformed attributes are reported. What refers to an `@ignore` field isn't checked,
-   * because the SQL contract keeps the field and the client contract leaves out the whole model.
+   * Whether `@@idb.exclude` is present. Only the exclusion attribute is bound, and a malformed one is reported,
+   * so an excluded model's other attributes go unread.
    */
   isModelExcluded(model: ModelSymbol): boolean;
   /** Whether `@idb.exclude` is present. Checked without binding. */
   isFieldExcluded(field: FieldSymbol): boolean;
-  /** Whether `@ignore` is present. Checked without binding. */
-  isFieldIgnored(field: FieldSymbol): boolean;
-  /** Whether `@@ignore` is present. Checked without binding. */
-  isModelIgnored(model: ModelSymbol): boolean;
 }
 
 /** What {@link createIdbAttributeBinder} needs to bind a parsed schema and report problems against it. */
@@ -705,9 +682,6 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
         case IDB_EXCLUDE_ATTR:
           if (interpret(excludeModelSpec, attribute, ctx) === undefined) failed = true;
           break;
-        case IGNORE_ATTR:
-          if (interpret(ignoreModelSpec, attribute, ctx) === undefined) failed = true;
-          break;
       }
     }
     const bound = { map, id, indexes, failed };
@@ -747,34 +721,18 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
     return expected.length === 0;
   }
 
-  function checksOmittedDefault(field: FieldSymbol): boolean {
-    return !field.list && (field.typeName === "Float" || field.typeName === "Int" || field.typeName === "Decimal");
-  }
-
-  function checkOmittedFieldDefault(
-    model: ModelSymbol,
-    field: FieldSymbol,
-    bound: BoundFieldAttributes["default"]
-  ): void {
-    if (bound === undefined || !checksOmittedDefault(field)) return;
-    const label = `Field "${model.name}.${field.name}"`;
-    const form = bound.value.form;
-    let message: string | undefined;
-    if (field.typeName === "Float" && form.kind === "number" && !Number.isFinite(form.value)) {
-      message = `${label} has the default ${form.value}, which a contract can't store. Use a finite number.`;
-    } else if (field.typeName === "Int" && form.kind === "number" && !isIntNumeralText(form.text)) {
-      message = intDefaultMessage(label, form.text);
-    } else if (field.typeName === "Decimal" && form.kind === "string") {
-      message = `${label} has a quoted Decimal default. Write an unquoted decimal number, such as 12.50.`;
-    }
-    if (message !== undefined) {
-      diagnostics.push({ code: "IDB_INVALID_DEFAULT_VALUE", message, sourceId, span: bound.span });
-    }
-  }
-
-  /** Reads only the default of an excluded scalar, without binding its other attributes. */
+  /**
+   * Checks the defaults of an excluded field, which the client contract drops. A default's
+   * type belongs to the server projection, but syntax errors and a `Float`, `Int` or `Decimal`
+   * default the contract can't store fail both projections alike.
+   */
   function checkExcludedFieldDefaults(model: ModelSymbol, field: FieldSymbol): void {
-    if (!checksOmittedDefault(field)) return;
+    // Only these scalars are checked, as in the full build. It ignores a relation field's default
+    // and stores an enum default as text.
+    const checked =
+      !field.list && (field.typeName === "Float" || field.typeName === "Int" || field.typeName === "Decimal");
+    if (!checked) return;
+    const label = `Field "${model.name}.${field.name}"`;
     // Attributes the shared scan refused, such as an incomplete argument list, are already reported.
     const refused = refusedFieldAttributes(model, field);
     // Binding keeps the first default it can read, so a later one is never stored.
@@ -783,7 +741,18 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
       // A default the spec can't read is another projection's concern, so a failure is not reported here.
       const read = interpretAttribute(attribute.node, defaultFieldSpec, { ...base, selfModel: model, field });
       if (!read.ok) continue;
-      checkOmittedFieldDefault(model, field, { value: read.value.value, span: attribute.span });
+      const form = read.value.value.form;
+      let message: string | undefined;
+      if (field.typeName === "Float" && form.kind === "number" && !Number.isFinite(form.value)) {
+        message = `${label} has the default ${form.value}, which a contract can't store. Use a finite number.`;
+      } else if (field.typeName === "Int" && form.kind === "number" && !isIntNumeralText(form.text)) {
+        message = intDefaultMessage(label, form.text);
+      } else if (field.typeName === "Decimal" && form.kind === "string") {
+        message = `${label} has a quoted Decimal default. Write an unquoted decimal number, such as 12.50.`;
+      }
+      if (message !== undefined) {
+        diagnostics.push({ code: "IDB_INVALID_DEFAULT_VALUE", message, sourceId, span: attribute.span });
+      }
       return;
     }
   }
@@ -869,9 +838,6 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
           else relation ??= { value, span };
           break;
         }
-        case IGNORE_ATTR:
-          if (interpret(ignoreFieldSpec, attribute, ctx) === undefined) failed = true;
-          break;
       }
     }
     const bound = {
@@ -887,14 +853,6 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
     return bound;
   }
 
-  function isFieldIgnored(field: FieldSymbol): boolean {
-    return field.attributes.some((attribute) => attribute.name === IGNORE_ATTR);
-  }
-
-  function isModelIgnored(model: ModelSymbol): boolean {
-    return model.attributes.some((attribute) => attribute.name === IGNORE_ATTR);
-  }
-
   function excludedField(model: ModelSymbol, field: FieldSymbol): ReturnType<IdbAttributeBinder["excludedField"]> {
     refusedFieldAttributes(model, field);
     checkExcludedFieldDefaults(model, field);
@@ -908,36 +866,19 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
     model: bindModel,
     field: bindField,
     excludedField,
-    checkOmittedFieldDefault,
     isModelExcluded: (model) => {
       // An excluded model's attributes go unread, but the schema still fails on the ones IDB refuses.
       const refused = refusedModelAttributes(model);
       for (const field of Object.values(model.fields)) refusedFieldAttributes(model, field);
-      if (!model.attributes.some(({ name }) => name === IDB_EXCLUDE_ATTR)) return false;
-      // The single-use scan reports repeats. Both markers are bound, because either can be malformed.
-      let readable = refused.size === 0;
-      for (const attribute of model.attributes) {
-        if (refused.has(attribute)) continue;
-        const spec =
-          attribute.name === IDB_EXCLUDE_ATTR
-            ? excludeModelSpec
-            : attribute.name === IGNORE_ATTR
-              ? ignoreModelSpec
-              : undefined;
-        if (spec !== undefined && interpret(spec, attribute, { ...base, selfModel: model }) === undefined) {
-          readable = false;
-        }
+      const markers = model.attributes.filter(({ name }) => name === IDB_EXCLUDE_ATTR);
+      if (markers.length === 0) return false;
+      // The single-use scan reports repeats. Bind the first marker even when the model is excluded.
+      for (const marker of markers) {
+        if (!refused.has(marker)) interpret(excludeModelSpec, marker, { ...base, selfModel: model });
       }
-      // The full projection stops at a model whose attributes failed, so it never checks that model's fields.
-      if (!readable) return true;
-      for (const field of Object.values(model.fields)) {
-        if (isFieldIgnored(field)) checkOmittedFieldDefault(model, field, bindField(model, field).default);
-        else checkExcludedFieldDefaults(model, field);
-      }
+      for (const field of Object.values(model.fields)) checkExcludedFieldDefaults(model, field);
       return true;
     },
     isFieldExcluded: (field) => field.attributes.some((attribute) => attribute.name === IDB_EXCLUDE_ATTR),
-    isFieldIgnored,
-    isModelIgnored,
   };
 }

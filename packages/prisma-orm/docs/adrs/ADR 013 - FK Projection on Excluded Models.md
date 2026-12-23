@@ -53,14 +53,6 @@ Removing it would silently change the shape of records the client has already sy
 - **A required foreign-key field can hold a value that never matches a local row.** This follows from choosing to exclude the parent in the first place.
 - **Sync still needs a root model.** [ADR 014](ADR%20014%20-%20Sync%20Ownership%20DAG.md) requires every synced model to reach a root model, such as `User`, through relations, and it checks this against the models that survive projection. If the root model itself is excluded, `createSyncServer` throws when it is created.
 
-## Ignored relations
-
-IndexedDB keeps the foreign key of a hidden owning relation, and a hidden backrelation that pairs with an owner lets deletes find the child rows. [ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md)
-
-- **Ignored models and owners.** An `@@ignore` model hides every relation of or to it. An ignored owning relation also hides its matching backrelation.
-- **Pairing.** A hidden backrelation with a relation name pairs only with an owner of the same name. Without one it is left out. An unnamed one pairs with the last owner that isn't `@ignore`, as a visible one does, or with the last `@ignore` owner when there is no other.
-- **References to ignored scalars.** A key, index or relation that uses an ignored scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored scalar. In the client projection, a relation to an excluded model is dropped before this check, and an excluded model isn't checked.
-
 ## Related
 
 - `family-idb/src/core/psl-interpreter.ts` and `contract-builder.ts`: the relation-dropping projection. `warnDroppedRelation` in `psl-interpreter.ts` is the shared warning.
