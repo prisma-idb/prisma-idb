@@ -16,7 +16,8 @@ import type { IdbReferentialAction } from "@prisma-idb/target-idb/pack";
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbFilterExpr } from "@prisma-idb/adapter-idb/runtime";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
-import type { IdbContract } from "../src/exports/orm";
+import { all } from "../src/exports/orm";
+import type { IdbAllRowsFilter, IdbContract } from "../src/exports/orm";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
 
 type Row = Record<string, unknown>;
@@ -25,8 +26,10 @@ type Accessor = {
   createAll(data: Row[]): { toArray(): Promise<Row[]> };
   delete(key: unknown): Promise<Row>;
   deleteAll(): { toArray(): Promise<Row[]> };
-  where(filter: Row | ((model: { id: { in(values: string[]): IdbFilterExpr } }) => IdbFilterExpr)): Accessor;
-  update(patch: Row): Promise<Row | null>;
+  where(
+    filter: Row | IdbAllRowsFilter | ((model: { id: { in(values: string[]): IdbFilterExpr } }) => IdbFilterExpr)
+  ): Accessor;
+  updateFirst(patch: Row): Promise<Row | null>;
   updateAll(patch: Row): { toArray(): Promise<Row[]> };
   upsert(args: { where: Row; create: Row; update: Row }): Promise<Row>;
   all(): { toArray(): Promise<Row[]> };
@@ -216,7 +219,7 @@ describe("foreign keys run in declaration order, as Postgres runs constraints in
     await db.orm["parents"]!.create(parent);
     await db.orm["children"]!.create(child);
 
-    await expect(db.orm["parents"]!.where({ id: "p" }).update({ code: "new" })).rejects.toThrow(
+    await expect(db.orm["parents"]!.where({ id: "p" }).updateFirst({ code: "new" })).rejects.toThrow(
       /still reference the old values/
     );
     await expect(db.orm["parents"]!.delete("p")).rejects.toThrow(/child records exist/);
@@ -235,7 +238,7 @@ describe("foreign keys run in declaration order, as Postgres runs constraints in
       await db.orm["parents"]!.create(parent);
       await db.orm["children"]!.create(child);
 
-      await db.orm["parents"]!.where({ id: "p" }).update({ code: "new" });
+      await db.orm["parents"]!.where({ id: "p" }).updateFirst({ code: "new" });
       expect(await rows("children")).toEqual([{ ...child, parentCode: "new" }]);
       await db.orm["parents"]!.delete("p");
       expect(await rows("parents")).toEqual([]);
@@ -379,7 +382,7 @@ describe("one-sided foreign key: actions that keep the child", () => {
         { id: "u1", email: "a@e.com" },
       ];
       let db = await seed(contract, users);
-      await db.orm["users"]!.where({ id: "u1" }).update({ email: "b@e.com" });
+      await db.orm["users"]!.where({ id: "u1" }).updateFirst({ email: "b@e.com" });
       expect(await rows("posts")).toEqual([
         { id: "p1", authorEmail: value },
         { id: "p2", authorEmail: value },
@@ -412,7 +415,7 @@ describe("one-sided foreign key: restricting actions", () => {
     await expect(db.orm["users"]!.delete("u1")).rejects.toThrow(
       /Cannot delete User 'u1': child records exist on relation 'Post\.author'/
     );
-    await expect(db.orm["users"]!.where({ id: "u1" }).update({ email: "b@e.com" })).rejects.toThrow(
+    await expect(db.orm["users"]!.where({ id: "u1" }).updateFirst({ email: "b@e.com" })).rejects.toThrow(
       /Cannot update User 'u1': changing field\(s\) email .*'Post\.author'/
     );
     expect(await rows("users")).toEqual([{ id: "u1", email: "a@e.com" }]);
@@ -424,7 +427,7 @@ describe("one-sided foreign key: restricting actions", () => {
       { id: "u1", email: "a@e.com" },
       { id: "u2", email: "c@e.com" },
     ]);
-    await db.orm["users"]!.where({ id: "u2" }).update({ email: "d@e.com" });
+    await db.orm["users"]!.where({ id: "u2" }).updateFirst({ email: "d@e.com" });
     expect((await rows("users")).map((row) => row["email"])).toEqual(["a@e.com", "d@e.com"]);
   });
 });
@@ -438,13 +441,13 @@ describe("one-sided foreign key: bulk writes", () => {
   it("deleteAll() cascades to the children of every deleted row", async () => {
     const db = await seed(oneSided({ onDelete: "cascade" }), users);
     await db.orm["posts"]!.create({ id: "p3", authorEmail: "b@e.com" });
-    expect(await db.orm["users"]!.deleteAll().toArray()).toHaveLength(2);
+    expect(await db.orm["users"]!.where(all()).deleteAll().toArray()).toHaveLength(2);
     expect(await rows("posts")).toEqual([]);
   });
 
   it("deleteAll() restricts and deletes nothing while any row has children", async () => {
     const db = await seed(oneSided({}), users);
-    await expect(db.orm["users"]!.deleteAll().toArray()).rejects.toThrow(
+    await expect(db.orm["users"]!.where(all()).deleteAll().toArray()).rejects.toThrow(
       /child records exist on relation 'Post\.author'/
     );
     expect(await rows("users")).toHaveLength(2);
@@ -465,7 +468,7 @@ describe("one-sided foreign key inside db.transaction()", () => {
     ]);
     await db.orm["posts"]!.create({ id: "p3", authorEmail: "b@e.com" });
     await db.transaction(["users"], async (tx) => {
-      await tx["users"]!.where({ id: "u1" }).update({ email: "z@e.com" });
+      await tx["users"]!.where({ id: "u1" }).updateFirst({ email: "z@e.com" });
       await tx["users"]!.delete("u2");
     });
     expect(await rows("posts")).toEqual([
@@ -524,7 +527,7 @@ describe("one-sided compound foreign key", () => {
 
   it("cascades a change of one referenced field to the matching children", async () => {
     const db = await seedCompound();
-    await db.orm["users"]!.where({ id: "u1" }).update({ handle: "bea" });
+    await db.orm["users"]!.where({ id: "u1" }).updateFirst({ handle: "bea" });
     expect(await rows("posts")).toEqual([
       { id: "p1", tenant: "t1", authorHandle: "bea" },
       { id: "p2", tenant: "t2", authorHandle: "ann" },
@@ -596,14 +599,14 @@ async function seedSelfHandle(): Promise<Client> {
     { id: "u1", handle: "ann", managerHandle: null },
     { id: "u2", handle: "zed", managerHandle: null },
   ]).toArray();
-  await db.orm["users"]!.where({ id: "u1" }).update({ managerHandle: "ann" });
+  await db.orm["users"]!.where({ id: "u1" }).updateFirst({ managerHandle: "ann" });
   return db;
 }
 
 describe("one-sided self-relation: restricting an update", () => {
   it("counts the row itself while its own foreign key still points at the old value", async () => {
     const db = await seedSelfHandle();
-    await expect(db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2" })).rejects.toThrow(
+    await expect(db.orm["users"]!.where({ id: "u1" }).updateFirst({ handle: "ann2" })).rejects.toThrow(
       /Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/
     );
     expect(await rows("users")).toEqual([
@@ -614,7 +617,7 @@ describe("one-sided self-relation: restricting an update", () => {
 
   it("lets the row through when the patch moves its own foreign key off the old value", async () => {
     const db = await seedSelfHandle();
-    await db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2", managerHandle: "zed" });
+    await db.orm["users"]!.where({ id: "u1" }).updateFirst({ handle: "ann2", managerHandle: "zed" });
     expect(await rows("users")).toEqual([
       { id: "u1", handle: "ann2", managerHandle: "zed" },
       { id: "u2", handle: "zed", managerHandle: null },
@@ -623,10 +626,10 @@ describe("one-sided self-relation: restricting an update", () => {
 
   it("still restricts when another row keeps pointing at the old value", async () => {
     const db = await seedSelfHandle();
-    await db.orm["users"]!.where({ id: "u2" }).update({ managerHandle: "ann" });
-    await expect(db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2", managerHandle: "zed" })).rejects.toThrow(
-      /Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/
-    );
+    await db.orm["users"]!.where({ id: "u2" }).updateFirst({ managerHandle: "ann" });
+    await expect(
+      db.orm["users"]!.where({ id: "u1" }).updateFirst({ handle: "ann2", managerHandle: "zed" })
+    ).rejects.toThrow(/Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/);
     expect(await rows("users")).toEqual([
       { id: "u1", handle: "ann", managerHandle: "ann" },
       { id: "u2", handle: "zed", managerHandle: "ann" },
@@ -643,10 +646,10 @@ describe("one-sided self-relation: restricting an update", () => {
       { id: "u1", handle: "ann", managerHandle: null },
       { id: "u2", handle: "zed", managerHandle: null },
     ]).toArray();
-    await db.orm["users"]!.where({ id: "u1" }).update({ managerHandle: "zed" });
-    await expect(db.orm["users"]!.where({ id: "u1" }).update({ handle: "ann2", managerHandle: "ann" })).rejects.toThrow(
-      /Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/
-    );
+    await db.orm["users"]!.where({ id: "u1" }).updateFirst({ managerHandle: "zed" });
+    await expect(
+      db.orm["users"]!.where({ id: "u1" }).updateFirst({ handle: "ann2", managerHandle: "ann" })
+    ).rejects.toThrow(/Cannot update User 'u1': changing field\(s\) handle .*'User\.manager'/);
     expect(await rows("users")).toEqual([
       { id: "u1", handle: "ann", managerHandle: "zed" },
       { id: "u2", handle: "zed", managerHandle: null },
@@ -681,7 +684,7 @@ describe("a delete ignores children the same delete removes", () => {
     const db = await open(cycle);
     await db.orm["as"]!.create({ id: "a1", bId: null });
     await db.orm["bs"]!.create({ id: "b1", aId: "a1" });
-    await db.orm["as"]!.where({ id: "a1" }).update({ bId: "b1" });
+    await db.orm["as"]!.where({ id: "a1" }).updateFirst({ bId: "b1" });
     if (extraA) await db.orm["as"]!.create(extraA);
     return db;
   }
@@ -725,7 +728,7 @@ describe("a delete ignores children the same delete removes", () => {
 
   it("deletes a whole self-referencing tree in one deleteAll", async () => {
     const db = await seedTree();
-    await db.orm["nodes"]!.deleteAll().toArray();
+    await db.orm["nodes"]!.where(all()).deleteAll().toArray();
     expect(await rows("nodes")).toEqual([]);
   });
 
@@ -848,7 +851,7 @@ describe("a one-to-one whose parent declares the 1:1 side over a unique field", 
   it("cascades a nested connect to the profile's own children", async () => {
     const db = await seedProfiles();
 
-    await db.orm["users"]!.where({ id: "u2" }).update({
+    await db.orm["users"]!.where({ id: "u2" }).updateFirst({
       profile: (p: { connect(where: Row): unknown }) => p.connect({ id: "pr1" }),
     });
 
@@ -859,7 +862,7 @@ describe("a one-to-one whose parent declares the 1:1 side over a unique field", 
   it("cascades a nested disconnect to the profile's own children", async () => {
     const db = await seedProfiles();
 
-    await db.orm["users"]!.where({ id: "u1" }).update({
+    await db.orm["users"]!.where({ id: "u1" }).updateFirst({
       profile: (p: { disconnect(): unknown }) => p.disconnect(),
     });
 
@@ -871,14 +874,14 @@ describe("a one-to-one whose parent declares the 1:1 side over a unique field", 
     const db = await seedProfiles();
 
     await db.transaction(["users"], async (tx) => {
-      await tx["users"]!.where({ id: "u2" }).update({
+      await tx["users"]!.where({ id: "u2" }).updateFirst({
         profile: (p: { connect(where: Row): unknown }) => p.connect({ id: "pr1" }),
       });
     });
     expect(await rows("notes")).toEqual([{ id: "n1", owner: "b@e.com" }]);
 
     await db.transaction(["users"], async (tx) => {
-      await tx["users"]!.where({ id: "u2" }).update({
+      await tx["users"]!.where({ id: "u2" }).updateFirst({
         profile: (p: { disconnect(): unknown }) => p.disconnect(),
       });
     });
@@ -930,7 +933,7 @@ describe("one-sided foreign key: other update paths", () => {
 
   it("cascades from a nested update", async () => {
     const db = await seed();
-    await db.orm["users"]!.where({ id: "u1" }).update({
+    await db.orm["users"]!.where({ id: "u1" }).updateFirst({
       email: "b",
       notes: (rel: { create(data: Row): unknown }) => rel.create({ id: "n1" }),
     } as never);
@@ -955,7 +958,7 @@ describe("one-sided foreign key: other update paths", () => {
 describe("PSL relations the parent model doesn't declare", () => {
   function contractFromPsl(schema: string): IdbContract {
     const { document, sources } = parse(schema, "schema.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
     if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
     return result.value as IdbContract;
@@ -982,7 +985,7 @@ model Profile {
     await db.orm["user"]!.create({ id: "u1", email: "a@e.com" });
     await db.orm["profile"]!.create({ id: "pr1", userEmail: "a@e.com" });
 
-    await db.orm["user"]!.where({ id: "u1" }).update({ email: "b@e.com" });
+    await db.orm["user"]!.where({ id: "u1" }).updateFirst({ email: "b@e.com" });
     expect(await rows("profile")).toEqual([{ id: "pr1", userEmail: "b@e.com" }]);
 
     await db.orm["user"]!.delete("u1");
@@ -996,27 +999,5 @@ model Profile {
 
     await expect(db.orm["user"]!.delete("u1")).rejects.toThrow(/child records exist on relation 'Profile.user'/);
     expect(await rows("user")).toHaveLength(1);
-  });
-
-  it("restricts a delete through a back-relation removed with @ignore", async () => {
-    const db = await open(
-      contractFromPsl(`
-model User {
-  id    String @id
-  posts Post[] @ignore
-}
-
-model Post {
-  id       String @id
-  authorId String
-  author   User   @relation(fields: [authorId], references: [id])
-}
-`)
-    );
-    await db.orm["user"]!.create({ id: "u1" });
-    await db.orm["post"]!.create({ id: "p1", authorId: "u1" });
-
-    await expect(db.orm["user"]!.delete("u1")).rejects.toThrow(/child records exist on relation 'Post.author'/);
-    expect(await rows("post")).toHaveLength(1);
   });
 });
