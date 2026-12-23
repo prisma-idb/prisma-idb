@@ -154,6 +154,20 @@ const compoundContract = defineContract({
         kind: "String",
         amount: "Decimal?",
       },
+      relations: {
+        ledgerByRegion: {
+          to: "Ledger",
+          cardinality: "N:1",
+          on: { local: ["rate", "region"], target: ["rate", "region"] },
+          index: false,
+        },
+        ledgerByTime: {
+          to: "Ledger",
+          cardinality: "N:1",
+          on: { local: ["rate", "at"], target: ["rate", "at"] },
+          index: false,
+        },
+      },
     },
   },
 });
@@ -174,10 +188,34 @@ type IncludeAccessor = {
 const noon = new Date("2024-01-01T12:00:00.000Z");
 const evening = new Date("2024-01-01T18:00:00.000Z");
 
-async function withCompoundClient(run: (orm: Record<string, IncludeAccessor>) => Promise<void>): Promise<void> {
+/** Puts lines straight into the store. Some match no ledger on purpose, which a client write would reject. */
+function putLines(dbName: string, lines: readonly Row[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(dbName);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(["lines"], "readwrite");
+      for (const line of lines) tx.objectStore("lines").put(line);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}
+
+async function withCompoundClient(
+  run: (orm: Record<string, IncludeAccessor>, addLines: (lines: readonly Row[]) => Promise<void>) => Promise<void>
+): Promise<void> {
+  const dbName = `decimal-compound-${crypto.randomUUID()}`;
   const client = await createAutoMigratingIdbClient({
     contractSpace: buildContractSpaceFixture([compoundContract]),
-    dbName: `decimal-compound-${crypto.randomUUID()}`,
+    dbName,
   });
   try {
     const orm = client.orm as unknown as Record<string, IncludeAccessor>;
@@ -201,14 +239,15 @@ async function withCompoundClient(run: (orm: Record<string, IncludeAccessor>) =>
       { id: "l7", rate: "4.0", region: "1.0", at: new Date(noon), kind: "a", amount: null },
       { id: "l8", rate: "4.0", region: "1", at: new Date(noon), kind: "a", amount: null },
     ];
-    for (const line of lines) await orm["lines"]!.create(line);
+    const addLines = (rows: readonly Row[]) => putLines(dbName, rows);
+    await addLines(lines);
     const bookings: Row[] = [
       { id: "b1", rate: "1.00", region: "eu" },
       { id: "b2", rate: "2e0", region: "us" },
       { id: "b3", rate: null, region: "eu" },
     ];
     for (const booking of bookings) await orm["bookings"]!.create(booking);
-    await run(orm);
+    await run(orm, addLines);
   } finally {
     await client.close();
   }
@@ -311,9 +350,11 @@ describe("Decimal in groupBy", () => {
   });
 
   it("keeps a null Decimal in its own group, apart from zero", async () => {
-    await withCompoundClient(async (orm) => {
-      await orm["lines"]!.create({ id: "z1", rate: "0", region: "eu", at: noon, kind: "a", amount: "0.00" });
-      await orm["lines"]!.create({ id: "z2", rate: "-0.0", region: "eu", at: noon, kind: "a", amount: null });
+    await withCompoundClient(async (orm, addLines) => {
+      await addLines([
+        { id: "z1", rate: "0", region: "eu", at: noon, kind: "a", amount: "0.00" },
+        { id: "z2", rate: "-0.0", region: "eu", at: noon, kind: "a", amount: null },
+      ]);
       const groups = await orm["lines"]!.groupBy("amount").aggregate((agg) => ({ count: agg.count() }));
       expect(groups).toEqual([
         { amount: "10", count: 3 },

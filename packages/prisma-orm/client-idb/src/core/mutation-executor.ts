@@ -846,8 +846,8 @@ function sameJoinPairs(
  * relations are declared. The edges follow the same order: child tables by
  * name, then each child's foreign keys in declaration order.
  *
- * A one-to-many declared only on the parent adds no foreign key, in Postgres
- * or here, so it has no edge and nothing is enforced for it.
+ * Authoring refuses a parent-side relation that no foreign key pairs with, so
+ * every enforced relation has an edge here.
  */
 function getChildEnforcementEdges(contract: IdbContract, modelName: string): ChildEnforcementEdge[] {
   let perContract = childEdgesCache.get(contract);

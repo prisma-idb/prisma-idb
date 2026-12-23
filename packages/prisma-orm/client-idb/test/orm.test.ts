@@ -441,6 +441,10 @@ describe("IdbStoreAccessor — include (relations)", () => {
         Post: {
           storeName: "posts",
           keyPath: "id",
+          fields: { authorId: "String" },
+          relations: {
+            author: { to: "User", cardinality: "N:1", on: { localFields: ["authorId"], targetFields: ["id"] } },
+          },
         },
       }
     );
@@ -469,7 +473,14 @@ describe("IdbStoreAccessor — include (relations)", () => {
               },
             },
           },
-          posts: { storeName: "posts", keyPath: "id" },
+          posts: {
+            storeName: "posts",
+            keyPath: "id",
+            fields: { authorId: "String" },
+            relations: {
+              author: { to: "User", cardinality: "N:1", on: { localFields: ["authorId"], targetFields: ["id"] } },
+            },
+          },
         }
       )
     );

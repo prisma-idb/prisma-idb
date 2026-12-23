@@ -147,6 +147,30 @@ export const authoringScenarios: AuthoringScenario[] = [
     },
   },
   {
+    name: "one-to-many without a foreign-key side",
+    psl: `
+      model User {
+        id    String @id
+        posts Post[]
+      }
+      model Post {
+        id       String @id
+        authorId String
+      }
+    `,
+    ts: {
+      models: {
+        User: {
+          store: "user",
+          key: "id",
+          fields: { id: "String" },
+          relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } } },
+        },
+        Post: { store: "post", key: "id", fields: { id: "String", authorId: "String" } },
+      },
+    },
+  },
+  {
     name: "two models share a store name",
     psl: `
       model Todo {

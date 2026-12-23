@@ -524,12 +524,16 @@ function excludedInverse(model: IdbModelNode, relation: IdbRelationNode, definit
 }
 
 /**
- * A `"1:1"` relation is the referenced side of a one-to-one. The foreign key it pairs with
+ * A `"1:1"` or `"1:N"` relation is the referenced side. The foreign key it pairs with
  * must be a `"N:1"` relation on the other model that points back over the same fields.
  * Without it nothing holds or checks the foreign key, so the relation is refused.
  */
-function unpairedOneToOne(model: IdbModelNode, relation: IdbRelationNode, definition: IdbContractDefinition): boolean {
-  if (relation.cardinality !== "1:1" || relation.unresolvedBackrelation) return false;
+function unpairedBackrelation(
+  model: IdbModelNode,
+  relation: IdbRelationNode,
+  definition: IdbContractDefinition
+): boolean {
+  if (relation.cardinality === "N:1" || relation.unresolvedBackrelation) return false;
   const target = definition.models.find((node) => node.modelName === relation.to);
   // A malformed join, or one naming an undeclared field, is reported by the relation checks.
   if (
@@ -613,9 +617,8 @@ function isUniqueFieldSet(model: IdbModelNode, fields: readonly string[]): boole
 }
 
 /**
- * Report a non-unique reference once, on the foreign-key side. A `1:N` relation reports it
- * only when no `N:1` inverse references the same fields. A `1:1` has that inverse, unless its
- * join names a field the other model doesn't declare.
+ * Report a non-unique reference once, on the foreign-key side. A `1:1` or `1:N` relation has
+ * that side, unless its join names a field the other model doesn't declare.
  */
 function reportsReference(model: IdbModelNode, relation: IdbRelationNode, target: IdbModelNode): boolean {
   if (relation.cardinality === "N:1") return true;
@@ -661,7 +664,7 @@ function fieldNullability(model: IdbModelNode | undefined, fields: readonly stri
 }
 
 /**
- * Check a to-one relation's nullability and `SetNull` actions against the side that holds
+ * Check a relation's nullability, `SetNull` actions and join against the side that holds
  * its foreign key, as upstream Prisma does:
  *
  * - An `N:1` relation holds the foreign key. It is optional exactly when one of its
@@ -670,8 +673,9 @@ function fieldNullability(model: IdbModelNode | undefined, fields: readonly stri
  * - A `1:1` relation is the referenced side of a one-to-one. It must be optional, because
  *   nothing in storage guarantees that a row points back, and the foreign key on the other
  *   model must be unique, or several rows could point at one parent.
+ * - A `1:1` or `1:N` relation must name declared fields of the other model.
  */
-function validateToOneRelation(
+function validateRelationForeignKey(
   model: IdbModelNode,
   relation: IdbRelationNode,
   target: IdbModelNode | undefined,
@@ -705,8 +709,7 @@ function validateToOneRelation(
     }
     return;
   }
-  if (relation.cardinality !== "1:1") return;
-  if (relation.nullable === false) {
+  if (relation.cardinality === "1:1" && relation.nullable === false) {
     report(
       "IDB_INVALID_RELATION",
       `${label} is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a "${relation.to}" row exists. Make the relation optional.`,
@@ -731,7 +734,7 @@ function validateToOneRelation(
     );
     return;
   }
-  if (!isUniqueFieldSet(target, relation.targetFields)) {
+  if (relation.cardinality === "1:1" && !isUniqueFieldSet(target, relation.targetFields)) {
     report(
       "IDB_INVALID_RELATION",
       `${label} is one-to-one, but the foreign key on "${relation.to}" (${relation.targetFields.map((name) => `"${name}"`).join(", ")}) isn't unique, so several "${relation.to}" rows could point at one "${model.modelName}". Add a unique index on the foreign-key fields, or make the relation a list.`,
@@ -751,7 +754,7 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
     if (
       relation.unresolvedBackrelation ||
       excludedInverse(model, relation, definition) ||
-      unpairedOneToOne(model, relation, definition)
+      unpairedBackrelation(model, relation, definition)
     ) {
       continue;
     }
@@ -801,14 +804,14 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
         );
       }
     }
-    validateToOneRelation(model, relation, target, relationAt, report);
+    validateRelationForeignKey(model, relation, target, relationAt, report);
   }
 }
 
 /** Preserve actionable backrelation errors when projection invalidates their owning relation. */
 function validateBackrelations(model: IdbModelNode, definition: IdbContractDefinition, report: Report): void {
   for (const relation of model.relations) {
-    const unpaired = unpairedOneToOne(model, relation, definition);
+    const unpaired = unpairedBackrelation(model, relation, definition);
     if (!relation.unresolvedBackrelation && !excludedInverse(model, relation, definition) && !unpaired) continue;
     // Either model of a one-to-one can hold the foreign key; a list's foreign key is on the related model.
     const fix =

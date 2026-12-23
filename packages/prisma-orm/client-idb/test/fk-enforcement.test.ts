@@ -176,56 +176,6 @@ describe("delete — restrict (default)", () => {
   });
 });
 
-// ── a one-to-many without a foreign key ───────────────────────────────────────
-
-/** Only User declares the relation, so no foreign key exists, as with a lone `hasMany` in upstream Prisma. */
-const listOnlyContract = defineContract({
-  family: idbFamilyPack,
-  target: idbTargetPack,
-  models: {
-    User: {
-      store: "users",
-      key: "id",
-      fields: { id: "String", slug: "String" },
-      indexes: { bySlug: { keyPath: "slug", unique: true } },
-      relations: {
-        posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
-        postsBySlug: { to: "Post", cardinality: "1:N", on: { local: ["slug"], target: ["authorSlug"] } },
-      },
-    },
-    Post: { store: "posts", key: "id", fields: { id: "String", authorId: "String", authorSlug: "String" } },
-  },
-});
-
-describe("a one-to-many relation with no many-to-one side", () => {
-  let db: IDBDatabase;
-  let executor: TestExecutorWithTransaction;
-  const post = { id: "p1", authorId: "u1", authorSlug: "alice" };
-
-  beforeEach(async () => {
-    const name = nextDbName();
-    db = await openTestDbWithStores(name, { users: slugUsers, posts: "id" });
-    executor = new TestExecutorWithTransaction(createIDBRuntimeDriver(name).create());
-    const orm = idbOrm({ contract: listOnlyContract, executor });
-    await orm["users"]!.create({ id: "u1", slug: "alice" } as never);
-    await orm["posts"]!.create(post as never);
-  });
-  afterEach(() => db.close());
-
-  it("doesn't stop a parent delete, and leaves the children unchanged", async () => {
-    await idbOrm({ contract: listOnlyContract, executor })["users"]!.delete("u1" as never);
-    expect(await getAllRows(db, "users")).toEqual([]);
-    expect(await getAllRows(db, "posts")).toEqual([post]);
-  });
-
-  it("doesn't stop a change to a field the children point at", async () => {
-    const users = idbOrm({ contract: listOnlyContract, executor })["users"]!;
-    await users.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
-    expect(await getAllRows(db, "users")).toEqual([{ id: "u1", slug: "alice2" }]);
-    expect(await getAllRows(db, "posts")).toEqual([post]);
-  });
-});
-
 // ── cascade ───────────────────────────────────────────────────────────────────
 
 const cascadeContract = defineContract({

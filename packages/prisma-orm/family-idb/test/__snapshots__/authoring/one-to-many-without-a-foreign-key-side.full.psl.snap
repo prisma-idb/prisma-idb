@@ -1,0 +1,27 @@
+{
+  "contract": null,
+  "diagnostics": {
+    "interpretation": [
+      {
+        "code": "IDB_UNRESOLVED_BACKRELATION",
+        "message": "Backrelation field \"User.posts\" (list of Post) has no matching foreign key in \"Post\" pointing to \"User\". Add @relation(fields: [...], references: [...]) to the FK field in \"Post\", or a relation with cardinality \"N:1\" in TypeScript.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 21,
+            "line": 4,
+            "offset": 65
+          },
+          "start": {
+            "column": 9,
+            "line": 4,
+            "offset": 53
+          }
+        }
+      }
+    ],
+    "parse": [],
+    "symbols": []
+  },
+  "hashes": null
+}
