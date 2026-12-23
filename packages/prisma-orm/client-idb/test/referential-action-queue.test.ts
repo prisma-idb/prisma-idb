@@ -20,8 +20,8 @@ import {
   type IdbTransactionScope,
 } from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import { idbOrm } from "../src/exports/orm";
-import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
+import { all, idbOrm } from "../src/exports/orm";
+import type { IdbAllRowsFilter, IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
 
 /** Records every write a transaction scope runs, in order, as `store:kind:key`, and counts the reads per store. */
 class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
@@ -92,12 +92,10 @@ function getAllRows(db: IDBDatabase, storeName: string): Promise<Record<string, 
 type Loose = {
   create(d: Record<string, unknown>): Promise<unknown>;
   delete(key: unknown): Promise<unknown>;
-  where(w: Record<string, unknown>): {
+  where(w: Record<string, unknown> | IdbAllRowsFilter): {
     updateFirst(p: Record<string, unknown>): Promise<unknown>;
     deleteAll(): { toArray(): Promise<unknown[]> };
   };
-  deleteAll(): { toArray(): Promise<unknown[]> };
-  updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
 };
 
 /** Opens a fresh database and an ORM over `contract`. */
@@ -445,7 +443,7 @@ describe("rows deleted in one statement", () => {
     await env.orm["nodes"]!.create({ id: "c", parentId: "b" });
     env.executor.writes.length = 0;
 
-    await env.orm["nodes"]!.deleteAll().toArray();
+    await env.orm["nodes"]!.where(all()).deleteAll().toArray();
 
     expect(await getAllRows(env.db, "nodes")).toEqual([]);
     expect(env.executor.writes).toEqual(["nodes:delete:a", "nodes:delete:b", "nodes:delete:c"].reverse());
@@ -472,7 +470,7 @@ describe("rows deleted in one statement", () => {
     await env.orm["nodes"]!.where({ id: "b" }).updateFirst({ parentId: "a" });
     env.executor.writes.length = 0;
 
-    await env.orm["nodes"]!.deleteAll().toArray();
+    await env.orm["nodes"]!.where(all()).deleteAll().toArray();
 
     expect(env.executor.writes).toEqual(["nodes:delete:b", "nodes:delete:a"]);
   });
@@ -506,7 +504,7 @@ describe("rows deleted in one statement", () => {
     await env.orm["nodes"]!.create({ id: "b", parentId: "a" });
     env.executor.writes.length = 0;
 
-    await env.orm["nodes"]!.deleteAll().toArray();
+    await env.orm["nodes"]!.where(all()).deleteAll().toArray();
 
     expect(env.executor.writes).toEqual(["nodes:delete:b", "nodes:delete:a"]);
   });
@@ -588,7 +586,7 @@ describe("rows deleted in one statement", () => {
     await env.orm["users"]!.where({ id: "u1" }).updateFirst({ featuredPostId: "p2" });
     env.executor.writes.length = 0;
 
-    await env.orm["users"]!.deleteAll().toArray();
+    await env.orm["users"]!.where(all()).deleteAll().toArray();
 
     expect(await getAllRows(env.db, "users")).toEqual([]);
     expect(await getAllRows(env.db, "posts")).toEqual([]);
@@ -681,7 +679,7 @@ describe("setDefault checks", () => {
     await env.orm["users"]!.create({ id: "u1" });
     await env.orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: null });
 
-    await expect(env.orm["users"]!.deleteAll().toArray()).rejects.toThrow(
+    await expect(env.orm["users"]!.where(all()).deleteAll().toArray()).rejects.toThrow(
       /a referential action set .*, but no User with .* exists/
     );
     expect(await getAllRows(env.db, "users")).toHaveLength(2);
@@ -802,6 +800,69 @@ describe("setDefault checks", () => {
 
     expect(await getAllRows(env.db, "parents")).toEqual([]);
     expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "missing", y: null, z: null }]);
+  });
+
+  it("skips the check of an earlier write when a cascade deletes the row before the later write's check", async () => {
+    // Deleting "a" resets the post to the missing "system" user and queues a
+    // check. Deleting "b" cascades to the badge, then nulls the editor and
+    // queues a second check. Postgres skips the first check because the post
+    // changed again, and the badge's cascade deletes the post before the second.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            badges: { to: "Badge", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+            authored: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+            edited: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["editorId"] } },
+          },
+        },
+        Badge: {
+          store: "badges",
+          key: "id",
+          fields: { id: "String", userId: "String" },
+          relations: {
+            user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["badgeId"] } },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String", editorId: "String?", badgeId: "String" },
+          fieldDefaults: { authorId: "system" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+            editor: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["editorId"], target: ["id"] },
+              onDelete: "setNull",
+            },
+            badge: { to: "Badge", cardinality: "N:1", on: { local: ["badgeId"], target: ["id"] }, onDelete: "cascade" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "a" });
+    await env.orm["users"]!.create({ id: "b" });
+    await env.orm["badges"]!.create({ id: "g", userId: "b" });
+    await env.orm["posts"]!.create({ id: "p", authorId: "a", editorId: "b", badgeId: "g" });
+
+    await env.orm["users"]!.where(all()).deleteAll().toArray();
+
+    for (const store of ["users", "badges", "posts"]) expect(await getAllRows(env.db, store)).toEqual([]);
   });
 
   it("still checks a foreign key an earlier action set when a later action writes the row again", async () => {
