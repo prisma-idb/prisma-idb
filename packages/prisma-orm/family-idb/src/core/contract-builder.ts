@@ -80,6 +80,13 @@ type RelationBase = {
    * Ignored for `1:N`.
    */
   readonly index?: boolean;
+  /**
+   * Hides this side of the relation from the client: `include()` and nested
+   * writes refuse it. Its foreign key and referential actions are still
+   * enforced. The other side stays visible unless it sets `ignored` too, while
+   * PSL `@ignore` on the foreign-key side also hides the matching backrelation.
+   */
+  readonly ignored?: boolean;
 };
 
 /**
@@ -142,6 +149,12 @@ export type ModelDef<EnumName extends string = never> = {
   readonly exclude?: boolean;
   /** Server-only fields on an otherwise-synced model — dropped in client projection. See ADR 012. */
   readonly excludeFields?: readonly string[];
+  /**
+   * Hides the model from the client, like PSL `@@ignore`. Its store, records,
+   * foreign keys and referential actions stay, but the client has no accessor
+   * for it and its relations are hidden.
+   */
+  readonly ignored?: boolean;
 };
 
 /** Family and target metadata together with the models and enums to build. */
@@ -267,11 +280,12 @@ function projectModelsForClient(
       fields[fieldName] = spec;
     }
 
-    const { store, key, indexes } = def;
+    const { store, key, indexes, ignored } = def;
     result[modelName] = {
       store,
       key,
       ...(indexes === undefined ? {} : { indexes }),
+      ...(ignored === undefined ? {} : { ignored }),
       ...modelDefaults,
       excludeFields: [...excludedFields],
       fields,
@@ -373,6 +387,7 @@ function lowerRelation(name: string, rel: RelationDef, def: ModelDef<string>): I
     ...(rel.onDelete !== undefined ? { onDelete: rel.onDelete } : {}),
     ...(rel.onUpdate !== undefined ? { onUpdate: rel.onUpdate } : {}),
     ...(rel.index !== undefined ? { index: rel.index } : {}),
+    ...(rel.ignored === true ? { ignored: true } : {}),
   };
 }
 
@@ -666,6 +681,7 @@ function lowerModel(
     }),
     indexes: Object.entries(def.indexes ?? {}).map(([name, idx]) => lowerIndex(name, idx)),
     relations: Object.entries(def.relations ?? {}).map(([name, rel]) => lowerRelation(name, rel, def)),
+    ...(def.ignored === true ? { ignored: true } : {}),
   };
 }
 
