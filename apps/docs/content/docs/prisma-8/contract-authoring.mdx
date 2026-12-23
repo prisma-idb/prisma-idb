@@ -45,7 +45,7 @@ The TypeScript input contains `family`, `target`, optional `enums`, and `models`
 
 PSL uses a model name with its first letter lowercased as the default store name. TypeScript requires an explicit `store`. Each model needs its own store: two models with the same store name, such as `model Todo` and `model todo` without `@@map`, produce `IDB_DUPLICATE_STORE_NAME`. Index names default to the joined field names, with `_unique` for unique indexes. TypeScript uses the keys of `indexes` as names.
 
-Both `onDelete` and `onUpdate` default to `Restrict` in PSL and `"restrict"` in TypeScript. The other actions are `SetDefault` / `"setDefault"` and `NoAction` / `"noAction"`. `NoAction` behaves like `Restrict`.
+Both `onDelete` and `onUpdate` default to `NoAction` in PSL and `"noAction"` in TypeScript, as in Postgres. The other actions are `SetDefault` / `"setDefault"` and `Restrict` / `"restrict"`. `NoAction` differs from `Restrict` only when an earlier action of the same write gives another row the values the children reference: `NoAction` passes, and `Restrict` fails. See [writing](/docs/prisma-8/api/writing).
 
 Only the relation that holds the foreign key declares actions, as in Prisma:
 

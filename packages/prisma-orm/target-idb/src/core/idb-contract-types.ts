@@ -146,15 +146,14 @@ export type IdbMutationDefaultGeneratorId =
  * One foreign key of a model, attached to {@link IdbModelStorage}.
  *
  * `relation` names the model's `"N:1"` relation that holds the foreign key.
- * Both actions default to `'restrict'` when omitted, and `'noAction'`
- * behaves like `'restrict'`. That matches what Postgres does with the same
- * Prisma 8 schema (no clause, so `NO ACTION`), so a synced app's client and
- * server agree on which changes are allowed.
+ * Both actions default to `'noAction'` when omitted, as Postgres does with
+ * the same Prisma 8 schema (no clause, so `NO ACTION`), so a synced app's
+ * client and server agree on which changes are allowed.
  */
 export type IdbForeignKeyStorage = {
   readonly relation: string;
-  readonly onDelete?: IdbReferentialAction; // default: 'restrict'
-  readonly onUpdate?: IdbReferentialAction; // default: 'restrict'
+  readonly onDelete?: IdbReferentialAction; // default: 'noAction'
+  readonly onUpdate?: IdbReferentialAction; // default: 'noAction'
 };
 
 /**

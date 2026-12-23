@@ -1372,7 +1372,7 @@ describe("onUpdate — setDefault", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "system", title: "Post" } as never);
 
     await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
-      /Cannot update User 'u1': changing field\(s\) slug would orphan child records/
+      /Cannot update User 'u1': changing field\(s\) slug is blocked, because child records/
     );
     expect((await getAllRows(db, "users"))[0]?.["slug"]).toBe("system");
     expect((await getAllRows(db, "posts"))[0]?.["authorSlug"]).toBe("system");
@@ -1443,7 +1443,7 @@ describe("onUpdate — restrict", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
     await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
-      /Cannot update User.*orphan child records.*posts.*foreign-key relation in Post/i
+      /Cannot update User.*child records on relation .posts. still reference.*foreign-key relation in Post/i
     );
 
     const users = await getAllRows(db, "users");
@@ -1462,7 +1462,7 @@ describe("onUpdate — restrict", () => {
         slug: "alice2",
         posts: (c: Mutator) => c.create([{ id: "p2", title: "New" }]),
       } as never)
-    ).rejects.toThrow(/Cannot update User.*orphan child records.*posts/i);
+    ).rejects.toThrow(/Cannot update User.*child records on relation .posts. still reference/i);
 
     expect((await getAllRows(db, "users"))[0]?.["slug"]).toBe("alice");
     expect((await getAllRows(db, "posts")).map((p) => p["id"])).toEqual(["p1"]);
@@ -1530,7 +1530,7 @@ describe("onUpdate — noAction", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
     await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
-      /would orphan child records/
+      /is blocked, because child records/
     );
 
     expect((await getAllRows(db, "users"))[0]?.["slug"]).toBe("alice");
@@ -1559,7 +1559,7 @@ describe("onUpdate — noAction", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
     await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
-      /would orphan child records/
+      /is blocked, because child records/
     );
     // Changing a field no child refers to is still allowed.
     await orm["users"]!.where({ id: "u1" } as never).updateFirst({ name: "Alicia" } as never);
