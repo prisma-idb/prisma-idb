@@ -29,7 +29,6 @@ Upstream's own PSL and TypeScript authoring for Prisma 8 can't hide a model or r
 - **Generated client.** The emitted types carry both flags. `include()` and nested writes exclude hidden relations from their relation types and reject them at runtime. Writes through visible models still apply foreign-key checks and referential actions.
 - **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation, when both schemas produce valid contracts. A visible singular backrelation is still unsupported: removing the only `@ignore` from a to-one field without join fields fails contract generation with `IDB_MISSING_RELATION_ATTRIBUTE`.
 - **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
-- **PSL.** These rules don't cover PSL yet. `@@ignore` still removes a model from the contract, so a migration drops its store.
 
 ## Restrictions
 

@@ -58,7 +58,7 @@ Removing it would silently change the shape of records the client has already sy
 IndexedDB preserves foreign-key enforcement and referential actions when the client hides a relation. [ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md)
 
 - **Ignored models and owners.** An `@@ignore` model hides every relation of or to it. An ignored owning relation also hides its matching backrelation.
-- **Named relations.** Backrelations look for an owner by relation name before falling back to the target model.
+- **Pairing.** A hidden backrelation with a relation name pairs only with an owner of the same name. Without one it is left out. An unnamed hidden backrelation falls back to the last owner for its target model.
 - **References to ignored scalars.** A key, index or relation that uses an ignored scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored scalar.
 
 ## Related
