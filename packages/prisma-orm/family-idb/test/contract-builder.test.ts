@@ -161,6 +161,51 @@ describe("defineContract — @idb.exclude projection (ADR 012)", () => {
     expect(models["User"]!.fields).not.toHaveProperty("passwordHash");
   });
 
+  it("keeps an ignored model and relation hidden in client projection", () => {
+    const contract = defineContract(
+      {
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          User: {
+            store: "users",
+            key: "id",
+            fields: { id: "String" },
+            relations: {
+              notes: { to: "Note", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+              logs: { to: "Log", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+            },
+          },
+          Note: {
+            store: "notes",
+            key: "id",
+            fields: { id: "String", userId: "String" },
+            relations: {
+              user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, ignored: true },
+            },
+          },
+          Log: {
+            store: "logs",
+            key: "id",
+            fields: { id: "String", userId: "String" },
+            relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
+            ignored: true,
+          },
+        },
+      },
+      { projection: "client" }
+    );
+
+    const models = domainModelsAtDefaultNamespace(contract.domain);
+    const storage = (name: string) => models[name]!.storage as IdbModelStorage;
+    expect(Object.keys(contract.roots).sort()).toEqual(["notes", "users"]);
+    expect(storage("Log").ignored).toBe(true);
+    expect(storage("Log").ignoredRelations).toEqual(["user"]);
+    // Hiding the foreign-key side leaves `User.notes` visible.
+    expect(storage("Note").ignoredRelations).toEqual(["user"]);
+    expect(storage("User").ignoredRelations).toEqual(["logs"]);
+  });
+
   it("drops exclude: true models in client projection", () => {
     const contract = defineContract(
       {

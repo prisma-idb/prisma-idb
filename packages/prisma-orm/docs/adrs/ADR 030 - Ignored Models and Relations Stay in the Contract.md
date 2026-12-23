@@ -10,6 +10,17 @@ Keep stored models and foreign keys when the contract hides them from the client
 
 Prisma's SQL compatibility source keeps foreign keys and their actions when it hides a relation. A foreign key into an ignored model points to its table by name. IndexedDB enforces the same constraints through the client, which reads domain relations when it applies foreign-key checks and referential actions. [Upstream relation lowering](https://github.com/prisma/orm/blob/17385f2d86eefa3783e86d94534168a224806c0a/packages/2-sql-family/2-authoring/contract-prisma7/src/relations.ts#L428-L556), [ADR 009](ADR%20009%20-%20FK%20Validation%20and%20Referential%20Action%20Enforcement.md)
 
+## Differences from upstream
+
+Upstream hides the same things from the client but represents them differently. [Its ADR 267](https://github.com/prisma/orm/blob/7d974720e5200c64aef2bdb935e2f1592d81b6f4/docs/architecture%20docs/adrs/ADR%20267%20-%20A%20table%20may%20hold%20columns%20its%20model%20does%20not%20map.md) keeps an ignored model as a table with no domain model, and rejects a flag that hides part of a model or table. IDB uses a flag because the client enforces foreign keys, and it needs the domain relations to do so.
+
+Two of upstream's reasons against a flag don't apply here:
+
+- **Storage hash.** A flag on a table or column changes the storage hash, so hiding it plans a migration. These flags are on the domain model, which the storage hash doesn't cover.
+- **Invented models.** A flag needs a model to carry it, and an SQL table can exist without one. Every store in an IDB contract comes from a declared model.
+
+Upstream's own PSL and TypeScript authoring for Prisma 8 can't hide a model or relation. It reads `@ignore` and `@@ignore` only from Prisma 6 and 7 schemas, so `ignored: true` in TypeScript is an IDB addition. It hides one side of a relation at a time, so the contract hides only what the author marked.
+
 ## Contract and client
 
 - **Models.** `storage.ignored: true` marks the model. Its store, indexes and records stay, and omitting it from `roots` hides its client accessor.

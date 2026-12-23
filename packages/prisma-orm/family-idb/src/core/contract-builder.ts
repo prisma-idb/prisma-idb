@@ -81,9 +81,10 @@ type RelationBase = {
    */
   readonly index?: boolean;
   /**
-   * Hides the relation from the client, like PSL `@ignore` on a relation field.
-   * It keeps enforcing its foreign key and referential actions, but `include()`
-   * and nested writes refuse it.
+   * Hides this side of the relation from the client: `include()` and nested
+   * writes refuse it. Its foreign key and referential actions are still
+   * enforced. The other side stays visible unless it sets `ignored` too, while
+   * PSL `@ignore` on the foreign-key side also hides the matching backrelation.
    */
   readonly ignored?: boolean;
 };
