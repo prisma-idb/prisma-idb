@@ -17,6 +17,7 @@ Prisma's SQL compatibility source keeps foreign keys and their actions when it h
 - **Generated client.** The emitted types carry both flags. `include()` and nested writes exclude hidden relations from their relation types and reject them at runtime. Writes through visible models still apply foreign-key checks and referential actions.
 - **Migrations.** Changing only the `ignored` flag of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation.
 - **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
+- **PSL.** These rules don't cover PSL yet. `@@ignore` still removes a model from the contract, so a migration drops its store.
 
 ## Restrictions
 
@@ -24,5 +25,5 @@ Prisma's SQL compatibility source keeps foreign keys and their actions when it h
 
 ## Alternatives considered
 
-- **Remove ignored models and relations from the contract.** A migration would drop the store when a model gains `@@ignore`. Removing the relation would also skip checks and cascades, changing what a delete does.
+- **Remove ignored models and relations from the contract.** A migration would drop the store when a model becomes ignored. Removing the relation would also skip checks and cascades, changing what a delete does.
 - **Keep a separate list of storage foreign keys.** SQL uses storage-level foreign keys. In IndexedDB, this design would give enforcement a second source to read and would need stores with no associated model.
