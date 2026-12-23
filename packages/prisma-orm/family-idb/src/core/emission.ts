@@ -138,29 +138,16 @@ export const idbEmission = {
    * { readonly storeName: '<name>'; readonly keyPath: '<field>' }
    * ```
    *
-   * An `@@ignore` model adds `readonly ignored: true`, and a model with hidden
-   * relations adds `readonly ignoredRelations: readonly ['<name>', ...]`.
-   *
    * @param _modelName - The Prisma model name (unused; provided for API symmetry).
    * @param model      - The resolved `ContractModel` whose `storage` is cast to
    *                     {@link IdbModelStorage}.
    */
   generateModelStorageType(_modelName: string, model: ContractModel): string {
     const idbModel = model as ContractModel<IdbModelStorage>;
-    const parts = [
-      `readonly storeName: ${serializeValue(idbModel.storage.storeName)}`,
-      `readonly keyPath: ${serializeValue(idbModel.storage.keyPath)}`,
-    ];
-    // The typed client reads these to hide ignored models and relations, so they
-    // are the only relation storage the type carries.
-    if (idbModel.storage.ignored === true) parts.push("readonly ignored: true");
-    const ignoredRelations = idbModel.storage.ignoredRelations ?? [];
-    if (ignoredRelations.length > 0) {
-      parts.push(
-        `readonly ignoredRelations: readonly [${ignoredRelations.map((name) => serializeValue(name)).join(", ")}]`
-      );
-    }
-    return `{ ${parts.join("; ")} }`;
+    return [
+      `{ readonly storeName: ${serializeValue(idbModel.storage.storeName)}`,
+      `readonly keyPath: ${serializeValue(idbModel.storage.keyPath)} }`,
+    ].join("; ");
   },
 
   /**
