@@ -59,7 +59,7 @@ IndexedDB keeps the foreign key of a hidden owning relation, and a hidden backre
 
 - **Ignored models and owners.** An `@@ignore` model hides every relation of or to it. An ignored owning relation also hides its matching backrelation.
 - **Pairing.** A hidden backrelation with a relation name pairs only with an owner of the same name. Without one it is left out. An unnamed one pairs with the last owner that isn't `@ignore`, as a visible one does, or with the last `@ignore` owner when there is no other.
-- **References to ignored scalars.** A key, index or relation that uses an ignored scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored scalar.
+- **References to ignored scalars.** A key, index or relation that uses an ignored scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The same diagnostic applies to `@id` and `@unique` on the ignored scalar. In the client projection, a relation to an excluded model is dropped before this check, and an excluded model isn't checked.
 
 ## Related
 

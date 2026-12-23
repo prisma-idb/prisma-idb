@@ -127,7 +127,7 @@ In both IndexedDB projections, ignored scalars leave the contract. Ignored model
 
 - **SQL contract.** The sync server passes ignore attributes through unchanged. Prisma 8 SQL rc.24 keeps ignored scalars, ignored models and ignored owning relations. It refuses `@ignore` on a list backrelation.
 - **Synced creates.** An ignored scalar on a synced model needs to be optional or have a default so the server can insert rows the browser creates.
-- **Server-only data.** Use `@idb.exclude` and `@@idb.exclude` to keep data off the browser.
+- **Server-only data.** Use `@idb.exclude` and `@@idb.exclude` to keep data off the browser. The client projection doesn't check what uses an `@ignore` field in an excluded model, because the SQL contract accepts it.
 
 ## Related
 

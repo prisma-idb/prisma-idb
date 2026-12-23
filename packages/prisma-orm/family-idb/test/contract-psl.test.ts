@@ -2555,6 +2555,15 @@ describe("@ignore and @@ignore", () => {
       expect(Object.keys(models["User"]!.relations)).toEqual(["posts"]);
     });
 
+    it("pairs two named lists of an @@ignore model with their own owners", () => {
+      const { models } = modelsOf(
+        'model User {\n  id String @id\n  written Post[] @relation("Written")\n  edited Post[] @relation("Edited")\n}\nmodel Post {\n  id String @id\n  writerId String\n  editorId String\n  writer User @relation("Written", fields: [writerId], references: [id])\n  editor User @relation("Edited", fields: [editorId], references: [id])\n  @@ignore\n}'
+      );
+      expect(models["User"]!.relations["written"]).toMatchObject({ on: { targetFields: ["writerId"] } });
+      expect(models["User"]!.relations["edited"]).toMatchObject({ on: { targetFields: ["editorId"] } });
+      expect(hidden(models["User"]!)).toEqual(["edited", "written"]);
+    });
+
     it("hides a singular backrelation of an @@ignore model", () => {
       const { models } = modelsOf(
         "model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n  @@ignore\n}"
@@ -2771,6 +2780,17 @@ describe("@ignore combined with @idb.exclude", () => {
     const result = interpret(schema, projection);
     return result.ok ? [] : result.failure.diagnostics.map((d) => [d.code, d.message]);
   };
+  /** The relation names of each model in the client contract. */
+  const clientModels = (schema: string) => {
+    const result = interpret(schema, "client");
+    if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
+    return Object.fromEntries(
+      Object.entries(result.value.domain.namespaces[NS]!.models).map(([name, model]) => [
+        name,
+        Object.keys(model.relations),
+      ])
+    );
+  };
   const syntax = (name: string, problem: string) => ["PSL_INVALID_ATTRIBUTE_SYNTAX", `Attribute "${name}" ${problem}`];
   const tooMany = "received too many positional arguments";
   const intDefault = [
@@ -2779,14 +2799,6 @@ describe("@ignore combined with @idb.exclude", () => {
   ];
   const excluded = "@@idb.exclude";
   const ignored = "@@ignore";
-  const indexRef = [
-    "IDB_IGNORED_FIELD_REFERENCED",
-    'Field "Item.s" is marked @ignore, but an index of model "Item" uses it, and the field is not in the contract. Remove @ignore from the field, or remove the field from the index.',
-  ];
-  const uniqueRef = [
-    "IDB_IGNORED_FIELD_REFERENCED",
-    'Field "Item.s" is marked @ignore, but @unique requires the field in the contract. Remove @ignore or remove @unique.',
-  ];
 
   it.each([
     ["an @ignore field with arguments", excluded, "s String @ignore(1)", [syntax("ignore", tooMany)]],
@@ -2855,55 +2867,10 @@ describe("@ignore combined with @idb.exclude", () => {
       "n Int @default(1.5)",
       [syntax("idb.exclude", tooMany)],
     ],
-    ["an @ignore field in an index", `@@index([s])\n  ${excluded}`, "s String @ignore", [indexRef]],
-    ["an @ignore field in a unique index", `@@unique([s])\n  ${excluded}`, "s String @ignore", [indexRef]],
-    ["@unique on an @ignore field", excluded, "s String @unique @ignore", [uniqueRef]],
   ])("reports %s the same in both projections", (_, modelAttributes, field, expected) => {
     const schema = `model Item {\n  id String @id\n  ${field}\n  ${modelAttributes}\n}`;
     expect(diagnostics(schema, "full")).toEqual(expected);
     expect(diagnostics(schema, "client")).toEqual(expected);
-  });
-
-  it("refuses an @ignore primary-key field the same in both projections", () => {
-    const schema = `model Item {\n  id String @id @ignore\n  name String\n  ${excluded}\n}`;
-    const ignoredId = [
-      "IDB_IGNORED_FIELD_REFERENCED",
-      'Field "Item.id" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
-    ];
-    expect(diagnostics(schema, "full")).toEqual([ignoredId]);
-    expect(diagnostics(schema, "client")).toEqual([ignoredId]);
-  });
-
-  it("refuses an @ignore field in a compound key the same in both projections", () => {
-    const schema = `model Item {\n  a String\n  b String @ignore\n  @@id([a, b])\n  ${excluded}\n}`;
-    expect(diagnostics(schema, "full")).toEqual([
-      [
-        "IDB_IGNORED_FIELD_REFERENCED",
-        'Field "Item.b" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
-      ],
-    ]);
-    expect(diagnostics(schema, "client")).toEqual(diagnostics(schema, "full"));
-  });
-
-  it("stops at an @ignore key field before its indexes and defaults, as the full projection does", () => {
-    const schema = `model Item {\n  id Int @id @ignore @default(1.5)\n  @@index([id])\n  ${excluded}\n}`;
-    expect(diagnostics(schema, "full")).toEqual([
-      [
-        "IDB_IGNORED_FIELD_REFERENCED",
-        'Field "Item.id" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
-      ],
-    ]);
-    expect(diagnostics(schema, "client")).toEqual(diagnostics(schema, "full"));
-  });
-
-  it.each([
-    ["@id on two fields", "a String @id @ignore\n  b String @id"],
-    ["@id with @@id", "a String @id @ignore\n  b String\n  @@id([b])"],
-    ["@id with @@id on the same field", "a String @id @ignore\n  @@id([a])"],
-  ])("leaves a conflicting key with %s to the full projection's key error", (_, body) => {
-    const schema = `model Item {\n  ${body}\n  ${excluded}\n}`;
-    expect(diagnostics(schema, "full").map(([code]) => code)).not.toContain("IDB_IGNORED_FIELD_REFERENCED");
-    expect(diagnostics(schema, "client")).toEqual([]);
   });
 
   it("does not read an excluded model's relation arguments in the client projection", () => {
@@ -2913,86 +2880,6 @@ describe("@ignore combined with @idb.exclude", () => {
     expect(full).toHaveLength(1);
     expect(full[0]![0]).toBe("PSL_INVALID_ATTRIBUTE_SYNTAX");
     expect(diagnostics(schema, "client")).toEqual([]);
-  });
-
-  it.each([
-    ["with arguments it can't read", "b String @id(1)", ""],
-    ["on a relation field", "b User @id", "model User {\n  id String @id\n}\n"],
-  ])("reports an @ignore key field next to a refused @id %s, as the full projection does", (_, b, user) => {
-    const schema = `${user}model Item {\n  a String @id @ignore\n  ${b}\n  ${excluded}\n}`;
-    const key = [
-      "IDB_IGNORED_FIELD_REFERENCED",
-      'Field "Item.a" is marked @ignore, but the primary key of model "Item" uses it, and a model needs its key. Remove @ignore from the field.',
-    ];
-    expect(diagnostics(schema, "full")).toContainEqual(key);
-    expect(diagnostics(schema, "client")).toContainEqual(key);
-    for (const diagnostic of diagnostics(schema, "client"))
-      expect(diagnostics(schema, "full")).toContainEqual(diagnostic);
-  });
-
-  it("refuses a relation of an excluded model that joins on an @ignore field, as the full projection does", () => {
-    const schema =
-      "model User {\n  id String @id\n  posts Post[]\n}\nmodel Post {\n  id String @id\n  authorId String @ignore\n  author User @relation(fields: [authorId], references: [id]) @ignore\n  @@idb.exclude\n}";
-    expect(diagnostics(schema, "full")).toEqual([
-      [
-        "IDB_IGNORED_FIELD_REFERENCED",
-        'Field "Post.authorId" is marked @ignore, but relation field "Post.author" joins on it. The relation enforces its foreign key even when it is @ignore, so remove @ignore from the field.',
-      ],
-    ]);
-    expect(diagnostics(schema, "client")).toEqual(diagnostics(schema, "full"));
-  });
-
-  it("refuses a relation of an excluded model that references an @ignore field, as the full projection does", () => {
-    const schema =
-      "model User {\n  id String @id\n  code String @unique @ignore\n  posts Post[]\n}\nmodel Post {\n  id String @id\n  authorCode String\n  author User @relation(fields: [authorCode], references: [code])\n  @@idb.exclude\n}";
-    const join = [
-      "IDB_IGNORED_FIELD_REFERENCED",
-      'Field "User.code" is marked @ignore, but relation field "Post.author" references it. The relation enforces its foreign key even when it is @ignore, so remove @ignore from the field.',
-    ];
-    expect(diagnostics(schema, "full")).toContainEqual(join);
-    expect(diagnostics(schema, "client")).toContainEqual(join);
-    // The full projection also reports the backrelation the refused relation leaves unresolved.
-    for (const diagnostic of diagnostics(schema, "client"))
-      expect(diagnostics(schema, "full")).toContainEqual(diagnostic);
-  });
-
-  it.each([
-    [
-      "an @ignore key field the relation joins on",
-      "id String @id @ignore\n  author User @relation(fields: [id], references: [id])",
-    ],
-    [
-      "a conflicting key",
-      "a String @id @ignore\n  b String @id\n  author User @relation(fields: [a], references: [id])",
-    ],
-    [
-      "a refused attribute on the relation field",
-      "id String @id\n  authorId String @ignore\n  author User @unique @relation(fields: [authorId], references: [id])",
-    ],
-  ])("checks no joins of an excluded model's relation after %s, as the full projection does", (_, body) => {
-    const schema = `model User {\n  id String @id\n  posts Post[]\n}\nmodel Post {\n  ${body}\n  ${excluded}\n}`;
-    const joins = (projection: ContractProjection) =>
-      diagnostics(schema, projection).filter(([, message]) => message!.includes("joins on it"));
-    expect(joins("full")).toEqual([]);
-    expect(joins("client")).toEqual([]);
-  });
-
-  it("checks no joins of an excluded model with a conflicting key and no @ignore field, as the full projection does", () => {
-    const schema = `model User {\n  id String @id\n  code String @unique @ignore\n  posts Post[]\n}\nmodel Post {\n  a String @id\n  b String @id\n  authorCode String\n  author User @relation(fields: [authorCode], references: [code])\n  ${excluded}\n}`;
-    const references = (projection: ContractProjection) =>
-      diagnostics(schema, projection).filter(([, message]) => message!.includes("references it"));
-    expect(references("full")).toEqual([]);
-    expect(references("client")).toEqual([]);
-  });
-
-  it("refuses a relation of an excluded model that joins on an @ignore relation field, as the full projection does", () => {
-    const schema = `model User {\n  id String @id\n}\nmodel Post {\n  id String @id\n  other User @relation("Other", fields: [id], references: [id]) @ignore\n  author User @relation("Author", fields: [other], references: [id])\n  ${excluded}\n}`;
-    const join = [
-      "IDB_IGNORED_FIELD_REFERENCED",
-      'Field "Post.other" is marked @ignore, but relation field "Post.author" joins on it. The relation enforces its foreign key even when it is @ignore, so remove @ignore from the field.',
-    ];
-    expect(diagnostics(schema, "full")).toContainEqual(join);
-    expect(diagnostics(schema, "client")).toContainEqual(join);
   });
 
   it.each([
@@ -3006,18 +2893,6 @@ describe("@ignore combined with @idb.exclude", () => {
       expect(full.map(([code]) => code)).not.toContain("IDB_IGNORED_FIELD_REFERENCED");
       expect(diagnostics(schema, "client").map(([code]) => code)).not.toContain("IDB_IGNORED_FIELD_REFERENCED");
     }
-  });
-
-  it.each([
-    ["a local", "userId String @ignore", "id String @id", "Post.userId"],
-    ["a target", "userId String", "id String @id\n  code String @ignore", "User.code"],
-  ])("reports a relation to an excluded model that joins on %s @ignore field", (_, postField, userFields, name) => {
-    const references = name === "User.code" ? "code" : "id";
-    const schema = `model User {\n  ${userFields}\n  ${excluded}\n}\nmodel Post {\n  id String @id\n  ${postField}\n  user User @relation(fields: [userId], references: [${references}])\n}`;
-    const full = diagnostics(schema, "full");
-    expect(full.map(([code]) => code)).toEqual(["IDB_IGNORED_FIELD_REFERENCED"]);
-    expect(full[0]![1]).toContain(name);
-    expect(diagnostics(schema, "client")).toEqual(full);
   });
 
   it("reads no fields of a model whose attributes fail while pairing an @ignore owner", () => {
@@ -3039,17 +2914,48 @@ describe("@ignore combined with @idb.exclude", () => {
     expect(diagnostics(schema, "client")).toEqual(diagnostics(schema, "full"));
   });
 
-  it("pairs a backrelation with a visible owner in an excluded model, as the full projection does", () => {
-    const schema =
-      'model User {\n  id String @id\n  post Post?\n}\nmodel Post {\n  id String @id\n  eId String @unique\n  aId String @unique\n  e User @relation("E", fields: [eId], references: [id])\n  a User @relation("A", fields: [aId], references: [id]) @ignore\n  @@idb.exclude\n}';
-    expect(diagnostics(schema, "full").map(([code]) => code)).toContain("IDB_MISSING_RELATION_ATTRIBUTE");
-    expect(diagnostics(schema, "client")).toEqual(diagnostics(schema, "full"));
+  // The SQL contract keeps an `@ignore` field, so a shared schema can refer to one from a server-only model.
+  it.each([
+    ["an index", "a String @ignore\n  @@index([a])"],
+    ["a unique index", "a String @ignore\n  @@unique([a])"],
+    ["@unique", "a String @ignore @unique"],
+    ["a compound key", "a String @ignore\n  b String\n  @@id([a, b])", ""],
+    ["@id", "id String @id @ignore", ""],
+    ["a relation that joins on it", "a String @ignore\n  user User @relation(fields: [a], references: [id])"],
+    [
+      "an @ignore relation that joins on it",
+      "a String @ignore\n  user User @relation(fields: [a], references: [id]) @ignore",
+    ],
+    [
+      "a relation that references it",
+      "a String\n  user User @relation(fields: [a], references: [code])",
+      "id String @id",
+      "code String @ignore",
+    ],
+  ])(
+    "accepts an @ignore field used by %s of an excluded model in the client projection only",
+    (_, body, id = "id String @id", userField = "") => {
+      const schema = `model User {\n  id String @id\n  ${userField}\n}\nmodel Audit {\n  ${id}\n  ${body}\n  ${excluded}\n}`;
+      expect(diagnostics(schema, "full").map(([code]) => code)).toEqual(["IDB_IGNORED_FIELD_REFERENCED"]);
+      expect(clientModels(schema)).toEqual({ User: [] });
+    }
+  );
+
+  it.each([
+    ["a local", "orgId String @ignore", "id String @id", "id"],
+    ["a target", "orgId String", "id String @id\n  code String @ignore", "code"],
+  ])("drops a relation to an excluded model that joins on %s @ignore field", (_, postField, orgFields, references) => {
+    const schema = `model Org {\n  ${orgFields}\n  ${excluded}\n}\nmodel Post {\n  id String @id\n  ${postField}\n  org Org @relation(fields: [orgId], references: [${references}])\n}`;
+    expect(diagnostics(schema, "full").map(([code]) => code)).toEqual(["IDB_IGNORED_FIELD_REFERENCED"]);
+    expect(clientModels(schema)).toEqual({ Post: [] });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Dropped relation "Post.org"'));
   });
 
-  it("stops at an excluded model's unreadable index before its @ignore fields, as the full projection does", () => {
-    const schema = `model Item {\n  id String @id\n  s String @ignore @unique\n  @@index(1)\n  ${excluded}\n}`;
-    expect(diagnostics(schema, "full").map(([code]) => code)).not.toContain("IDB_IGNORED_FIELD_REFERENCED");
-    expect(diagnostics(schema, "client")).toEqual([]);
+  it("drops a singular backrelation to an excluded model, with a warning", () => {
+    const schema = `model User {\n  id String @id\n  profile Profile?\n}\nmodel Profile {\n  id String @id\n  userId String @unique\n  user User @relation(fields: [userId], references: [id])\n  ${excluded}\n}`;
+    expect(diagnostics(schema, "full").map(([code]) => code)).toEqual(["IDB_MISSING_RELATION_ATTRIBUTE"]);
+    expect(clientModels(schema)).toEqual({ User: [] });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Dropped relation "User.profile"'));
   });
 });
 

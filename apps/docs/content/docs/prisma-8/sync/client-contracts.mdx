@@ -44,7 +44,7 @@ The sync server strips the IndexedDB exclusion attributes and passes the ignore 
 | `@ignore` on a list backrelation               | Reports `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` |
 
 - **Creates.** Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.
-- **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server.
+- **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server. A server-only model can use an `@ignore` field in a key, an index or a relation, because the SQL contract keeps the field.
 
 Each side reads the schema differently:
 
