@@ -222,6 +222,22 @@ function relationPairKey(owningModel: string, targetModel: string, name: string 
 }
 
 /**
+ * The foreign key a hidden backrelation pairs with. A named one pairs only with
+ * the owner of that name, as in Prisma. An unnamed one pairs with the last owner
+ * that isn't `@ignore`, as it would if it were visible, so hiding it doesn't
+ * change its join. It pairs with an `@ignore` owner only when there is no other.
+ */
+function hiddenBackrelationFk(
+  owning: Pick<InterpretedModel, "fksByTarget" | "fksByPair" | "allFksByTarget">,
+  owningModel: string,
+  targetModel: string,
+  name: string | undefined
+) {
+  if (name) return owning.fksByPair.get(relationPairKey(owningModel, targetModel, name));
+  return owning.fksByTarget.get(targetModel) ?? owning.allFksByTarget.get(targetModel);
+}
+
+/**
  * The `IDB_IGNORED_FIELD_REFERENCED` messages for a relation whose foreign key
  * uses `@ignore` fields, local or referenced.
  */
@@ -1246,11 +1262,7 @@ export function lowerPslDocumentToIdbContractDefinition(
         if (!omitted) continue;
         const targetInterp = interpretedByName.get(field.typeName);
         if (!targetInterp) continue;
-        // A named backrelation only pairs with the owner of that name, as in
-        // Prisma. Only an unnamed one falls back to the last owner.
-        const fk =
-          targetInterp.fksByPair.get(relationPairKey(field.typeName, model.name, relation?.name)) ??
-          (relation?.name ? undefined : targetInterp.allFksByTarget.get(model.name));
+        const fk = hiddenBackrelationFk(targetInterp, field.typeName, model.name, relation?.name);
         if (fk === undefined) continue;
         interp.definition.relations.push({
           name: field.name,
@@ -1297,14 +1309,11 @@ export function lowerPslDocumentToIdbContractDefinition(
       if (!targetInterp) continue;
 
       // Find the FK in the target model that points back to this model. A
-      // hidden list pairs with the owner of the same relation name. An unnamed
-      // one falls back to the last owner for this model. A visible list pairs with
-      // the last FK for this model that isn't `@ignore`.
+      // visible list pairs with the last one that isn't `@ignore`.
       const hiddenByModel = ignored.models.has(model.name) || ignored.models.has(field.typeName);
       const fk =
         hidden || hiddenByModel
-          ? (targetInterp.fksByPair.get(pair) ??
-            (relation?.name ? undefined : targetInterp.allFksByTarget.get(model.name)))
+          ? hiddenBackrelationFk(targetInterp, field.typeName, model.name, relation?.name)
           : targetInterp.fksByTarget.get(model.name);
       if (!fk) {
         if (ignored.fallbackBackrelations.has(pair)) continue;

@@ -25,7 +25,7 @@ Upstream's own PSL and TypeScript authoring for Prisma 8 can't hide a model or r
 
 - **Models.** `storage.ignored: true` marks the model. Its store, indexes and records stay, and omitting it from `roots` hides its client accessor.
 - **Relations.** `storage.ignoredRelations` names the hidden relations of a model. PSL marks an ignored relation, the backrelation of an ignored owner, and relations of or to an ignored model. An ignored backrelation by itself leaves the owner accessible.
-- **Pairing.** A hidden backrelation pairs with the owning relation of the same name. An unnamed one falls back to the last owning relation for its target model, and a named one without a match is left out. An empty relation name counts as unnamed. A visible backrelation pairs as it does without `@ignore`, and never with an `@ignore` owner.
+- **Pairing.** A hidden backrelation pairs with the owning relation of the same name. A named one without a match is left out, so deletes don't find child rows through it. An unnamed one, or one with an empty name, pairs with the last owning relation that isn't `@ignore`, or with the last `@ignore` one when there is no other. A visible backrelation pairs as it does without `@ignore`, and never with an `@ignore` owner.
 - **Generated client.** The emitted types carry both flags. `include()` and nested writes exclude hidden relations from their relation types and reject them at runtime. Writes through visible models still apply foreign-key checks and referential actions.
 - **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation, when both schemas produce valid contracts. A visible singular backrelation is still unsupported: removing the only `@ignore` from a to-one field without join fields fails contract generation with `IDB_MISSING_RELATION_ATTRIBUTE`.
 - **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
@@ -33,7 +33,7 @@ Upstream's own PSL and TypeScript authoring for Prisma 8 can't hide a model or r
 ## Restrictions
 
 - **Ignored scalars.** A relation needs its join fields, even if the relation is hidden. An ignored join field fails with `IDB_IGNORED_FIELD_REFERENCED`. The SQL compatibility source can keep an ignored relation's foreign key because it preserves the underlying column.
-- **Singular backrelations.** A visible singular backrelation (a to-one field without `fields:`) is unsupported. When that field or its owner is ignored, or either model is `@@ignore`, the contract keeps it as a hidden parent-side relation entry, so delete enforcement still finds the child rows and applies the owning relation's action. The owning relation keeps its foreign key.
+- **Singular backrelations.** A visible singular backrelation (a to-one field without `fields:`) is unsupported. When that field or its owner is ignored, or either model is `@@ignore`, and it pairs with an owning relation, the contract keeps it as a hidden parent-side relation entry. Delete enforcement then finds the child rows and applies the owning relation's action. The owning relation keeps its foreign key.
 - **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key. Field type and index checks still apply to ignored models.
 
 ## Alternatives considered

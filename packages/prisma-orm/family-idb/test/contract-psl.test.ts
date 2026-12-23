@@ -2528,6 +2528,26 @@ describe("@ignore and @@ignore", () => {
       expect(hidden(models["User"]!)).toEqual([]);
     });
 
+    it.each([
+      ["a list, with a named owner last", "Post[]", "", '"Last", ', ""],
+      ["a list, with an @ignore owner last", "Post[]", "", '"Last", ', "@ignore"],
+      ["a list, with an unnamed owner last", "Post[]", '"First", ', "", ""],
+    ])("keeps the join of an unnamed backrelation when @ignore hides it: %s", (_, type, first, last, lastIgnore) => {
+      const joinOf = (attribute: string) =>
+        modelsOf(
+          `model User {\n  id String @id\n  posts ${type} ${attribute}\n}\nmodel Post {\n  id String @id\n  firstId String\n  lastId String\n  first User @relation(${first}fields: [firstId], references: [id])\n  last User @relation(${last}fields: [lastId], references: [id]) ${lastIgnore}\n}`
+        ).models["User"]!.relations["posts"];
+      expect(joinOf("@ignore")).toEqual(joinOf(""));
+      expect(joinOf("@ignore")).toMatchObject({ on: { targetFields: [lastIgnore ? "firstId" : "lastId"] } });
+    });
+
+    it("pairs an unnamed hidden singular backrelation with the last owner, not an earlier unnamed one", () => {
+      const { models } = modelsOf(
+        'model User {\n  id String @id\n  profile Profile? @ignore\n}\nmodel Profile {\n  id String @id\n  firstId String @unique\n  lastId String @unique\n  first User @relation(fields: [firstId], references: [id])\n  last User @relation("Last", fields: [lastId], references: [id])\n}'
+      );
+      expect(models["User"]!.relations["profile"]).toMatchObject({ on: { targetFields: ["lastId"] } });
+    });
+
     it("leaves out a named hidden list whose owner has another name, instead of borrowing that foreign key", () => {
       const { models } = modelsOf(
         'model User {\n  id String @id\n  posts Post[] @relation("Owned")\n  saved Post[] @relation("Saved") @ignore\n}\nmodel Post {\n  id String @id\n  userId String\n  user User @relation("Owned", fields: [userId], references: [id])\n  savers User[] @relation("Saved") @ignore\n}'
