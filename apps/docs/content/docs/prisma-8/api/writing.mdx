@@ -261,6 +261,7 @@ Deleted rows are removed from their stores children first, so the outbox holds a
 
 - **Rows that reference each other in a cycle.** The server refuses a `Restrict` or `NoAction` delete while the other row exists, and a `Cascade` removes the other row before its own event arrives.
 - **A child that `SetDefault` resets to a missing row** and a later action of the same write deletes or changes again. The client skips the reset's check, as Postgres does, but the reset reaches the outbox as its own update, and the server rejects it.
+- **A cascade inside a delete onto a unique value that a deleted row holds.** The client writes the updated parent, then removes the row that holds the value, then writes the child. The server's database cascades the parent's update to the child at once, while that row still holds the value, and rejects it.
 
 #### Differences from Postgres
 

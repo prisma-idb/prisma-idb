@@ -9,5 +9,5 @@ When the foreign key an action resets is part of a key other rows reference, tho
 
 - **Order.** The child's actions run after the actions already queued, like those of a row a cascade updates. Each written child's actions are queued before its foreign-key check, one child at a time, so the first failing row is the one reported.
 - **Restrictions.** A `Restrict` or `NoAction` further down the chain rejects the whole delete or update, and the error names the child row that would change.
-- **Unique values.** A cascade that runs inside a delete can take a unique value that a row removed by the same delete holds, as a `SetDefault` already could.
+- **Unique values.** A cascade that runs inside a delete can take a unique value that a row removed by the same delete holds, as a `SetDefault` already could. The sync server can't replay such a delete: its database cascades the parent's update before the outbox removes the row that holds the value.
 - **Pulled deletes.** A pulled delete runs the same actions and stops the pull when one of them is rejected.
