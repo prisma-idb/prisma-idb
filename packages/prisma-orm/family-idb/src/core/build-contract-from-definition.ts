@@ -1,4 +1,4 @@
-import { computeExecutionHash, computeProfileHash, computeStorageHash } from "@prisma/orm-framework/contract/hashing";
+import { buildExecutionSection, computeProfileHash, computeStorageHash } from "@prisma/orm-framework/contract/hashing";
 import type {
   ApplicationDomain,
   Contract,
@@ -7,7 +7,8 @@ import type {
   CrossReference,
   ExecutionMutationDefault,
 } from "@prisma/orm-framework/contract/types";
-import { UNBOUND_DOMAIN_NAMESPACE_ID, crossRef } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID, crossRef } from "@prisma/orm-framework/contract/types";
+import { normalizeIdbStorage } from "@prisma-idb/target-idb/migration";
 import type {
   IdbIndexDefinition,
   IdbModelStorage,
@@ -70,7 +71,7 @@ function buildField(node: IdbFieldNode): ContractField {
           valueSet: {
             plane: "domain",
             entityKind: "enum",
-            namespaceId: UNBOUND_DOMAIN_NAMESPACE_ID,
+            namespaceId: UNBOUND_NAMESPACE_ID,
             entityName: node.enumName,
           },
         }
@@ -184,7 +185,7 @@ function buildExecutionDefault(
   node: IdbExecutionDefaultNode
 ): ExecutionMutationDefault {
   return {
-    ref: { namespace: UNBOUND_DOMAIN_NAMESPACE_ID, entry: model.storeName, field: fieldName },
+    ref: { namespace: UNBOUND_NAMESPACE_ID, entry: model.storeName, field: fieldName },
     ...(node.onCreate ? { onCreate: buildGenerator(node.onCreate) } : {}),
     ...(node.onUpdate ? { onUpdate: buildGenerator(node.onUpdate) } : {}),
   };
@@ -224,7 +225,7 @@ function buildExecutionDefaults(models: readonly IdbModelNode[]): ExecutionMutat
  * @throws When the assembled contract fails `validateContract`.
  */
 export function buildIdbContractFromDefinition(definition: IdbContractDefinition): Contract<IdbStorage> {
-  const ns = UNBOUND_DOMAIN_NAMESPACE_ID;
+  const ns = UNBOUND_NAMESPACE_ID;
   const enums = buildEnums(definition.enums);
   const builtModels = definition.models.map((model) => [model, buildModel(model)] as const);
 
@@ -238,28 +239,16 @@ export function buildIdbContractFromDefinition(definition: IdbContractDefinition
     builtModels.map(([model, built]) => [model.modelName, built])
   );
 
-  // Mirrors the capability surface that `prisma contract emit` writes into the
-  // JSON contract, so every authoring path agrees on the capabilities block.
-  const capabilities = { idb: { ddlOnlyInUpgrade: true, transactionalDDL: true } };
+  // Every IndexedDB database can do all a contract needs, so a contract requires nothing.
+  const requiredCapabilities: readonly string[] = [];
 
   // IDB has no namespaces, so everything lives under the single unbound one.
   const storageBlock = { stores, namespaces: { [ns]: { id: ns, entries: {} } } };
 
-  const storageHash = computeStorageHash({ target: "idb", targetFamily: "idb", storage: storageBlock });
-  const profileHash = computeProfileHash({ target: "idb", targetFamily: "idb", capabilities });
+  const storageHash = computeStorageHash({ storage: storageBlock, normalizeStorage: normalizeIdbStorage });
+  const profileHash = computeProfileHash({ requiredCapabilities });
 
-  const executionDefaults = buildExecutionDefaults(definition.models);
-  const execution =
-    executionDefaults.length > 0
-      ? {
-          executionHash: computeExecutionHash({
-            target: "idb",
-            targetFamily: "idb",
-            execution: { mutations: { defaults: executionDefaults } },
-          }),
-          mutations: { defaults: executionDefaults },
-        }
-      : undefined;
+  const execution = buildExecutionSection({ defaults: buildExecutionDefaults(definition.models) });
 
   // Models live under `domain.namespaces.<ns>.models`, next to the enums.
   const domain = {
@@ -277,7 +266,7 @@ export function buildIdbContractFromDefinition(definition: IdbContractDefinition
     roots,
     domain,
     storage: { ...storageBlock, storageHash },
-    capabilities,
+    requiredCapabilities,
     extensions: {},
     meta: {},
     profileHash,

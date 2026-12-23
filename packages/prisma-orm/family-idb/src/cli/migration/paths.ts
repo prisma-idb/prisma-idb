@@ -1,4 +1,4 @@
-import type { PrismaNextConfig } from "@prisma/orm-toolchain/config-loader";
+import type { PrismaConfig } from "@prisma/orm-framework/config/config-types";
 import { CliStructuredError } from "@prisma/cli-engine/protocol";
 import { resolve } from "pathe";
 
@@ -11,7 +11,7 @@ import { resolve } from "pathe";
  * `--contract`/`--migrations-dir` flag (relative to `cwd`) needs resolving
  * here.
  */
-export function requireContractPath(config: PrismaNextConfig, cwd: string, override: string | undefined): string {
+export function requireContractPath(config: PrismaConfig, cwd: string, override: string | undefined): string {
   if (override !== undefined) return resolve(cwd, override);
   const output = config.contract?.output;
   if (output === undefined) {
@@ -34,7 +34,7 @@ export function requireContractPath(config: PrismaNextConfig, cwd: string, overr
  * (defaulting to `<configDir>/migrations` when unset); the fallback here is
  * defensive, not the expected path.
  */
-export function resolveMigrationsDir(config: PrismaNextConfig, cwd: string, override: string | undefined): string {
+export function resolveMigrationsDir(config: PrismaConfig, cwd: string, override: string | undefined): string {
   if (override !== undefined) return resolve(cwd, override);
   return config.migrations?.dir ?? resolve(cwd, "migrations");
 }

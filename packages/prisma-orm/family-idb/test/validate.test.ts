@@ -1,6 +1,6 @@
 import { ContractValidationError } from "@prisma/orm-framework/contract/contract-validation-error";
 import type { ContractField } from "@prisma/orm-framework/contract/types";
-import { UNBOUND_DOMAIN_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
 import { describe, expect, it } from "vitest";
 import { buildRecordShape } from "../src/core/record-shape";
 import { validateContract } from "../src/core/validate";
@@ -24,13 +24,13 @@ describe("validateContract", () => {
       storage: {
         ...contract.storage,
         namespaces: {
-          [UNBOUND_DOMAIN_NAMESPACE_ID]: { id: UNBOUND_DOMAIN_NAMESPACE_ID, entries: { valueObject: valueObjects } },
+          [UNBOUND_NAMESPACE_ID]: { id: UNBOUND_NAMESPACE_ID, entries: { valueObject: valueObjects } },
         },
       },
     };
     const fields =
       owner === "Model"
-        ? contract.domain.namespaces[UNBOUND_DOMAIN_NAMESPACE_ID]!.models["Item"]!.fields
+        ? contract.domain.namespaces[UNBOUND_NAMESPACE_ID]!.models["Item"]!.fields
         : valueObjects.Item.fields;
     fields["choice"] = {
       nullable: false,

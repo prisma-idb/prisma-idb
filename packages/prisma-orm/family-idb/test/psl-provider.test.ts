@@ -43,7 +43,7 @@ describe("prismaIdbContract", () => {
     if (!result.ok) return;
     expect(JSON.parse(JSON.stringify(result.value)).execution.mutations.defaults).toEqual([
       {
-        ref: { namespace: "__unbound__", entry: "event", field: "startsAt" },
+        ref: { namespace: "unbound", entry: "event", field: "startsAt" },
         onCreate: {
           kind: "generator",
           id: "literal",
@@ -195,7 +195,7 @@ function editorInput(schema: string, sourceId = "authoring.prisma") {
     authoringContributions: assembleAuthoringContributions([idbFamily]),
     dataTypes: EMPTY_DATA_TYPES,
     controlMutationDefaults: { defaultFunctionRegistry: new Map() },
-    defaultNamespaceId: "__unbound__",
+    defaultNamespaceId: "unbound",
     resolvedInputs: [],
   } as unknown as ContractSourceContext;
   const { symbolTable } = buildSymbolTable({
@@ -203,7 +203,7 @@ function editorInput(schema: string, sourceId = "authoring.prisma") {
     sources,
     defaultNamespaceId: context.defaultNamespaceId,
   });
-  const { binder, diagnostics } = createBinder({ symbolTable, sources, context });
+  const { binder, diagnostics } = createBinder({ symbolTable, sources, context, capabilityMixins: [] });
   return { input: { documents: [document], sources, symbolTable, binder }, context, binderDiagnostics: diagnostics };
 }
 

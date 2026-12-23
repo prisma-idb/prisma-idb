@@ -28,7 +28,7 @@ type SurfaceOutcome =
 function interpretPsl(schema: string, projection: ContractProjection) {
   const sourceId = "parity.prisma";
   const { document, sources } = parse(schema, sourceId);
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   return interpretPslDocumentToIdbContract(symbolTable, sourceId, { projection, sources });
 }
 

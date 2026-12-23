@@ -35,7 +35,7 @@ describe("createAutoMigratingSyncIdbClient", () => {
     });
     try {
       expect(db.enums).toBe(db.rawClient.enums);
-      const Role = db.enums["__unbound__"]!["Role"]!;
+      const Role = db.enums["unbound"]!["Role"]!;
       expect(Role.values).toEqual(["USER", "ADMIN"]);
       expect(Role.has("ADMIN")).toBe(true);
       expect(Role.has("OWNER")).toBe(false);

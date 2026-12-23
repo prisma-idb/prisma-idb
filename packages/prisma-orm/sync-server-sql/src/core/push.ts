@@ -265,9 +265,9 @@ export async function applyPushEventDecoded(
         await root
           .select(keyField)
           .where({ [keyField]: nativeKey })
-          .update(ormWriteValues(contract, model, patch));
+          .updateFirst(ormWriteValues(contract, model, patch));
       } else if (event.operation === "delete") {
-        await root.where({ [keyField]: nativeKey }).delete();
+        await root.where({ [keyField]: nativeKey }).deleteFirst();
       } else {
         throw new Error(`Unsupported operation "${event.operation}"`);
       }

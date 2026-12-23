@@ -99,7 +99,8 @@ describe("createIdbFamilyInstance", () => {
   it("reports no live schema or markers when the CLI cannot reach a browser database", async () => {
     const schema = await instance.introspect({ driver });
     expect(schema.stores).toEqual({});
-    expect(await instance.readMarker({ driver, space: "app" })).toBeNull();
-    expect(await instance.readAllMarkers({ driver })).toEqual(new Map());
+    expect(await instance.readSignature({ driver, space: "app" })).toBeNull();
+    expect(await instance.readAllSignatures({ driver })).toEqual(new Map());
+    expect(await instance.readDatabaseConfig({ driver })).toEqual({ policies: undefined });
   });
 });

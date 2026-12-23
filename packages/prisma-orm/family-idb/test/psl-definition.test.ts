@@ -30,7 +30,7 @@ const SCHEMA = `
 /** Keep the parsed symbols beside the lowering so spans can be checked against their declarations. */
 function lower(schema = SCHEMA, options: InterpretPslOptions = {}) {
   const { document, sources } = parse(schema, "definition.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   const result = lowerPslDocumentToIdbContractDefinition(symbolTable, "definition.prisma", { sources, ...options });
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error(result.failure.summary);

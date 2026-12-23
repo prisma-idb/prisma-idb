@@ -6,13 +6,8 @@ import type { IdbExtensionSpace } from "@prisma-idb/family-idb/control";
 import type { IdbMiddleware } from "@prisma-idb/runtime-idb/runtime";
 // Browser-safe (WebCrypto) hash — the framework's `@prisma/orm-toolchain/migration-tools/hash`
 // uses `node:crypto`, which is unavailable in the browser.
-import { EMPTY_CONTRACT_HASH } from "@prisma/orm-toolchain/migration-tools/constants";
-import {
-  detectCycles,
-  findPathWithDecision,
-  reconstructGraph,
-} from "@prisma/orm-toolchain/migration-tools/migration-graph";
 import { computeMigrationHash } from "./migration-hash";
+import { findMigrationCycle, findMigrationPath } from "./migration-path";
 // Import from `./runtime` (not `./migration`) so `MigrationCLI` → `node:fs`
 // is not bundled into the browser client.
 import {
@@ -451,8 +446,7 @@ async function planSpacePath(input: {
   const { spaceId, marker, contractSpace } = input;
   const head = contractSpace.headRef;
   const required = new Set(head.invariants.filter((id) => !marker.invariants.includes(id)));
-  const graph = reconstructGraph(toGraphPackages(contractSpace.migrations));
-  const outcome = findPathWithDecision(graph, marker.hash ?? EMPTY_CONTRACT_HASH, head.hash, { required });
+  const outcome = findMigrationPath(contractSpace.migrations, marker.hash, head.hash, required);
   if (outcome.kind !== "ok" && marker.hash === head.hash) {
     throw new Error(
       `Contract space "${spaceId}" is at its head ${head.hash}, but its marker does not record the required ` +
@@ -465,7 +459,7 @@ async function planSpacePath(input: {
     );
   }
   if (outcome.kind === "unreachable") {
-    const cycle = describeCycle(graph);
+    const cycle = describeCycle(contractSpace.migrations);
     throw new Error(
       `Auto-migration for space "${spaceId}" found no migrations from ${JSON.stringify(marker.hash)} ` +
         `to its head ${head.hash}. ` +
@@ -483,14 +477,9 @@ async function planSpacePath(input: {
     );
   }
 
-  // Apply each edge from the package it was built from. Two packages can carry the same stored
-  // hash, for example a copied package whose ops were edited, so a lookup by hash could pick the other one.
-  const byDirName = new Map(contractSpace.migrations.map((pkg) => [pkg.dirName, pkg]));
   const ops: IdbDdlOp[] = [];
   const invariants = new Set(marker.invariants);
-  for (const edge of outcome.decision.selectedPath) {
-    const pkg = byDirName.get(edge.dirName);
-    if (!pkg) throw new Error(`Auto-migration for space "${spaceId}" lost the package for edge ${edge.dirName}.`);
+  for (const pkg of outcome.path) {
     const computedHash = await computeMigrationHash(pkg.metadata, pkg.ops);
     if (computedHash !== pkg.metadata.migrationHash) {
       throw new Error(
@@ -512,24 +501,11 @@ async function planSpacePath(input: {
   return { ops, invariants: [...invariants].sort() };
 }
 
-/** Names the packages of the first cycle in the graph, or `undefined` when the graph has none. */
-function describeCycle(graph: ReturnType<typeof reconstructGraph>): string | undefined {
-  const cycle = detectCycles(graph)[0];
-  if (cycle === undefined) return undefined;
-  const names = cycle.map((from, index) => {
-    const to = cycle[(index + 1) % cycle.length];
-    return graph.forwardChain.get(from)?.find((edge) => edge.to === to)?.dirName ?? from;
-  });
-  return names.map((name) => JSON.stringify(name)).join(", ");
-}
-
-/**
- * Adapts bundled packages to the shape `reconstructGraph` takes. The graph reads each package's
- * metadata and `dirName` and never its `dirPath`, which only the type requires. Bundled packages
- * have no directory on disk, so `dirPath` repeats the package name instead of inventing a path.
- */
-function toGraphPackages(migrations: ContractSpace<Contract>["migrations"]) {
-  return migrations.map((pkg) => ({ ...pkg, dirPath: pkg.dirName }));
+/** Names the packages of one cycle in the migrations, or `undefined` when there is none. */
+function describeCycle(migrations: ContractSpace<Contract>["migrations"]): string | undefined {
+  return findMigrationCycle(migrations)
+    ?.map((pkg) => JSON.stringify(pkg.dirName))
+    .join(", ");
 }
 
 /** What a space's marker records: the contract hash it reached and the invariants its migrations provided. */

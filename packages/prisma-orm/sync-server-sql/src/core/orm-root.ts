@@ -10,11 +10,11 @@ export interface OrmRoot {
   select(...fields: string[]): {
     create(data: Record<string, unknown>): Promise<unknown>;
     where(clause: Record<string, unknown>): {
-      update(patch: Record<string, unknown>): Promise<unknown>;
+      updateFirst(patch: Record<string, unknown>): Promise<unknown>;
     };
   };
   where(clause: Record<string, unknown>): {
-    delete(): Promise<unknown>;
+    deleteFirst(): Promise<unknown>;
   };
 }
 

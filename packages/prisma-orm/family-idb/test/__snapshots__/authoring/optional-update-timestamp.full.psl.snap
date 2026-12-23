@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "models": {
             "Row": {
               "fields": {
@@ -38,7 +32,7 @@
       }
     },
     "execution": {
-      "executionHash": "517c1e2aa2eed3340553e66a1268dcb29a003dad1b0fdf9503c49ffc9353f296",
+      "executionHash": "bea88f4a1d37a6ae6f5684198f96ff78105f1b7570458c7300fc89950f6154f2",
       "mutations": {
         "defaults": [
           {
@@ -53,7 +47,7 @@
             "ref": {
               "entry": "row",
               "field": "t",
-              "namespace": "__unbound__"
+              "namespace": "unbound"
             }
           }
         ]
@@ -61,21 +55,22 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "row": {
         "model": "Row",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "6ffc20b49eaeb5351ccbf7328d01aab5580ddf30be18f2dcf1666e1d511a5b51",
+      "storageHash": "167a25d5c97233242aaac1cb09d6dc374ff27ddf6b48f8bc2719d92371529b9d",
       "stores": {
         "row": {
           "keyPath": "id",
@@ -110,8 +105,8 @@
     "symbols": []
   },
   "hashes": {
-    "executionHash": "517c1e2aa2eed3340553e66a1268dcb29a003dad1b0fdf9503c49ffc9353f296",
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "6ffc20b49eaeb5351ccbf7328d01aab5580ddf30be18f2dcf1666e1d511a5b51"
+    "executionHash": "bea88f4a1d37a6ae6f5684198f96ff78105f1b7570458c7300fc89950f6154f2",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "167a25d5c97233242aaac1cb09d6dc374ff27ddf6b48f8bc2719d92371529b9d"
   }
 }

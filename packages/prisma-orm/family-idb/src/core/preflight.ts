@@ -1,11 +1,12 @@
 import { readdir, readFile } from "node:fs/promises";
 import { IDBFactory } from "fake-indexeddb";
-import type { MigrationMetadata } from "@prisma/orm-toolchain/migration-tools/metadata";
+import type { MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { computeMigrationHash } from "@prisma/orm-toolchain/migration-tools/hash";
 import { computeStorageHash } from "@prisma/orm-framework/contract/hashing";
 import { CliStructuredError } from "@prisma/cli-engine/protocol";
 import { chainOrderByMetadata, type ChainablePackage } from "./chain-order";
-import { isIdbDdlOp, openAndUpgrade, type IdbDdlOp } from "@prisma-idb/target-idb/migration";
+import { readMigrationMetadata } from "./migration-metadata";
+import { isIdbDdlOp, normalizeIdbStorage, openAndUpgrade, type IdbDdlOp } from "@prisma-idb/target-idb/migration";
 import { join } from "pathe";
 import { verifyIdbSchema } from "./schema-verify";
 import type { IdbIndexIR, IdbSchemaIR } from "./schema-ir";
@@ -170,7 +171,7 @@ async function loadPackages(appDir: string): Promise<LoadedPackage[]> {
   for (const dirName of dirs) {
     const metaRaw = await readFile(join(appDir, dirName, "migration.json"), "utf-8");
     const opsRaw = await readFile(join(appDir, dirName, "ops.json"), "utf-8");
-    const metadata = JSON.parse(metaRaw) as MigrationMetadata;
+    const metadata = readMigrationMetadata(JSON.parse(metaRaw));
     const opsParsed = JSON.parse(opsRaw) as unknown[];
     const ops: IdbDdlOp[] = [];
     for (const op of opsParsed) {
@@ -201,7 +202,7 @@ function assertSnapshotIsHead(contract: IdbContract, headHash: string): void {
   if (storageHash !== headHash) {
     throw new Error(`snapshot storageHash ${storageHash} does not match the head migration target ${headHash}`);
   }
-  const computedHash = computeStorageHash({ target: contract.target, targetFamily: contract.targetFamily, storage });
+  const computedHash = computeStorageHash({ storage, normalizeStorage: normalizeIdbStorage });
   if (computedHash !== storageHash) {
     throw new Error(`snapshot storageHash ${storageHash} does not match its content (computed ${computedHash})`);
   }

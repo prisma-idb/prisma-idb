@@ -31,10 +31,10 @@ The client applies every pending migration as it was planned, including ones tha
 
 ## Use schema enums
 
-Every client exposes Prisma 8's runtime enum accessors under `db.enums`, keyed by domain namespace and enum name. For a PSL schema without an explicit namespace, use `__unbound__`:
+Every client exposes Prisma 8's runtime enum accessors under `db.enums`, keyed by domain namespace and enum name. For a PSL schema without an explicit namespace, use `unbound`:
 
 ```ts
-const Role = db.enums.__unbound__.Role;
+const Role = db.enums.unbound.Role;
 const role: typeof Role.Value = Role.members.ADMIN;
 const roles = Role.values; // ["USER", "ADMIN"] for those declared members
 

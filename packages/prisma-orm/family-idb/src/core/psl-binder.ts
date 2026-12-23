@@ -1,5 +1,5 @@
 import { assembleAuthoringContributions } from "@prisma/orm-framework/components/control";
-import { type DataTypeSupport, knownTags, type WrittenScalar } from "@prisma/orm-framework/components/authoring";
+import { type DataTypeSupport, type WrittenScalar } from "@prisma/orm-framework/components/authoring";
 import type { GeneratorPhase } from "@prisma/orm-framework/components/components";
 import { createDataTypeLookup, dataTypeId } from "@prisma/orm-framework/components/codec";
 import idbTarget from "@prisma-idb/target-idb/pack";
@@ -164,7 +164,10 @@ export const idbDataTypeSupport: DataTypeSupport = (() => {
  * tags the field takes and refuses the rest.
  */
 function taggedDefault(): ArgType<{ readonly kind: "tagged"; readonly written: WrittenScalar }, AttributeCtx> {
-  const tagged = taggedLiteral(knownTags(idbDataTypeSupport), {
+  const literalTags = Object.values(idbDataTypeSupport.entries).flatMap(({ written }) =>
+    written.kind === "tag" ? [written.tag] : []
+  );
+  const tagged = taggedLiteral(literalTags, {
     documentation: "A tagged literal, such as date`2024-01-01T00:00:00Z`.",
   });
   // Drop the original output-type witness because parse below returns the written form.
@@ -477,6 +480,7 @@ export function createIdbAttributeBinder(input: IdbAttributeBinderInput): IdbAtt
   const { binder } = createBinder({
     sources,
     symbolTable: table,
+    capabilityMixins: [],
     context: {
       authoringContributions: assembleAuthoringContributions([{ authoring: { attributeSpecs: idbAttributeSpecs } }]),
       dataTypes: EMPTY_DATA_TYPES,

@@ -14,7 +14,10 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cli, importContractSpace, setupTmpProject, writeMinimalIdbConfig } from "./_helpers";
 
-const MINIMAL_CONTRACT = { storage: { storageHash: "sha256:cfg-test", stores: { users: { keyPath: "id" } } } };
+const MINIMAL_CONTRACT = {
+  formatVersion: 1,
+  storage: { storageHash: "c".repeat(64), stores: { users: { keyPath: "id" } } },
+};
 
 async function writeContractAt(cwd: string, relPath: string, contract: unknown = MINIMAL_CONTRACT): Promise<void> {
   const full = join(cwd, relPath);

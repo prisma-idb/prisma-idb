@@ -1,14 +1,12 @@
-import type { PrismaNextConfig } from "@prisma/orm-framework/config/config-types";
-import { defineConfig as coreDefineConfig } from "@prisma/orm-framework/config/config-types";
+import type { PrismaConfig } from "@prisma/orm-framework/config/config-types";
 import { ifDefined } from "@prisma/orm-framework/utils/defined";
-import postgresAdapter from "@prisma/orm-postgres/adapter/control";
-import { PG_INT_CODEC_ID, PG_TEXT_CODEC_ID } from "@prisma/orm-postgres/target/codec-ids";
-import postgresDriver from "@prisma/orm-postgres/driver/control";
-import sql from "@prisma/orm-postgres/family/control";
-import postgres from "@prisma/orm-postgres/target/control";
-import postgresPackRef from "@prisma/orm-postgres/target/pack";
-import { postgresCreateNamespace } from "@prisma/orm-postgres/target/types";
-import { sqlContractWithSync } from "../core/sql-contract";
+import {
+  defineConfig as definePostgresConfig,
+  postgres15,
+  postgresDriver,
+  type RequiredCapabilities,
+} from "@prisma/orm-postgres/config";
+import { withSyncSchema } from "../core/sql-contract";
 
 /**
  * Configures a shared PSL schema, emitted server contract, and Postgres connection.
@@ -26,16 +24,17 @@ export interface PostgresSyncConfigOptions {
   readonly output?: string;
   readonly db?: { readonly connection?: string };
   readonly migrations?: { readonly dir?: string };
+  /**
+   * What the server contract needs from its database, as lists from `@prisma/orm-postgres/config`, for
+   * example `[...postgres18, ...postgresDriver]`. Defaults to what PostgreSQL 15 has, the oldest version
+   * Prisma supports. List a newer version when your queries use one of its features.
+   */
+  readonly requiredCapabilities?: RequiredCapabilities;
 }
 
 /**
- * The Postgres-target config for a sync server: wires `@prisma/orm-postgres`'s
- * family/target/adapter/driver descriptors and {@link sqlContractWithSync}
- * through the core `defineConfig` (`@prisma/orm-framework/config/config-types`)
- * for you. That wiring can't go through `@prisma/orm-postgres/config`'s own
- * `defineConfig` — its `contract` option only accepts a schema path and
- * builds its own internal `prismaContract(...)` call, so it can't take
- * `sqlContractWithSync`'s `ContractConfig` return value.
+ * The Postgres config for a sync server: `@prisma/orm-postgres`'s own
+ * `defineConfig`, reading the shared schema the way `sqlContractWithSync` does.
  *
  * @example
  * ```ts
@@ -52,19 +51,17 @@ export interface PostgresSyncConfigOptions {
  * });
  * ```
  */
-export function defineConfig(options: PostgresSyncConfigOptions): PrismaNextConfig<"sql", "postgres"> {
-  return coreDefineConfig({
-    family: sql,
-    target: postgres,
-    adapter: postgresAdapter,
-    driver: postgresDriver,
-    contract: sqlContractWithSync(options.schema, {
-      target: postgresPackRef,
-      createNamespace: postgresCreateNamespace,
-      enumInferenceCodecs: { text: PG_TEXT_CODEC_ID, int: PG_INT_CODEC_ID },
-      ...ifDefined("output", options.output),
-    }),
+export function defineConfig(options: PostgresSyncConfigOptions): PrismaConfig<"sql", "postgres"> {
+  const config = definePostgresConfig({
+    contract: {
+      path: options.schema,
+      requiredCapabilities: options.requiredCapabilities ?? [...postgres15, ...postgresDriver],
+    },
     ...ifDefined("db", options.db),
     ...ifDefined("migrations", options.migrations),
   });
+  return {
+    ...config,
+    contract: { ...withSyncSchema(config.contract!, options.schema), ...ifDefined("output", options.output) },
+  };
 }

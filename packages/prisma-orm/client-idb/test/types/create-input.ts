@@ -14,7 +14,7 @@ import type { CreateInput } from "../../src/exports/orm";
 type BaseContract = {
   readonly domain: {
     readonly namespaces: {
-      readonly __unbound__: {
+      readonly unbound: {
         readonly models: {
           readonly Post: {
             readonly fields: {
@@ -85,15 +85,15 @@ type BaseContract = {
     readonly mutations: {
       readonly defaults: readonly [
         {
-          readonly ref: { readonly namespace: "__unbound__"; readonly entry: "posts"; readonly field: "title" };
+          readonly ref: { readonly namespace: "unbound"; readonly entry: "posts"; readonly field: "title" };
           readonly onCreate: { readonly kind: "generator"; readonly id: "timestampNow" };
         },
         {
-          readonly ref: { readonly namespace: "__unbound__"; readonly entry: "sessions"; readonly field: "startedAt" };
+          readonly ref: { readonly namespace: "unbound"; readonly entry: "sessions"; readonly field: "startedAt" };
           readonly onCreate: { readonly kind: "generator"; readonly id: "timestampNow" };
         },
         {
-          readonly ref: { readonly namespace: "__unbound__"; readonly entry: "tags"; readonly field: "id" };
+          readonly ref: { readonly namespace: "unbound"; readonly entry: "tags"; readonly field: "id" };
           readonly onCreate: { readonly kind: "generator"; readonly id: "uuidv4" };
         },
       ];
@@ -121,7 +121,7 @@ type Rows = {
   readonly Document: DocumentRow;
 };
 
-type TestTypeMaps = IdbTypeMaps<Record<string, never>, { readonly __unbound__: Rows }, { readonly __unbound__: Rows }>;
+type TestTypeMaps = IdbTypeMaps<Record<string, never>, { readonly unbound: Rows }, { readonly unbound: Rows }>;
 
 type TestContract = IdbContractWithTypeMaps<BaseContract, TestTypeMaps>;
 

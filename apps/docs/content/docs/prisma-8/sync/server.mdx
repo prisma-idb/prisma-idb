@@ -336,30 +336,23 @@ Keep the server's migrations in their own folder, such as `migrations-postgres/`
 
 ### Custom server contract configuration
 
-`defineConfig` from `@prisma-idb/sync-server/postgres` wraps `sqlContractWithSync` from `@prisma-idb/sync-server/schema`. Use the schema helper when you need options the wrapper does not expose. Other SQL targets require your own sync adapter. The example configures the Prisma framework directly for PostgreSQL.
+`defineConfig` from `@prisma-idb/sync-server/postgres` wraps `sqlContractWithSync` from `@prisma-idb/sync-server/schema`. Use the schema helper when you need options the wrapper does not expose. Other SQL targets require your own sync adapter. The example passes the contract to Prisma's own PostgreSQL config.
 
 ```ts
 import { definePrismaConfig } from "@prisma/cli-engine";
-import { defineConfig } from "@prisma/orm-framework/config/config-types";
-import postgresAdapter from "@prisma/orm-postgres/adapter/control";
-import postgresDriver from "@prisma/orm-postgres/driver/control";
-import sql from "@prisma/orm-postgres/family/control";
 import { PG_INT_CODEC_ID, PG_TEXT_CODEC_ID } from "@prisma/orm-postgres/target/codec-ids";
-import postgres from "@prisma/orm-postgres/target/control";
-import postgresPackRef from "@prisma/orm-postgres/target/pack";
-import { postgresCreateNamespace } from "@prisma/orm-postgres/target/types";
+import { defineConfig, postgres15, postgresDriver } from "@prisma/orm-postgres/config";
+import postgresPackRef from "@prisma/orm-target-postgres/target/pack";
+import { postgresCreateNamespace } from "@prisma/orm-target-postgres/target/types";
 import { sqlContractWithSync } from "@prisma-idb/sync-server/schema";
 
 export default definePrismaConfig({
   orm: defineConfig({
-    family: sql,
-    target: postgres,
-    adapter: postgresAdapter,
-    driver: postgresDriver,
     contract: sqlContractWithSync("src/prisma/schema.prisma", {
       target: postgresPackRef,
       createNamespace: postgresCreateNamespace,
       enumInferenceCodecs: { text: PG_TEXT_CODEC_ID, int: PG_INT_CODEC_ID },
+      requiredCapabilities: [...postgres15, ...postgresDriver],
       output: "src/prisma/schema.postgres.generated.json",
     }),
     db: { connection: process.env.DATABASE_URL },
@@ -367,7 +360,7 @@ export default definePrismaConfig({
 });
 ```
 
-For your own schema pipeline, `prepareSqlSchemaWithSync` takes schema text and returns it with the `idb` attributes removed and the `Changelog` added. `injectChangelogModelSql` only adds the `Changelog`.
+For your own schema pipeline, `prepareSqlSchemaWithSync` takes schema text and returns it with the `idb` attributes removed, each plain `Decimal` read as text, and the `Changelog` added. `injectChangelogModelSql` only adds the `Changelog`.
 
 ## Upgrade a database created before 0.10
 

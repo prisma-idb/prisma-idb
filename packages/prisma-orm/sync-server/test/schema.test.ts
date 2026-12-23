@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createControlStack } from "@prisma/orm-framework/components/control";
 import type { ContractSourceContext } from "@prisma/orm-framework/config/config-types";
-import postgresPackRef from "@prisma/orm-postgres/target/pack";
-import { postgresCreateNamespace } from "@prisma/orm-postgres/target/types";
+import postgresPackRef from "@prisma/orm-target-postgres/target/pack";
+import { postgresCreateNamespace } from "@prisma/orm-target-postgres/target/types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defineConfig } from "../src/exports/postgres";
 import { sqlContractWithSync } from "../src/exports/schema";
@@ -77,7 +77,6 @@ describe("sqlContractWithSync", () => {
         controlMutationDefaults: stack.controlMutationDefaults,
         generatorFunctions: stack.generatorFunctions,
         resolvedInputs: [schemaPath],
-        capabilities: stack.capabilities,
       };
       return { schemaPath, result: await config.contract!.source.load(context) };
     }
@@ -123,6 +122,26 @@ model AuditLog {
             ]),
           },
         },
+      });
+    });
+
+    it("reads a plain Decimal as text, and leaves one with arguments and other uses of the word alone", async () => {
+      const { result } = await loadSchema(`model Price {
+  id      String @id
+  amount  Decimal
+  amounts Decimal[]
+  exact   Decimal(precision: 10, scale: 2)
+  label   String @default("Decimal") // Decimal
+}
+`);
+      if (!result.ok) {
+        throw new Error(result.failure.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("\n"));
+      }
+      const text = { type: { codecId: "pg/numeric@1" } };
+      expect(result.value.domain.namespaces["public"]?.models["Price"]?.fields).toMatchObject({
+        amount: text,
+        amounts: text,
+        exact: { type: { codecId: "pg/numeric-bignumber@1" } },
       });
     });
 

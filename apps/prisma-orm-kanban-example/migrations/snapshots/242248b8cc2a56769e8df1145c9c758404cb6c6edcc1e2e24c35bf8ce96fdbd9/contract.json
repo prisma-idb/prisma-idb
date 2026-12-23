@@ -1,0 +1,477 @@
+{
+  "formatVersion": 1,
+  "targetFamily": "idb",
+  "target": "idb",
+  "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+  "roots": {
+    "board": {
+      "model": "Board",
+      "namespace": "unbound"
+    },
+    "todo": {
+      "model": "Todo",
+      "namespace": "unbound"
+    },
+    "user": {
+      "model": "User",
+      "namespace": "unbound"
+    }
+  },
+  "domain": {
+    "namespaces": {
+      "unbound": {
+        "models": {
+          "Board": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "todos": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": ["id"],
+                  "targetFields": ["boardId"]
+                },
+                "to": {
+                  "model": "Todo",
+                  "namespace": "unbound"
+                }
+              },
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": ["userId"],
+                  "targetFields": ["id"]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "unbound"
+                }
+              }
+            },
+            "storage": {
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "user"
+                }
+              ],
+              "keyPath": "id",
+              "storeName": "board"
+            }
+          },
+          "Todo": {
+            "fields": {
+              "boardId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              },
+              "description": {
+                "nullable": true,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "isCompleted": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "title": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "board": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": ["boardId"],
+                  "targetFields": ["id"]
+                },
+                "to": {
+                  "model": "Board",
+                  "namespace": "unbound"
+                }
+              }
+            },
+            "storage": {
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "board"
+                }
+              ],
+              "keyPath": "id",
+              "storeName": "todo"
+            }
+          },
+          "User": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              },
+              "email": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "emailVerified": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "image": {
+                "nullable": true,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "isAnonymous": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "boards": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": ["id"],
+                  "targetFields": ["userId"]
+                },
+                "to": {
+                  "model": "Board",
+                  "namespace": "unbound"
+                }
+              }
+            },
+            "storage": {
+              "fieldDefaults": {
+                "emailVerified": false,
+                "isAnonymous": false
+              },
+              "keyPath": "id",
+              "storeName": "user"
+            }
+          }
+        }
+      }
+    }
+  },
+  "storage": {
+    "namespaces": {
+      "unbound": {
+        "entries": {},
+        "id": "unbound"
+      }
+    },
+    "storageHash": "242248b8cc2a56769e8df1145c9c758404cb6c6edcc1e2e24c35bf8ce96fdbd9",
+    "stores": {
+      "board": {
+        "indexes": {
+          "userId": {
+            "keyPath": "userId"
+          }
+        },
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "createdAt": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "name": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "userId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Board"
+        }
+      },
+      "todo": {
+        "indexes": {
+          "boardId": {
+            "keyPath": "boardId"
+          }
+        },
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "boardId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "createdAt": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "description": {
+              "nullable": true,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "isCompleted": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/bool@1",
+                "kind": "scalar"
+              }
+            },
+            "title": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Todo"
+        }
+      },
+      "user": {
+        "indexes": {
+          "email_unique": {
+            "keyPath": "email",
+            "unique": true
+          }
+        },
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "createdAt": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "email": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "emailVerified": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/bool@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "image": {
+              "nullable": true,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "isAnonymous": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/bool@1",
+                "kind": "scalar"
+              }
+            },
+            "name": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "updatedAt": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "User"
+        }
+      }
+    }
+  },
+  "execution": {
+    "executionHash": "3575e1eb9e9a9d52c8ebade5b5400181ab22ff5b24b8294f100c45916e4668b4",
+    "mutations": {
+      "defaults": [
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "user",
+            "field": "createdAt",
+            "namespace": "unbound"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "literal",
+            "kind": "generator",
+            "params": {
+              "value": false
+            }
+          },
+          "ref": {
+            "entry": "user",
+            "field": "emailVerified",
+            "namespace": "unbound"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "literal",
+            "kind": "generator",
+            "params": {
+              "value": false
+            }
+          },
+          "ref": {
+            "entry": "user",
+            "field": "isAnonymous",
+            "namespace": "unbound"
+          }
+        }
+      ]
+    }
+  },
+  "requiredCapabilities": [],
+  "extensions": {},
+  "meta": {},
+  "_generated": {
+    "warning": "⚠️  GENERATED FILE - DO NOT EDIT",
+    "message": "This file is automatically generated by \"prisma contract emit\".",
+    "regenerate": "To regenerate, run: prisma contract emit"
+  }
+}

@@ -138,7 +138,7 @@ export async function setupTmpProject(label: string): Promise<string> {
 export async function writeContractJson(cwd: string, storageHash: string): Promise<void> {
   await writeFile(
     join(cwd, "src", "lib", "prisma", "contract.json"),
-    JSON.stringify({ storage: { storageHash } }, null, 2),
+    JSON.stringify({ formatVersion: 1, storage: { storageHash } }, null, 2),
     "utf-8"
   );
 }
@@ -182,6 +182,7 @@ export async function writePackage(p: PackageInput): Promise<void> {
     join(dir, "migration.json"),
     JSON.stringify(
       {
+        formatVersion: 1,
         ...baseMetadata,
         migrationHash,
       },

@@ -1,33 +1,33 @@
 {
-  "schemaVersion": "1",
+  "formatVersion": 1,
   "targetFamily": "idb",
   "target": "idb",
-  "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+  "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
   "roots": {
     "activityPreferences": {
       "model": "ActivityPreference",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "authors": {
       "model": "Author",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "books": {
       "model": "Book",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "items": {
       "model": "Item",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "publishers": {
       "model": "Publisher",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     }
   },
   "domain": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "models": {
           "ActivityPreference": {
             "fields": {
@@ -113,7 +113,7 @@
                 },
                 "to": {
                   "model": "Book",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -163,7 +163,7 @@
                 },
                 "to": {
                   "model": "Author",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               },
               "publisher": {
@@ -175,7 +175,7 @@
                 },
                 "to": {
                   "model": "Publisher",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -277,7 +277,7 @@
                 },
                 "to": {
                   "model": "Book",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -292,12 +292,12 @@
   },
   "storage": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "entries": {},
-        "id": "__unbound__"
+        "id": "unbound"
       }
     },
-    "storageHash": "898950d479642cee5ca9e5d5d7b7b61ab7879097bc354bfefec4e5c491977eb0",
+    "storageHash": "7bf2344b782cfdc522759dbcdb47ca55074ae8e944ea954858caf6b0e98daffe",
     "stores": {
       "activityPreferences": {
         "indexes": {
@@ -520,13 +520,7 @@
       }
     }
   },
-  "capabilities": {
-    "idb": {
-      "compoundKeys": true,
-      "ddlOnlyInUpgrade": true,
-      "transactionalDDL": true
-    }
-  },
+  "requiredCapabilities": [],
   "extensions": {},
   "meta": {},
   "_generated": {

@@ -1,25 +1,25 @@
 {
-  "schemaVersion": "1",
+  "formatVersion": 1,
   "targetFamily": "idb",
   "target": "idb",
-  "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+  "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
   "roots": {
     "_idb_sync_meta": {
       "model": "SyncMeta",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "_idb_sync_outbox": {
       "model": "OutboxEvent",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "_idb_sync_version_meta": {
       "model": "VersionMeta",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     }
   },
   "domain": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "models": {
           "OutboxEvent": {
             "fields": {
@@ -194,12 +194,12 @@
   },
   "storage": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "entries": {},
-        "id": "__unbound__"
+        "id": "unbound"
       }
     },
-    "storageHash": "609932199fd5710d371fa966650a1806c1f587c912ff9d8c40f7b2efd84eed70",
+    "storageHash": "7bb69c20bcdf55be1b3c51cfef7b87c22403956943fd5e4f7dfd7950a4f930d4",
     "stores": {
       "_idb_sync_meta": {
         "keyPath": "id",
@@ -372,13 +372,7 @@
       }
     }
   },
-  "capabilities": {
-    "idb": {
-      "compoundKeys": true,
-      "ddlOnlyInUpgrade": true,
-      "transactionalDDL": true
-    }
-  },
+  "requiredCapabilities": [],
   "extensions": {},
   "meta": {},
   "_generated": {

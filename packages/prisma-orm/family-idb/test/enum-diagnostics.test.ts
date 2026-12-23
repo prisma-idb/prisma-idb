@@ -1,4 +1,4 @@
-import { UNBOUND_DOMAIN_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
 import { buildSymbolTable } from "@prisma/orm-framework/psl-parser";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ function diagnostics(withSources: boolean) {
   const { symbolTable } = buildSymbolTable({
     documents: [document],
     sources,
-    defaultNamespaceId: UNBOUND_DOMAIN_NAMESPACE_ID,
+    defaultNamespaceId: UNBOUND_NAMESPACE_ID,
   });
   const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma", withSources ? { sources } : undefined);
   if (result.ok) throw new Error("expected enum diagnostics");
@@ -55,7 +55,7 @@ it("shares scalar-name conflict wording with TS authoring and anchors the enum d
   const { symbolTable } = buildSymbolTable({
     documents: [document],
     sources,
-    defaultNamespaceId: UNBOUND_DOMAIN_NAMESPACE_ID,
+    defaultNamespaceId: UNBOUND_NAMESPACE_ID,
   });
   const psl = interpretPslDocumentToIdbContract(symbolTable, "enum.prisma", { sources });
   expect(psl.ok).toBe(false);

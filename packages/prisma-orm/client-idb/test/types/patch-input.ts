@@ -29,7 +29,7 @@ type KeyPaths = {
 type BaseContract = {
   readonly domain: {
     readonly namespaces: {
-      readonly __unbound__: {
+      readonly unbound: {
         readonly models: {
           readonly [M in keyof KeyPaths]: {
             readonly fields: Record<string, never>;
@@ -67,7 +67,7 @@ type Rows = {
 };
 type TestContract = IdbContractWithTypeMaps<
   BaseContract,
-  IdbTypeMaps<Record<string, never>, { readonly __unbound__: Rows }, { readonly __unbound__: Rows }>
+  IdbTypeMaps<Record<string, never>, { readonly unbound: Rows }, { readonly unbound: Rows }>
 >;
 type Accessor<M extends keyof Rows> = IdbStoreAccessor<TestContract, M>;
 type UpdateInputs<M extends keyof Rows> = {

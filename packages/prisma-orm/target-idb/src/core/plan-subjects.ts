@@ -1,9 +1,9 @@
-import { UNBOUND_DOMAIN_NAMESPACE_ID, asNamespaceId } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID, asNamespaceId } from "@prisma/orm-framework/contract/types";
 import type { MigrationDataLoss, MigrationSubject } from "@prisma/orm-framework/components/control";
 import type { IdbDdlOp } from "./migration-factories";
 import type { IdbSchemaDiffInput } from "./schema-diff";
 
-const UNBOUND_NAMESPACE = asNamespaceId(UNBOUND_DOMAIN_NAMESPACE_ID);
+const UNBOUND_NAMESPACE = asNamespaceId(UNBOUND_NAMESPACE_ID);
 
 /** Advice for preserving rows the planner is about to drop. */
 const KEEP_DATA_ADVICE =

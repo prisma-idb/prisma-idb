@@ -80,7 +80,7 @@ describe("typed contract emission", () => {
     await emit(cwd, "prisma.config.postgres.ts");
     const browserJson = JSON.parse(await readFile(join(cwd, "generated/browser.json"), "utf8"));
     const serverJson = JSON.parse(await readFile(join(cwd, "generated/server.json"), "utf8"));
-    expect(browserJson.domain.namespaces.__unbound__.models.User.fields).not.toHaveProperty("secret");
+    expect(browserJson.domain.namespaces.unbound.models.User.fields).not.toHaveProperty("secret");
     expect(serverJson.domain.namespaces.public.models.User.fields).toHaveProperty("secret");
     for (const name of ["browser", "server"]) {
       const runtime = await import(pathToFileURL(join(cwd, `generated/${name}.runtime.ts`)).href);
@@ -95,7 +95,7 @@ import clientContract, { type Contract as ClientContract } from "./generated/bro
 import serverContract from "./generated/server.runtime";
 import { createSqlSync } from "@prisma-idb/sync-server-sql";
 const client: ClientContract = clientContract;
-const key: "id" = client.domain.namespaces.__unbound__.models.User.storage.keyPath;
+const key: "id" = client.domain.namespaces.unbound.models.User.storage.keyPath;
 // @ts-expect-error The generated contract must retain its schema-specific keys.
 const wrongKey: "missing" = key;
 createSqlSync({ contract: serverContract, clientContract: client, rootModel: "User", db: {}, scopeKey: "user" });
@@ -137,7 +137,7 @@ void wrongKey;
 
     await emit(cwd);
     const contract = JSON.parse(await readFile(join(cwd, "generated/browser.json"), "utf8"));
-    expect(contract.domain.namespaces.__unbound__.models.User.storage.storeName).toBe("a\nb");
+    expect(contract.domain.namespaces.unbound.models.User.storage.storeName).toBe("a\nb");
     expect(Object.keys(contract.storage.stores["a\nb"].indexes)).toEqual(["by\nName", "unique\rName"]);
 
     const consumer = join(cwd, "consumer.ts");
@@ -147,7 +147,7 @@ void wrongKey;
 import type { Contract } from "./generated/browser";
 type Assert<T extends true> = T;
 type Equal<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-type StoreName = Contract["domain"]["namespaces"]["__unbound__"]["models"]["User"]["storage"]["storeName"];
+type StoreName = Contract["domain"]["namespaces"]["unbound"]["models"]["User"]["storage"]["storeName"];
 type MappedName = Assert<Equal<StoreName, "a\nb">>;
 type Indexes = Contract["storage"]["stores"]["a\nb"]["indexes"];
 type IndexNames = Assert<Equal<keyof Indexes, "by\nName" | "unique\rName">>;

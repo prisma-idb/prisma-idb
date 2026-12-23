@@ -12,10 +12,9 @@ import { computeMigrationHash } from "../src/core/migration-hash";
 
 describe("computeMigrationHash", () => {
   it("matches a real migration.json's recorded migrationHash", async () => {
-    const computed = await computeMigrationHash(
-      metadata as MigrationPackage["metadata"],
-      ops as MigrationPackage["ops"]
-    );
+    // The hash doesn't cover the format version, which is a property of the file.
+    const { formatVersion: _formatVersion, ...hashed } = metadata;
+    const computed = await computeMigrationHash(hashed as MigrationPackage["metadata"], ops as MigrationPackage["ops"]);
 
     expect(computed).toBe(metadata.migrationHash);
     expect(computed).not.toMatch(/^sha256:/);

@@ -1,4 +1,5 @@
 import type { Contract, ContractModel } from "@prisma/orm-framework/contract/types";
+import type { ImportRequirement } from "@prisma/orm-framework/ts-render";
 import type { EmissionSpi } from "@prisma/orm-framework/components/emission";
 import type { IdbModelStorage, IdbStorage } from "@prisma-idb/target-idb/pack";
 
@@ -151,15 +152,19 @@ export const idbEmission = {
   },
 
   /**
-   * Returns the `import type` lines prepended to `contract.d.ts` that bring
-   * IDB-family types into scope.
+   * Returns the type imports `contract.d.ts` needs to bring IDB-family types
+   * into scope.
    *
    * Imports {@link IdbContractWithTypeMaps} (the phantom wrapper used by
    * {@link getContractWrapper}) and {@link IdbTypeMaps} (used by
    * {@link getTypeMapsExpression}).
    */
-  getFamilyImports(): string[] {
-    return ["import type { IdbContractWithTypeMaps, IdbTypeMaps } from '@prisma-idb/target-idb/pack';"];
+  getFamilyImports(): ImportRequirement[] {
+    return ["IdbContractWithTypeMaps", "IdbTypeMaps"].map((symbol) => ({
+      moduleSpecifier: "@prisma-idb/target-idb/pack",
+      symbol,
+      typeOnly: true,
+    }));
   },
 
   /**

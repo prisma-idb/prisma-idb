@@ -552,7 +552,7 @@ describe("pull", () => {
       events: [{ id: "a4", entityType: "Todo", operation: "delete", payload: { key: "t1" } }],
     });
     // Board b1 was handed to u2 after u1 pushed it: still in u1's changelog, no longer u1's.
-    await ormRootFor(db, "Board").select("id").where({ id: "b1" }).update({ ownerId: "u2" });
+    await ormRootFor(db, "Board").select("id").where({ id: "b1" }).updateFirst({ ownerId: "u2" });
 
     const outcome = await adapter.pull(db, { scopeKey: "u1" });
     if (!outcome.ok) throw new Error("unexpected");

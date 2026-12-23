@@ -6,17 +6,18 @@ import {
   IdbMigrationPlanner,
   contractToIdbSchema,
   deletedDataWarning,
+  printMigrationMetadata,
   renderMigrationTs,
 } from "@prisma-idb/target-idb/migration";
-import { planOriginOf } from "@prisma/orm-framework/components/control";
-import { keepInternalSpecifiers } from "@prisma/orm-framework/components/emission";
+import { planOriginOf, type MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { computeMigrationHash } from "@prisma/orm-toolchain/migration-tools/hash";
-import { formatMigrationDirName } from "@prisma/orm-toolchain/migration-tools/io";
-import { resolveStatements, type StatementText } from "@prisma/orm-toolchain/cli/control-api";
 import { deriveProvidedInvariants } from "@prisma/orm-toolchain/migration-tools/invariants";
 import { dirname, join, relative } from "pathe";
+import { IDB_MIGRATION_MODULE } from "./generated-file-modules";
 import { generateContractSpace } from "./contract-space-codegen";
 import { chainOrderByMetadata } from "./chain-order";
+import { formatMigrationDirName } from "./migration-dir-name";
+import { resolveStatements, type StatementText } from "./resolve-statements";
 
 /** Input paths, naming, and output hooks for planning an on-disk migration. */
 export interface MigrationPlanOptions {
@@ -308,18 +309,12 @@ async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]):
   const fromSchema = contractToIdbSchema(fromContractJson);
   const resolved = resolveStatements({
     statements: ctx.statements ?? [],
-    origin: { kind: "contract", contract: fromContractJson as Contract },
+    origin: fromContractJson as Contract,
     destination: contractJson as Contract,
   });
   if (!resolved.ok) {
-    const { message, why, nextActions } = resolved.failure;
-    ctx.err(
-      [
-        `migration plan: ${message}`,
-        ...(why ? [`  ${why}`] : []),
-        ...(nextActions ?? []).map((a) => `  ${a.label}`),
-      ].join("\n") + "\n"
-    );
+    const { message, why, fix } = resolved.failure;
+    ctx.err(`migration plan: ${message}\n  ${why}\n  ${fix}\n`);
     return 1;
   }
   const planner = new IdbMigrationPlanner();
@@ -375,7 +370,7 @@ async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]):
     dirName,
     ops,
     metadata,
-    migrationTsContent: plan.renderTypeScript(keepInternalSpecifiers),
+    migrationTsContent: plan.renderTypeScript(IDB_MIGRATION_MODULE),
     contractRaw,
     providedInvariants,
     fromLabel: fromHash,
@@ -396,7 +391,7 @@ function warnAboutDeletedData(ctx: SharedCtx, ops: readonly unknown[]): void {
 interface WritePackageInput {
   readonly dirName: string;
   readonly ops: readonly unknown[];
-  readonly metadata: { readonly from: string | null; readonly to: string; readonly migrationHash: string };
+  readonly metadata: MigrationMetadata;
   readonly migrationTsContent: string;
   readonly contractRaw: string;
   readonly providedInvariants: readonly string[];
@@ -411,7 +406,7 @@ async function writeMigrationPackage(ctx: SharedCtx, input: WritePackageInput): 
   await mkdir(packageDir, { recursive: true });
 
   await writeFile(join(packageDir, "ops.json"), JSON.stringify(input.ops, null, 2), "utf-8");
-  await writeFile(join(packageDir, "migration.json"), JSON.stringify(input.metadata, null, 2), "utf-8");
+  await writeFile(join(packageDir, "migration.json"), printMigrationMetadata(input.metadata), "utf-8");
   await writeFile(join(packageDir, "migration.ts"), input.migrationTsContent, "utf-8");
 
   const contractDtsPath = ctx.contractPath.replace(/\.json$/i, ".d.ts");
@@ -423,7 +418,7 @@ async function writeMigrationPackage(ctx: SharedCtx, input: WritePackageInput): 
     await mkdir(refsDir, { recursive: true });
     await writeFile(
       join(refsDir, "head.json"),
-      JSON.stringify({ hash: input.toHash, invariants: input.providedInvariants }, null, 2),
+      JSON.stringify({ formatVersion: 1, hash: input.toHash, invariants: input.providedInvariants }, null, 2),
       "utf-8"
     );
     extensionSpaceNote =

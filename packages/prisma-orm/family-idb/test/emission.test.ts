@@ -1,10 +1,12 @@
-import { generateContractDts } from "@prisma/orm-toolchain/emitter";
+import { createControlClient } from "@prisma/orm-toolchain/cli/control-api";
 import { describe, expect, it } from "vitest";
-import { idbCodecLookup } from "@prisma-idb/target-idb/runtime";
+import idbTargetControl from "@prisma-idb/target-idb/control";
 import { expectTypechecks } from "./_typecheck";
 import { idbEmission } from "../src/core/emission";
 import { validateContract } from "../src/core/validate";
 import { defineContract } from "../src/core/contract-builder";
+import { IDB_TYPES_MODULE } from "../src/core/generated-file-modules";
+import idbFamilyControl from "../src/exports/control";
 import idbFamilyPack from "../src/exports/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 
@@ -32,9 +34,9 @@ function makeRawWithStorage(storage: Record<string, unknown>) {
     targetFamily: "idb",
     roots: {},
     // v0.12.0: models live under `domain.namespaces.<ns>` (ADR 221).
-    domain: { namespaces: { __unbound__: { models: {} } } },
+    domain: { namespaces: { unbound: { models: {} } } },
     storage,
-    capabilities: {},
+    requiredCapabilities: [],
     extensionPacks: {},
     meta: {},
     profileHash: "sha256:test",
@@ -81,17 +83,25 @@ const emissionContract = defineContract({
   },
 });
 
-it("emits compilable consumer types for scalar lists, enum values, compound paths, index flags and unusual store names", () => {
-  const contract = emissionContract;
-  const generated = generateContractDts(
-    contract,
-    idbEmission,
-    [idbTargetPack.types.codecTypes.import],
-    { storageHash: contract.storage.storageHash, profileHash: contract.profileHash },
-    undefined,
-    idbCodecLookup,
-    (specifier) => specifier.replace("@internal/", "@prisma/orm-framework/")
-  );
+it("emits compilable consumer types for scalar lists, enum values, compound paths, index flags and unusual store names", async () => {
+  const client = createControlClient({
+    family: idbFamilyControl,
+    target: idbTargetControl,
+    adapter: {
+      kind: "adapter",
+      familyId: "idb",
+      targetId: "idb",
+      id: "idb",
+      version: "0.0.1",
+      create: () => ({ familyId: "idb", targetId: "idb" }),
+    },
+  });
+  const rendered = await client.renderContractDts({
+    contract: idbTargetControl.contractSerializer.serializeContract(emissionContract),
+    typesModule: IDB_TYPES_MODULE,
+  });
+  if (!rendered.ok) throw new Error(rendered.failure.summary);
+  const generated = rendered.value.contractDts;
   const autoContract = {
     ...minimalIdbContract,
     storage: { ...minimalIdbContract.storage, stores: { items: { keyPath: "id", autoIncrement: true } } },
@@ -108,10 +118,10 @@ it("emits compilable consumer types for scalar lists, enum values, compound path
     "enum-consumer.ts": `
  import type { Contract, FieldInputTypes } from "./contract";
  import type { Equal, Expect } from "./assertions";
- type Row = FieldInputTypes["__unbound__"]["User"];
+ type Row = FieldInputTypes["unbound"]["User"];
  type Role = Expect<Equal<Row["role"], "USER" | "ADMIN">>;
  type NullableRole = Expect<Equal<Row["invitedAs"], "USER" | "ADMIN" | null>>;
- type Members = Contract["domain"]["namespaces"]["__unbound__"]["enum"]["Role"]["members"];
+ type Members = Contract["domain"]["namespaces"]["unbound"]["enum"]["Role"]["members"];
  type FirstEnumName = Expect<Equal<Members[0]["name"], "USER">>;
  type LastEnumValue = Expect<Equal<Members[1]["value"], "ADMIN">>;
  // @ts-expect-error — enum unions reject undeclared members.
@@ -132,8 +142,8 @@ it("emits compilable consumer types for scalar lists, enum values, compound path
    readonly json: readonly unknown[];
    readonly previousRoles: readonly ("USER" | "ADMIN")[];
  };
- type Input = Pick<FieldInputTypes["__unbound__"]["User"], keyof ExpectedLists>;
- type Output = Pick<FieldOutputTypes["__unbound__"]["User"], keyof ExpectedLists>;
+ type Input = Pick<FieldInputTypes["unbound"]["User"], keyof ExpectedLists>;
+ type Output = Pick<FieldOutputTypes["unbound"]["User"], keyof ExpectedLists>;
  // Exact types catch missing array wrappers, nullable elements and unresolved codecs becoming any.
  type ListInputs = Expect<Equal<Input, ExpectedLists>>;
  type ListOutputs = Expect<Equal<Output, ExpectedLists>>;
@@ -164,8 +174,8 @@ it("emits compilable consumer types for scalar lists, enum values, compound path
  type EmptyIndexes = Expect<Equal<Stores["posts"]["indexes"], Record<string,never>>>;
 
  type Hash = Expect<Equal<Contract["storage"]["storageHash"], StorageHash>>;
- type ModelKey = Expect<Equal<Contract["domain"]["namespaces"]["__unbound__"]["models"]["User"]["storage"]["keyPath"], "id">>;
- type ModelStore = Expect<Equal<Contract["domain"]["namespaces"]["__unbound__"]["models"]["User"]["storage"]["storeName"], "my-store">>;
+ type ModelKey = Expect<Equal<Contract["domain"]["namespaces"]["unbound"]["models"]["User"]["storage"]["keyPath"], "id">>;
+ type ModelStore = Expect<Equal<Contract["domain"]["namespaces"]["unbound"]["models"]["User"]["storage"]["storeName"], "my-store">>;
  type AutoIncrement = ${autoIncrement};
  type Auto = Expect<Equal<AutoIncrement["stores"]["items"]["autoIncrement"], true>>;
  type Empty = ${empty};
@@ -175,8 +185,8 @@ it("emits compilable consumer types for scalar lists, enum values, compound path
  import type { FieldInputTypes } from "./contract";
  import type { Equal, Expect } from "./assertions";
  // These exact types detect unresolved codec imports degrading inputs to any.
- type User = FieldInputTypes["__unbound__"]["User"];
- type Pair = FieldInputTypes["__unbound__"]["Pair"];
+ type User = FieldInputTypes["unbound"]["User"];
+ type Pair = FieldInputTypes["unbound"]["Pair"];
  type Email = Expect<Equal<User["email"], string>>;
  type Tags = Expect<Equal<User["tags"], unknown>>;
  type EffectiveFrom = Expect<Equal<Pair["effectiveFrom"], Date>>;
@@ -288,13 +298,13 @@ describe("validateContract", () => {
       roots: {},
       domain: {
         namespaces: {
-          __unbound__: {
+          unbound: {
             models: { Post: { fields: {}, relations: {}, storage: { storeName: "ghost-store", keyPath: "id" } } },
           },
         },
       },
       storage: { stores: { posts: { keyPath: "id" } }, storageHash: "sha256:x" },
-      capabilities: {},
+      requiredCapabilities: [],
       extensionPacks: {},
       meta: {},
       profileHash: "sha256:test",
@@ -309,13 +319,13 @@ describe("validateContract", () => {
       roots: {},
       domain: {
         namespaces: {
-          __unbound__: {
+          unbound: {
             models: { Post: { fields: {}, relations: {}, storage: { keyPath: "id" } } },
           },
         },
       },
       storage: { stores: { posts: { keyPath: "id" } }, storageHash: "sha256:x" },
-      capabilities: {},
+      requiredCapabilities: [],
       extensionPacks: {},
       meta: {},
       profileHash: "sha256:test",

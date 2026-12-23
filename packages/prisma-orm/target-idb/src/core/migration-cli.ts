@@ -1,10 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { MigrationMetadata } from "@prisma/orm-toolchain/migration-tools/metadata";
-import { buildMigrationArtifacts, isDirectEntrypoint } from "@prisma/orm-toolchain/migration-tools/migration";
+import type { MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { dirname, join } from "pathe";
 import { IdbMigration } from "./idb-migration";
+import { buildMigrationArtifacts, isDirectEntrypoint } from "./migration-artifacts";
 import {
   assertFiniteTransformLiterals,
   assertNoMigrationPlaceholders,

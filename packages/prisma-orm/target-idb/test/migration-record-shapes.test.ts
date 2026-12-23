@@ -1,6 +1,5 @@
 import type { Contract } from "@prisma/orm-framework/contract/types";
 import { planOriginOf } from "@prisma/orm-framework/components/control";
-import { keepInternalSpecifiers } from "@prisma/orm-framework/components/emission";
 import { describe, expect, it } from "vitest";
 import type { IdbKeyPath, IdbRecordField } from "../src/core/idb-contract-types";
 import {
@@ -70,7 +69,7 @@ function expectSlot(result: ReturnType<typeof plan>, field: string) {
       fields: { [field]: { kind: "placeholder", slot: `User.${field}` } },
     }),
   ]);
-  expect(result.renderTypeScript(keepInternalSpecifiers)).toContain(`placeholder("User.${field}")`);
+  expect(result.renderTypeScript("@prisma-idb/target-idb/migration")).toContain(`placeholder("User.${field}")`);
 }
 
 describe("record shape migration planning", () => {
@@ -91,7 +90,7 @@ describe("record shape migration planning", () => {
       kind: "failure",
       conflicts: [
         expect.objectContaining({
-          kind: "keyFieldTransform",
+          kind: "MIGRATION.CHANGE_CANNOT_BE_PLANNED",
           summary: expect.stringContaining('store "users"'),
           why: expect.stringContaining(`key field "${field}"`),
         }),
@@ -114,7 +113,7 @@ describe("record shape migration planning", () => {
       }),
     ]);
     expect(deletedDataWarning(result.operations)).toBeUndefined();
-    const source = result.renderTypeScript(keepInternalSpecifiers);
+    const source = result.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(source).toContain("transformRecordsOp");
     expect(source).toContain(`defaultIfMissing(${JSON.stringify(value)})`);
   });
@@ -127,7 +126,7 @@ describe("record shape migration planning", () => {
     expect(result.operations).toEqual([
       expect.objectContaining({ fields: { amount: { kind: "defaultIfMissing", value: String(value) } } }),
     ]);
-    expect(result.renderTypeScript(keepInternalSpecifiers)).toContain(
+    expect(result.renderTypeScript("@prisma-idb/target-idb/migration")).toContain(
       `defaultIfMissing(${JSON.stringify(String(value))})`
     );
   });
@@ -164,7 +163,7 @@ describe("record shape migration planning", () => {
     expect(warning).toContain("Warning: this migration deletes data.");
     expect(warning).toContain("users.role");
     expect(warning).toContain("users.old");
-    expect(result.renderTypeScript(keepInternalSpecifiers)).toContain('removeFields: ["role","old"]');
+    expect(result.renderTypeScript("@prisma-idb/target-idb/migration")).toContain('removeFields: ["role","old"]');
     expect(deletedDataWarning([{ kind: "dropIndex", storeName: "users", indexName: "byRole" }])).toBeUndefined();
   });
 
@@ -195,8 +194,10 @@ describe("record shape migration planning", () => {
     const result = plan(from, to);
     expect(result.operations).toEqual([]);
     expect(deletedDataWarning(result.operations)).toBeUndefined();
-    expect(result.renderTypeScript(keepInternalSpecifiers)).toContain("No record or schema operations are needed");
-    expect(result.renderTypeScript(keepInternalSpecifiers)).not.toContain("Add IDB DDL");
+    expect(result.renderTypeScript("@prisma-idb/target-idb/migration")).toContain(
+      "No record or schema operations are needed"
+    );
+    expect(result.renderTypeScript("@prisma-idb/target-idb/migration")).not.toContain("Add IDB DDL");
   });
 
   it.each([
@@ -223,7 +224,9 @@ describe("record shape migration planning", () => {
       const result = plan(contract({ profile: wrap(from) }), contract({ profile: wrap(to) }));
       expect(result.operations).toEqual([]);
       expect(deletedDataWarning(result.operations)).toBeUndefined();
-      expect(result.renderTypeScript(keepInternalSpecifiers)).toContain("No record or schema operations are needed");
+      expect(result.renderTypeScript("@prisma-idb/target-idb/migration")).toContain(
+        "No record or schema operations are needed"
+      );
     }
   });
 
@@ -342,7 +345,7 @@ describe("record shape migration planning", () => {
         { enabled: false }
       )
     );
-    const source = result.renderTypeScript(keepInternalSpecifiers);
+    const source = result.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(source).toContain('placeholder("User.role")');
     expect(source).toContain(`placeholder(${JSON.stringify('User.quoted"field')})`);
     expect(source).toContain("defaultIfMissing(false)");

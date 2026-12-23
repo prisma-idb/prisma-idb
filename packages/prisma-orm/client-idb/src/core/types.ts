@@ -72,7 +72,7 @@ export type IdbContract = Contract<IdbStorage>;
  * Falls back to `Record<string, unknown>` when type maps are absent (plain
  * `IdbContract` or when the model name is not in the type maps).
  */
-// FieldOutputTypes = { __unbound__: { User: {...} } } — union over namespace values
+// FieldOutputTypes = { unbound: { User: {...} } } — union over namespace values
 // to get the flat model map, then look up ModelName.
 type NsFieldOutputTypes<TContract> = ExtractIdbFieldOutputTypes<TContract>[keyof ExtractIdbFieldOutputTypes<TContract>];
 

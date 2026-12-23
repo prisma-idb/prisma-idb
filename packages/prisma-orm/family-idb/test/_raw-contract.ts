@@ -1,6 +1,7 @@
 import { computeProfileHash, computeStorageHash } from "@prisma/orm-framework/contract/hashing";
 import type { Contract } from "@prisma/orm-framework/contract/types";
-import { UNBOUND_DOMAIN_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
+import { normalizeIdbStorage } from "@prisma-idb/target-idb/migration";
 import type { IdbStorage } from "@prisma-idb/target-idb/pack";
 
 /** Storage metadata used to build schema verification fixtures. */
@@ -20,11 +21,11 @@ export function createRawIdbContract(
   stores: Record<string, RawStoreSpec>,
   models: Record<string, unknown> = {}
 ): Contract<IdbStorage> {
-  const ns = UNBOUND_DOMAIN_NAMESPACE_ID;
+  const ns = UNBOUND_NAMESPACE_ID;
   const storageBlock = { stores, namespaces: { [ns]: { id: ns, entries: {} } } };
-  const capabilities = { idb: { ddlOnlyInUpgrade: true, transactionalDDL: true } };
-  const storageHash = computeStorageHash({ target: "idb", targetFamily: "idb", storage: storageBlock });
-  const profileHash = computeProfileHash({ target: "idb", targetFamily: "idb", capabilities });
+  const requiredCapabilities: readonly string[] = [];
+  const storageHash = computeStorageHash({ storage: storageBlock, normalizeStorage: normalizeIdbStorage });
+  const profileHash = computeProfileHash({ requiredCapabilities });
 
   return {
     target: "idb",
@@ -32,7 +33,7 @@ export function createRawIdbContract(
     roots: {},
     domain: { namespaces: { [ns]: { models } } } as unknown as Contract<IdbStorage>["domain"],
     storage: { ...storageBlock, storageHash } as IdbStorage,
-    capabilities,
+    requiredCapabilities,
     extensions: {},
     meta: {},
     profileHash,

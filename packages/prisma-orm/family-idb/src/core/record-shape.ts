@@ -28,6 +28,9 @@ function buildType(
   if (type.kind === "union") {
     throw new Error(`${fieldLabel} uses a union type, which prisma-idb does not support`);
   }
+  if (type.kind !== "valueObject") {
+    throw new Error(`${fieldLabel} uses a "${String(type.kind)}" type, which prisma-idb does not support`);
+  }
   const name = type.entityName;
   const valueObject =
     definitions.valueObjects && Object.hasOwn(definitions.valueObjects, name)

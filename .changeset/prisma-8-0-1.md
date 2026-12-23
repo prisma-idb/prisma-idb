@@ -1,0 +1,20 @@
+---
+"@prisma-idb/target-idb": minor
+"@prisma-idb/driver-idb": minor
+"@prisma-idb/adapter-idb": minor
+"@prisma-idb/runtime-idb": minor
+"@prisma-idb/client-idb": minor
+"@prisma-idb/family-idb": minor
+"@prisma-idb/sync-extension-idb": minor
+"@prisma-idb/sync-server": minor
+"@prisma-idb/sync-server-sql": minor
+---
+
+Support Prisma ORM 8.0.1. The packages accept `^8.0.1` instead of one exact release candidate.
+
+- **Contract hashes change once.** After you upgrade, run `prisma-idb contract emit`, then `prisma-idb migration plan --name prisma_8_0_1`, and commit the result. The migration has no operations. It moves databases already in browsers to the new hash and keeps their rows.
+- **`migration.json` carries a format version**, which Prisma 8.0.1 requires. `prisma-idb migration plan` and `prisma-idb migration contract-space` add it to existing packages.
+- **The unbound namespace is named `unbound`**, not `__unbound__`. Rename it where your code reads `contract.domain.namespaces`.
+- **The sync server's schema helpers read a plain `Decimal` as text**, as before. On its own, Prisma 8.0.1 reads it as a `BigNumber`.
+- **The Postgres sync config takes `requiredCapabilities`.** It defaults to what PostgreSQL 15 has. An existing server database also needs the steps in Prisma's own upgrade guide.
+- **Renamed types and methods.** `@prisma-idb/family-idb/config-types` exports `PrismaConfig` in place of `PrismaNextConfig`, and the family instance has `readSignature` and `readAllSignatures` in place of `readMarker` and `readAllMarkers`.

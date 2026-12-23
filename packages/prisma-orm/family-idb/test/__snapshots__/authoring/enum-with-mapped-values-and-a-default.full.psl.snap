@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "enum": {
             "Status": {
               "codecId": "idb/string@1",
@@ -43,7 +37,7 @@
                   "valueSet": {
                     "entityKind": "enum",
                     "entityName": "Status",
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "plane": "domain"
                   }
                 }
@@ -62,7 +56,7 @@
       }
     },
     "execution": {
-      "executionHash": "d0256eccc6072954706224d5fa0781eccc3cef78269fc3ae495cbd0d33d51ead",
+      "executionHash": "f4b802e9aa0277b4450177adf7bb168bfd74ee36ded1ecb98e35e26cbb085aad",
       "mutations": {
         "defaults": [
           {
@@ -76,7 +70,7 @@
             "ref": {
               "entry": "item",
               "field": "status",
-              "namespace": "__unbound__"
+              "namespace": "unbound"
             }
           }
         ]
@@ -84,21 +78,22 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "item": {
         "model": "Item",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "3e0d68766211efcf7398e470e9adacc62cf3f2f7008ef1d004e463a53c5e8288",
+      "storageHash": "d4e5a950023ecfa067f46a253e8c0ef85d1ac43d333c95b39f675a63973a0241",
       "stores": {
         "item": {
           "keyPath": "id",
@@ -147,8 +142,8 @@
     "symbols": []
   },
   "hashes": {
-    "executionHash": "d0256eccc6072954706224d5fa0781eccc3cef78269fc3ae495cbd0d33d51ead",
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "3e0d68766211efcf7398e470e9adacc62cf3f2f7008ef1d004e463a53c5e8288"
+    "executionHash": "f4b802e9aa0277b4450177adf7bb168bfd74ee36ded1ecb98e35e26cbb085aad",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "d4e5a950023ecfa067f46a253e8c0ef85d1ac43d333c95b39f675a63973a0241"
   }
 }

@@ -323,7 +323,7 @@ describe("nonempty list defaults on every create path", () => {
 
   async function open() {
     const { document, sources } = parse(SCHEMA, "schema.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
     if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
     const client = await createAutoMigratingIdbClient({
@@ -400,7 +400,7 @@ describe("defaults on fields named like inherited members", () => {
       }
     `;
     const { document, sources } = parse(schema, "schema.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
     if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
     const client = await createAutoMigratingIdbClient({

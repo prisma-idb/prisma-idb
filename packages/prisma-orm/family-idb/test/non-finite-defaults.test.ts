@@ -13,7 +13,7 @@ import idbFamilyPack from "../src/exports/pack";
 
 function interpret(schema: string, projection: ContractProjection = "full") {
   const { document, sources } = parse(schema, "test.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   return interpretPslDocumentToIdbContract(symbolTable, "test.prisma", { sources, projection });
 }
 

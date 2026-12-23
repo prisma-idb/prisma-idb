@@ -38,7 +38,7 @@ describe("createManagedIdbClient factory lifecycle", () => {
     vi.stubGlobal("indexedDB", undefined);
     Reflect.deleteProperty(globalThis, "indexedDB");
     const managed = createManagedIdbClient(() => openClient(), { enums: createIdbEnums(contract), dbName });
-    expect(managed.enums["__unbound__"]!["Role"]!.values).toEqual(["USER", "ADMIN"]);
+    expect(managed.enums["unbound"]!["Role"]!.values).toEqual(["USER", "ADMIN"]);
     expectTypeOf(managed.enums).toEqualTypeOf<Awaited<ReturnType<typeof openClient>>["enums"]>();
     vi.stubGlobal("indexedDB", original);
 

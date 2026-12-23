@@ -1,6 +1,6 @@
 import { buildSymbolTable } from "@prisma/orm-framework/psl-parser";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
-import { UNBOUND_DOMAIN_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID } from "@prisma/orm-framework/contract/types";
 import type { MockInstance } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContractProjection } from "../src/core/psl-interpreter";
@@ -21,12 +21,12 @@ function interpret(schema: string, projection?: ContractProjection) {
   const { symbolTable: table } = buildSymbolTable({
     documents: [document],
     sources,
-    defaultNamespaceId: "__unbound__",
+    defaultNamespaceId: "unbound",
   });
   return interpretPslDocumentToIdbContract(table, "test.prisma", projection !== undefined ? { projection } : undefined);
 }
 
-const NS = UNBOUND_DOMAIN_NAMESPACE_ID;
+const NS = UNBOUND_NAMESPACE_ID;
 
 type TestContractField = {
   readonly nullable: boolean;
@@ -1891,12 +1891,12 @@ describe("interpretPslDocumentToIdbContract", () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.execution?.mutations.defaults).toEqual([
+        { ref: { namespace: NS, entry: "post", field: "slug" }, onCreate: { kind: "generator", id: "nanoid" } },
         {
           ref: { namespace: NS, entry: "post", field: "updatedAt" },
           onCreate: { kind: "generator", id: "timestampNow" },
           onUpdate: { kind: "generator", id: "timestampNow" },
         },
-        { ref: { namespace: NS, entry: "post", field: "slug" }, onCreate: { kind: "generator", id: "nanoid" } },
       ]);
     });
 

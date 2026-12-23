@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import type { ContractConfig } from "@prisma/orm-framework/config/config-types";
+import type { ControlPolicy } from "@prisma/orm-framework/contract/types";
 import { buildSymbolTable, createBinder, mapPslDiagnostics } from "@prisma/orm-framework/psl-parser";
 import { hasPslInterpreter, withSeedDiagnostics } from "@prisma/orm-framework/psl-parser/interpret";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { notOk, ok } from "@prisma/orm-framework/utils/result";
-import { applySqlSpecifierControlPolicy } from "@prisma/orm-family-sql/contract-ts/contract-builder";
+import { applySpecifierDefaultControlPolicy } from "@prisma/orm-framework/contract/apply-specifier-default-control-policy";
 import { prismaContract, type PrismaContractOptions } from "@prisma/orm-family-sql/contract-psl/provider";
 import { prepareSqlSchemaWithSync } from "./changelog-schema";
 
@@ -22,26 +23,29 @@ import { prepareSqlSchemaWithSync } from "./changelog-schema";
  * replace only `load` with a version that transforms the schema text
  * in-memory instead of pointing at a second file. The transformed text
  * still flows through the same parse → symbol-table → interpret →
- * `applySqlSpecifierControlPolicy` steps `prismaContract` itself runs, so
+ * `applySpecifierDefaultControlPolicy` steps `prismaContract` itself runs, so
  * `storageHash` and diagnostics behave identically to the file-based path.
  *
- * Note: `@prisma/orm-postgres/config`'s `defineConfig` (and its per-target
- * siblings) only accept a schema *path* for `contract`, not a
- * `ContractConfig` — they build their own `prismaContract(...)` call
- * internally. Passing this function's return value to one of those still
- * requires wiring the family/target/adapter/driver through the core
- * `defineConfig` (`@prisma/orm-framework/config/config-types`) directly
- * instead of the target's convenience wrapper.
+ * To use the result with `@prisma/orm-postgres`, pass it as the `contract` of
+ * that package's `defineConfig`.
  */
 export function sqlContractWithSync(schemaPath: string, options: PrismaContractOptions): ContractConfig {
-  const { source, output } = prismaContract(schemaPath, options);
+  return withSyncSchema(prismaContract(schemaPath, options), schemaPath, options.defaultControlPolicy);
+}
+
+/** Replaces how `config` loads its Prisma schema, so the contract gets the sync models. See {@link sqlContractWithSync}. */
+export function withSyncSchema(
+  config: ContractConfig,
+  schemaPath: string,
+  defaultControlPolicy?: ControlPolicy
+): ContractConfig {
+  const { source } = config;
   if (!hasPslInterpreter(source)) {
-    throw new Error("sqlContractWithSync: prismaContract() did not return a PSL-capable source.");
+    throw new Error("The sync contract needs a source that reads a Prisma schema.");
   }
-  const { interpret } = source;
 
   return {
-    ...(output !== undefined ? { output } : {}),
+    ...config,
     source: {
       ...source,
       async load(context) {
@@ -78,7 +82,12 @@ export function sqlContractWithSync(schemaPath: string, options: PrismaContractO
           sources,
           defaultNamespaceId: context.defaultNamespaceId,
         });
-        const { binder, diagnostics: binderDiagnostics } = createBinder({ symbolTable, sources, context });
+        const { binder, diagnostics: binderDiagnostics } = createBinder({
+          capabilityMixins: source.capabilityMixins ?? [],
+          symbolTable,
+          sources,
+          context,
+        });
 
         const seedDiagnostics = mapPslDiagnostics(
           [...parseDiagnostics, ...symbolTableDiagnostics, ...binderDiagnostics],
@@ -86,16 +95,14 @@ export function sqlContractWithSync(schemaPath: string, options: PrismaContractO
         );
 
         const interpreted = withSeedDiagnostics(
-          interpret({ documents, sources, symbolTable, binder }, context),
+          source.interpret({ documents, sources, symbolTable, binder }, context),
           seedDiagnostics
         );
         if (!interpreted.ok) {
           return interpreted;
         }
 
-        return ok(
-          applySqlSpecifierControlPolicy(interpreted.value, options.defaultControlPolicy, options.createNamespace)
-        );
+        return ok(applySpecifierDefaultControlPolicy(interpreted.value, defaultControlPolicy));
       },
     },
   };

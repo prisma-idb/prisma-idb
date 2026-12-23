@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "enum": {
             "Role": {
               "codecId": "idb/string@1",
@@ -63,7 +57,7 @@
                   },
                   "to": {
                     "model": "User",
-                    "namespace": "__unbound__"
+                    "namespace": "unbound"
                   }
                 }
               },
@@ -106,7 +100,7 @@
                   "valueSet": {
                     "entityKind": "enum",
                     "entityName": "Role",
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "plane": "domain"
                   }
                 },
@@ -119,7 +113,7 @@
                   "valueSet": {
                     "entityKind": "enum",
                     "entityName": "Role",
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "plane": "domain"
                   }
                 }
@@ -137,7 +131,7 @@
                   },
                   "to": {
                     "model": "Post",
-                    "namespace": "__unbound__"
+                    "namespace": "unbound"
                   }
                 }
               },
@@ -152,25 +146,26 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "posts": {
         "model": "Post",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       },
       "users": {
         "model": "User",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "80306597dfe01a4ec483e009561caab3f8b4e79e981e3bee163bc1cd0d867156",
+      "storageHash": "3d44981f0bae5aca7e3187962b4cb4810449687f2a97c428b6585986e31d1b4d",
       "stores": {
         "posts": {
           "indexes": {
@@ -299,7 +294,7 @@
   },
   "hashes": {
     "executionHash": null,
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "80306597dfe01a4ec483e009561caab3f8b4e79e981e3bee163bc1cd0d867156"
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "3d44981f0bae5aca7e3187962b4cb4810449687f2a97c428b6585986e31d1b4d"
   }
 }

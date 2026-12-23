@@ -1,7 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import type { MigrationMetadata } from "@prisma/orm-toolchain/migration-tools/metadata";
+import { printMigrationMetadata } from "@prisma-idb/target-idb/migration";
+import type { MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { dirname, join, relative } from "pathe";
 import { chainOrderByMetadata, type ChainablePackage } from "./chain-order";
+import { readMigrationMetadata } from "./migration-metadata";
 
 /**
  * Options for {@link generateContractSpace}.
@@ -23,6 +25,8 @@ export interface GenerateContractSpaceOptions {
 
 interface LoadedPackage extends ChainablePackage {
   readonly metadata: MigrationMetadata;
+  /** `false` for a package planned before Prisma 8.0.1, which refuses a file without a format version. */
+  readonly hasFormatVersion: boolean;
 }
 
 /**
@@ -56,8 +60,14 @@ export async function generateContractSpace(opts: GenerateContractSpaceOptions):
   // a package left out would leave the generated head on an earlier migration.
   const packages = await loadPackages(appDir);
 
+  // The migration hash doesn't cover the format version, so adding it keeps the package valid.
+  for (const { dirName, metadata } of packages.filter((pkg) => !pkg.hasFormatVersion)) {
+    await writeFile(join(appDir, dirName, "migration.json"), printMigrationMetadata(metadata), "utf-8");
+    out(`Added the format version to ${relative(process.cwd(), join(appDir, dirName, "migration.json"))}\n`);
+  }
+
   // Warn when no packages exist — the output module will have an empty
-  // migrations list and `hash: ""`, which breaks createAutoMigratingIdbClient
+  // migrations list, which breaks createAutoMigratingIdbClient
   // on a fresh database (auto-migration throws: "found no migrations from null").
   // The user should run `prisma-idb migration plan` first.
   if (packages.length === 0) {
@@ -99,12 +109,13 @@ async function loadPackages(appDir: string): Promise<LoadedPackage[]> {
   // baselines may use `T120000`). The truth is in metadata.from/to edges.
   const unordered = new Map<string, LoadedPackage>();
   for (const dirName of dirs) {
-    const metadata = (await readPackageJson(appDir, dirName, "migration.json")) as MigrationMetadata;
+    const stored = (await readPackageJson(appDir, dirName, "migration.json")) as MigrationMetadata;
+    const metadata = readMigrationMetadata(stored);
     const ops = await readPackageJson(appDir, dirName, "ops.json");
     if (!Array.isArray(ops)) {
       throw new Error(`Migration package ${dirName} has an invalid ops.json. Expected an array of operations.`);
     }
-    unordered.set(dirName, { dirName, metadata });
+    unordered.set(dirName, { dirName, metadata, hasFormatVersion: "formatVersion" in stored });
   }
 
   return chainOrderByMetadata(unordered);
@@ -159,8 +170,8 @@ function renderModule(input: RenderInput): string {
   const last = input.packages[input.packages.length - 1];
   const headRefLiteral =
     last === undefined
-      ? '{ hash: "", invariants: [] as const }'
-      : `{ hash: ${identFromDir(last.dirName)}_meta.to, invariants: (${identFromDir(last.dirName)}_meta.providedInvariants ?? []) as readonly string[] }`;
+      ? "{ formatVersion: 1, hash: contractJson.storage.storageHash, invariants: [] }"
+      : `{ formatVersion: 1, hash: ${identFromDir(last.dirName)}_meta.to, invariants: (${identFromDir(last.dirName)}_meta.providedInvariants ?? []) as readonly string[] }`;
 
   const migrationsBody =
     input.packages.length === 0
@@ -180,6 +191,7 @@ function renderModule(input: RenderInput): string {
     ...importLines,
     "",
     "export const contractSpace = contractSpaceFromJson<Contract>({",
+    '  spaceId: "app",',
     "  contractJson,",
     migrationsBody,
     `  headRef: ${headRefLiteral},`,

@@ -24,7 +24,7 @@ const { document, sources } = parse(
 `,
   "schema.prisma"
 );
-const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
 const parsed = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
 if (!parsed.ok) throw new Error(JSON.stringify(parsed.failure.diagnostics));
 const contract = parsed.value as IdbContract;

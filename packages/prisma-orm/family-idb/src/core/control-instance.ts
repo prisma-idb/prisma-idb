@@ -1,11 +1,12 @@
-import type { Contract, ContractMarkerRecord, LedgerEntryRecord } from "@prisma/orm-framework/contract/types";
+import type { Contract, ContractSignatureRecord, LedgerEntryRecord } from "@prisma/orm-framework/contract/types";
 import type { TargetBoundComponentDescriptor } from "@prisma/orm-framework/components/components";
 import type {
   ControlDriverInstance,
   ControlFamilyInstance,
   ControlStack,
+  DatabaseConfigRecord,
   MigrationPlanOperation,
-  SpaceSignature,
+  SignSpacesResult,
   SpaceToSign,
   VerifyDatabaseResult,
   VerifyDatabaseSchemaResult,
@@ -61,7 +62,7 @@ export type IdbControlFamilyInstance = ControlFamilyInstance<"idb", IdbSchemaIR>
  *
  * **CLI surface — refusals**: IndexedDB is a browser API, so the CLI cannot
  * read or write the live database. Every method that would normally talk to a
- * database (`verify`, `sign`, `readMarker`, `readAllMarkers`, `introspect`)
+ * database (`verify`, `sign`, `readSignature`, `readAllSignatures`, `introspect`)
  * returns a structured refusal pointing the user at the contract-space
  * authoring + preflight workflow.
  *
@@ -80,13 +81,20 @@ export function createIdbFamilyInstance(_stack: ControlStack<"idb", string>): Id
     familyId: "idb",
 
     /** The object store each IndexedDB database keeps its contract markers in. */
-    markerLocation: IDB_MARKER_STORE,
+    signatureLocation: IDB_MARKER_STORE,
+
+    databaseConfigLocation: "the browser, which the CLI cannot read",
 
     // ── storageNameOf (active, pure) ────────────────────────────────────────
 
     /** Names the object store an operation acts on, which is what the CLI reports as lost. */
     storageNameOf(operation: MigrationPlanOperation): string {
       return isIdbDdlOp(operation) ? operation.storeName : operation.id;
+    },
+
+    /** IndexedDB has no access rules, so no operation changes who can read or write data. */
+    accessChangesOf() {
+      return [];
     },
 
     // ── deserializeContract (active, pure) ─────────────────────────────────
@@ -152,29 +160,36 @@ export function createIdbFamilyInstance(_stack: ControlStack<"idb", string>): Id
     async signSpaces(_options: {
       readonly driver: ControlDriverInstance<"idb", string>;
       readonly spaces: readonly SpaceToSign[];
-    }): Promise<readonly SpaceSignature[]> {
+    }): Promise<SignSpacesResult> {
       throw new Error(refusalSummary("signed"));
     },
 
-    // ── readMarker / readAllMarkers (CLI refusal: return null/empty) ───────
-    // The framework typing requires `ContractMarkerRecord | null` here, not a
+    // ── readSignature / readAllSignatures (CLI refusal: return null/empty) ───────
+    // The framework typing requires `ContractSignatureRecord | null` here, not a
     // structured envelope. Returning `null` is the existing semantics for
     // "no marker on file"; we keep that contract so the CLI's downstream
     // logic (e.g. db init's "create new marker" path) treats IDB as
     // perpetually empty rather than erroring out of band.
 
     /** Return no marker because this control instance has no browser database. */
-    async readMarker(_options: {
+    async readSignature(_options: {
       readonly driver: ControlDriverInstance<"idb", string>;
       readonly space: string;
-    }): Promise<ContractMarkerRecord | null> {
+    }): Promise<ContractSignatureRecord | null> {
       return null;
     },
 
-    async readAllMarkers(_options: {
+    async readAllSignatures(_options: {
       readonly driver: ControlDriverInstance<"idb", string>;
-    }): Promise<ReadonlyMap<string, ContractMarkerRecord>> {
-      return new Map<string, ContractMarkerRecord>();
+    }): Promise<ReadonlyMap<string, ContractSignatureRecord>> {
+      return new Map<string, ContractSignatureRecord>();
+    },
+
+    /** Return an empty config because this control instance has no browser database. */
+    async readDatabaseConfig(_options: {
+      readonly driver: ControlDriverInstance<"idb", string>;
+    }): Promise<DatabaseConfigRecord> {
+      return { policies: undefined };
     },
 
     /** Return no ledger because no live browser connection exists in the control plane. */

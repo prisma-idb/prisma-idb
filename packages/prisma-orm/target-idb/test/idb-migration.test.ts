@@ -5,7 +5,7 @@
  * artifact builder's ops.json and migration.json output.
  */
 
-import { buildMigrationArtifacts } from "@prisma/orm-toolchain/migration-tools/migration";
+import { buildMigrationArtifacts } from "../src/core/migration-artifacts";
 import { describe, expect, it } from "vitest";
 import { Migration, createIndexOp, createObjectStoreOp, type IdbDdlOp } from "../src/exports/migration";
 

@@ -1,4 +1,4 @@
-import type { PrismaNextConfig } from "@prisma/orm-toolchain/config-loader";
+import type { PrismaConfig } from "@prisma/orm-framework/config/config-types";
 import type {
   ArgsSpec,
   CommandDefinition,
@@ -25,7 +25,7 @@ function normalizeError(error: unknown): CliStructuredError {
  * config section is family-agnostic by design (ADR 150), so this guard is
  * this shell's responsibility, not the section's.
  */
-function requireIdbFamily(config: PrismaNextConfig): void {
+function requireIdbFamily(config: PrismaConfig): void {
   const familyId = config.family?.familyId;
   if (familyId !== "idb") {
     throw new CliStructuredError(
@@ -63,10 +63,10 @@ export function defineIdbCommand<
     readonly args?: ArgsSpec<TFlags, TPositionals>;
     readonly exitCodes?: Readonly<Record<TCode, string>>;
     readonly statements?: Readonly<Record<string, StatementSpec>>;
-    readonly handler: Handler<TFlags, TPositionals, PrismaNextConfig, TCode, false, false>;
+    readonly handler: Handler<TFlags, TPositionals, PrismaConfig, TCode, false, false>;
   } & SpawnDeclarations
-): CommandDefinition<TFlags, TPositionals, PrismaNextConfig, TCode, false, false> {
-  return defineCommand<TFlags, TPositionals, PrismaNextConfig, TCode, false, false>({
+): CommandDefinition<TFlags, TPositionals, PrismaConfig, TCode, false, false> {
+  return defineCommand<TFlags, TPositionals, PrismaConfig, TCode, false, false>({
     ...def,
     needs: { config: ormConfigSection },
     handler: async (args, ctx) => {

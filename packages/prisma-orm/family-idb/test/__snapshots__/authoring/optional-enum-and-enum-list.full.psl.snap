@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "enum": {
             "Role": {
               "codecId": "idb/string@1",
@@ -43,7 +37,7 @@
                   "valueSet": {
                     "entityKind": "enum",
                     "entityName": "Role",
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "plane": "domain"
                   }
                 },
@@ -59,7 +53,7 @@
                   "valueSet": {
                     "entityKind": "enum",
                     "entityName": "Role",
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "plane": "domain"
                   }
                 }
@@ -76,21 +70,22 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "user": {
         "model": "User",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "95a9b227dd20c12aa63c694be5c334d3b0c99be3ebfe1127d48692ae6b7c1bfc",
+      "storageHash": "0a26424e8ac75f689ffa2b96e40d794fa47f28b991a1dd953b27db0902e2da10",
       "stores": {
         "user": {
           "keyPath": "id",
@@ -164,7 +159,7 @@
   },
   "hashes": {
     "executionHash": null,
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "95a9b227dd20c12aa63c694be5c334d3b0c99be3ebfe1127d48692ae6b7c1bfc"
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "0a26424e8ac75f689ffa2b96e40d794fa47f28b991a1dd953b27db0902e2da10"
   }
 }

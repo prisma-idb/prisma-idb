@@ -40,7 +40,7 @@ function pslSnapshot(schema: string, projection: ContractProjection) {
   const { symbolTable, diagnostics: symbolDiagnostics } = buildSymbolTable({
     documents: [document],
     sources,
-    defaultNamespaceId: "__unbound__",
+    defaultNamespaceId: "unbound",
   });
   const result = interpretPslDocumentToIdbContract(symbolTable, sourceId, { projection, sources });
   return {

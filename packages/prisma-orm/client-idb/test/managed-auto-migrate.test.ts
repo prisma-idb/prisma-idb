@@ -51,7 +51,7 @@ describe("createManagedAutoIdbClient", () => {
     const space = buildContractSpaceFixture([v1]);
     const managed = createManagedAutoIdbClient({ contractSpace: space, dbName: name });
 
-    expect(managed.enums["__unbound__"]!["Role"]!.values).toEqual(["USER", "ADMIN"]);
+    expect(managed.enums["unbound"]!["Role"]!.values).toEqual(["USER", "ADMIN"]);
     globalThis.indexedDB = browserFactory;
 
     const client = await managed.get();

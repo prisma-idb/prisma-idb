@@ -23,7 +23,7 @@ Six packages implement IndexedDB as a Prisma 8 database family. Three more add o
 | -------------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `client-idb`         | Runtime | The typed ORM (`db.orm.user.where(...).all()`) and the functions that open a client.                          |
 | `runtime-idb`        | Runtime | Connects the adapter and driver, runs middleware, checks the contract marker.                                 |
-| `adapter-idb`        | Both    | Turns an ORM query plan into a plan the driver can run. Declares the target's capabilities.                   |
+| `adapter-idb`        | Both    | Turns an ORM query plan into a plan the driver can run.                                                       |
 | `driver-idb`         | Runtime | Runs plans against the IndexedDB API. Owns connections and transactions.                                      |
 | `target-idb`         | Both    | Codecs, contract storage types, key comparison, and the migration system: planner, operations, apply code.    |
 | `family-idb`         | Control | Reads PSL schemas into IDB contracts, plugs the family into the `prisma` CLI, and ships the `prisma-idb` CLI. |
@@ -192,12 +192,13 @@ The HTTP transport encodes fields and scalar list elements with the contract's c
 
 ### `target-idb`
 
-| Entrypoint    | Plane   | Contains                                                                                                                                         |
-| ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.`, `./pack` | Neither | The target's identity (`familyId: "idb"`, `targetId: "idb"`) and codec descriptors. Plain data.                                                  |
-| `./control`   | Control | The target descriptor the CLI loads. It carries the migration planner and runner.                                                                |
-| `./runtime`   | Runtime | The runtime descriptor and codecs, key comparison helpers, and the apply code the browser uses: `openAndUpgrade`, `applyOneDdlOp`, `readMarker`. |
-| `./migration` | Control | What a `migration.ts` file imports: the `Migration` base class, `MigrationCLI`, the operation factories, the planner and `diffIdbSchema`.        |
+| Entrypoint         | Plane   | Contains                                                                                                                                         |
+| ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `.`, `./pack`      | Neither | The target's identity (`familyId: "idb"`, `targetId: "idb"`) and codec descriptors. Plain data.                                                  |
+| `./contract-types` | Neither | The framework types an emitted `contract.d.ts` imports. Types only.                                                                              |
+| `./control`        | Control | The target descriptor the CLI loads. It carries the migration planner and runner.                                                                |
+| `./runtime`        | Runtime | The runtime descriptor and codecs, key comparison helpers, and the apply code the browser uses: `openAndUpgrade`, `applyOneDdlOp`, `readMarker`. |
+| `./migration`      | Control | What a `migration.ts` file imports: the `Migration` base class, `MigrationCLI`, the operation factories, the planner and `diffIdbSchema`.        |
 
 Every IDB codec (`idb/string@1`, `idb/date@1`, and so on) stores values as they are, since IndexedDB can store `Date`, `Uint8Array` and `BigInt` directly.
 
@@ -207,10 +208,10 @@ Every IDB codec (`idb/string@1`, `idb/date@1`, and so on) stores values as they 
 
 | Entrypoint  | Plane   | Contains                                                                                                                         |
 | ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `./control` | Control | The adapter descriptor: the mapping from Prisma scalar types to codec ids, and the capabilities.                                 |
+| `./control` | Control | The adapter descriptor: the mapping from Prisma scalar types to codec ids.                                                       |
 | `./runtime` | Runtime | The runtime descriptor with `lower()`, the `IdbQueryPlan` and `IdbFilterExpr` types, the filter factories, and `evaluateFilter`. |
 
-**Capabilities** live on the adapter, not the target. The IDB adapter declares `transactionalDDL: true`, `ddlOnlyInUpgrade: true`, `returning: false` and `compoundKeys: true`.
+**Capabilities.** An IndexedDB contract lists no required capabilities, because every IndexedDB database can do all that a contract needs.
 
 Depends on `target-idb` and `driver-idb` (for the driver's plan types).
 
