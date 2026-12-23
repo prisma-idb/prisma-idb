@@ -57,7 +57,7 @@ This client sits in the second group, so it follows the second group's rule.
 ## Consequences
 
 - **Prisma over SQL differs here.** Code ported from Prisma over SQL can contain a key update. It now fails to compile, or fails at runtime if the types are bypassed. Handle dependent records before deleting and recreating the row in one transaction. Restrictive relations can block the delete, and cascading relations can delete dependent records.
-- **`onUpdate: Cascade` rarely applies.** The action still runs when an update changes a non-key field that children reference, such as a `@unique` column. A primary-key change can't use it: the client applies the action before the store rejects the write, and the rejection rolls the action's effects back. The default `onUpdate` stays `restrict` ([ADR 009](ADR%20009%20-%20FK%20Validation%20and%20Referential%20Action%20Enforcement.md)).
+- **`onUpdate: Cascade` rarely applies.** The action still runs when an update changes a non-key field that children reference, such as a `@unique` column. A primary-key change can't use it: the client rejects the write before any action runs. The default `onUpdate` stays `noAction` ([ADR 009](ADR%20009%20-%20FK%20Validation%20and%20Referential%20Action%20Enforcement.md)).
 - **Natural and compound keys need care.** A model whose key is editable data, such as an email address or a slug, can't change that value. Give the model a surrogate `id` as its primary key and put the editable value in an `@unique` or `@@unique` constraint. Then the value can change and `onUpdate: Cascade` can follow it.
 
 ## Reversal

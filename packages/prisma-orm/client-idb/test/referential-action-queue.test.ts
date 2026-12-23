@@ -94,6 +94,7 @@ type Loose = {
   delete(key: unknown): Promise<unknown>;
   where(w: Record<string, unknown> | IdbAllRowsFilter): {
     updateFirst(p: Record<string, unknown>): Promise<unknown>;
+    updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
     deleteAll(): { toArray(): Promise<unknown[]> };
   };
 };
@@ -1472,7 +1473,7 @@ describe("onUpdate order", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice" });
     executor.writes.length = 0;
 
-    await orm["users"]!.where({ id: "u1" }).update({ slug: "alice2" });
+    await orm["users"]!.where({ id: "u1" }).updateFirst({ slug: "alice2" });
 
     expect(executor.writes).toEqual(["users:update:u1", "posts:update:p1"]);
     expect((await getAllRows(db, "posts"))[0]?.["authorSlug"]).toBe("alice2");
@@ -1518,7 +1519,7 @@ describe("onUpdate order", () => {
     await orm["attachments"]!.create({ id: "f2", postSlug: p2["slug"] });
     executor.writes.length = 0;
 
-    await orm["posts"]!.updateAll({ title: "c" }).toArray();
+    await orm["posts"]!.where(all()).updateAll({ title: "c" }).toArray();
 
     expect(executor.writes).toEqual([
       "posts:update:p1",
@@ -1576,9 +1577,9 @@ describe("onUpdate order", () => {
     const env = await setup(contract);
     db = env.db;
     await env.orm["employees"]!.create({ id: "e1", slug: "old", managerSlug: null });
-    await env.orm["employees"]!.where({ id: "e1" }).update({ managerSlug: "old" });
+    await env.orm["employees"]!.where({ id: "e1" }).updateFirst({ managerSlug: "old" });
 
-    const returned = await env.orm["employees"]!.where({ id: "e1" }).update({
+    const returned = await env.orm["employees"]!.where({ id: "e1" }).updateFirst({
       slug: "new",
       badges: (b: { create(rows: readonly Record<string, unknown>[]): unknown }) => b.create([{ id: "b1" }]),
     });
@@ -1637,7 +1638,7 @@ describe("onUpdate order", () => {
     await env.orm["employees"]!.create({ id: "e2", slug: "e2", managerSlug: "old" });
     await env.orm["badges"]!.create({ id: "b1", managerSlug: "old" });
 
-    await env.orm["employees"]!.where({ id: "e1" }).update({ slug: "new" });
+    await env.orm["employees"]!.where({ id: "e1" }).updateFirst({ slug: "new" });
 
     expect(await getAllRows(env.db, "employees")).toEqual([
       { id: "e1", slug: "new", managerSlug: null },
@@ -1682,9 +1683,102 @@ describe("onUpdate order", () => {
     await env.orm["parents"]!.create({ id: "p2", a: "spare", b: "old" });
     await env.orm["children"]!.create({ id: "k", x: "old" });
 
-    await env.orm["parents"]!.where({ id: "p1" }).update({ a: "new", b: "new" });
+    await env.orm["parents"]!.where({ id: "p1" }).updateFirst({ a: "new", b: "new" });
 
     expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "new" }]);
+  });
+
+  describe("a key another row takes back", () => {
+    // Updating p1 to code "B" and alt "W" first resets p2, whose code
+    // referenced p1's old alt, to the default code "A". That is the code p1
+    // gave up, so when the Zchild action runs, c1 still references a Parent.
+    // Postgres's NO ACTION check, and its recheck after SET DEFAULT, look for
+    // such a row before they report children. RESTRICT doesn't.
+    function keyReturnContract(zchildOnUpdate: "noAction" | "restrict" | "setDefault") {
+      return defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Parent: {
+            store: "parent",
+            key: "id",
+            fields: { id: "String", code: "String?", alt: "String?" },
+            fieldDefaults: { code: "A" },
+            indexes: { byCode: { keyPath: "code", unique: true }, byAlt: { keyPath: "alt", unique: true } },
+            relations: {
+              ref: {
+                to: "Parent",
+                cardinality: "N:1",
+                on: { local: ["code"], target: ["alt"] },
+                onUpdate: "setDefault",
+              },
+              referrers: { to: "Parent", cardinality: "1:N", on: { local: ["alt"], target: ["code"] } },
+              zchildren: { to: "Zchild", cardinality: "1:N", on: { local: ["code"], target: ["code"] } },
+            },
+          },
+          Zchild: {
+            store: "zchild",
+            key: "id",
+            fields: { id: "String", code: "String" },
+            fieldDefaults: { code: "A" },
+            relations: {
+              parent: {
+                to: "Parent",
+                cardinality: "N:1",
+                on: { local: ["code"], target: ["code"] },
+                onUpdate: zchildOnUpdate,
+              },
+            },
+          },
+        },
+      });
+    }
+
+    async function seed(zchildOnUpdate: "noAction" | "restrict" | "setDefault") {
+      const env = await setup(keyReturnContract(zchildOnUpdate));
+      db = env.db;
+      await env.orm["parent"]!.create({ id: "p3", code: null, alt: "A" });
+      await env.orm["parent"]!.create({ id: "p4", code: null, alt: "B" });
+      await env.orm["parent"]!.create({ id: "p1", code: "A", alt: "V" });
+      await env.orm["parent"]!.create({ id: "p2", code: "V", alt: null });
+      await env.orm["zchild"]!.create({ id: "c1", code: "A" });
+      return env;
+    }
+
+    const updated = [
+      { id: "p1", code: "B", alt: "W" },
+      { id: "p2", code: "A", alt: null },
+      { id: "p3", code: null, alt: "A" },
+      { id: "p4", code: null, alt: "B" },
+    ];
+
+    it("lets NoAction pass", async () => {
+      const env = await seed("noAction");
+
+      await env.orm["parent"]!.where({ id: "p1" }).updateFirst({ code: "B", alt: "W" });
+
+      expect(await getAllRows(env.db, "parent")).toEqual(updated);
+      expect(await getAllRows(env.db, "zchild")).toEqual([{ id: "c1", code: "A" }]);
+    });
+
+    it("lets the recheck after SetDefault pass", async () => {
+      const env = await seed("setDefault");
+
+      await env.orm["parent"]!.where({ id: "p1" }).updateFirst({ code: "B", alt: "W" });
+
+      expect(await getAllRows(env.db, "parent")).toEqual(updated);
+      expect(await getAllRows(env.db, "zchild")).toEqual([{ id: "c1", code: "A" }]);
+    });
+
+    it("still rejects Restrict", async () => {
+      const env = await seed("restrict");
+      const before = await getAllRows(env.db, "parent");
+
+      await expect(env.orm["parent"]!.where({ id: "p1" }).updateFirst({ code: "B", alt: "W" })).rejects.toThrow(
+        "Cannot update Parent 'p1': changing field(s) code is blocked, because child records on relation 'zchildren' still reference the old values."
+      );
+      expect(await getAllRows(env.db, "parent")).toEqual(before);
+    });
   });
 
   it("checks a cascaded child's other foreign key on the same field", async () => {
@@ -1721,7 +1815,7 @@ describe("onUpdate order", () => {
     await env.orm["parents"]!.create({ id: "p1", a: "old", b: "old" });
     await env.orm["children"]!.create({ id: "k", x: "old" });
 
-    await expect(env.orm["parents"]!.where({ id: "p1" }).update({ a: "new" })).rejects.toThrow(
+    await expect(env.orm["parents"]!.where({ id: "p1" }).updateFirst({ a: "new" })).rejects.toThrow(
       "FK violation on relation 'pb': a referential action set Child 'k' to x='new', but no Parent with b='new' exists."
     );
     expect(await getAllRows(env.db, "parents")).toEqual([{ id: "p1", a: "old", b: "old" }]);
@@ -1761,8 +1855,8 @@ describe("onUpdate order", () => {
     await env.orm["users"]!.create({ id: "u-null", slug: null });
     await env.orm["users"]!.create({ id: "u-empty", slug: "empty" });
 
-    await env.orm["users"]!.where({ id: "u-null" }).update({ slug: "from-null" });
-    await env.orm["users"]!.where({ id: "u-empty" }).update({ slug: "empty2" });
+    await env.orm["users"]!.where({ id: "u-null" }).updateFirst({ slug: "from-null" });
+    await env.orm["users"]!.where({ id: "u-empty" }).updateFirst({ slug: "empty2" });
 
     expect(await getAllRows(env.db, "users")).toEqual([
       { id: "u-empty", slug: "empty2" },

@@ -11,7 +11,7 @@ IndexedDB has no foreign-key constraints, so the client enforces them itself:
 - **Every write that sets a foreign key checks that the parent exists.**
 - **Every delete and update runs the relation's referential action** (`cascade`, `setNull`, `setDefault`, `restrict` or `noAction`), in the same transaction.
 
-The actions are stored in the IndexedDB target's own storage metadata, not in the framework's shared relation type. Both actions default to `restrict`, and `noAction` behaves like `restrict`. Postgres's default for the same Prisma 8 schema is `NO ACTION`, which rejects the same changes, so a synced app's client and server allow the same changes.
+The actions are stored in the IndexedDB target's own storage metadata, not in the framework's shared relation type. Both actions default to `noAction`, as Postgres's `NO ACTION` does for the same Prisma 8 schema, so a synced app's client and server allow the same changes.
 
 ## Context
 
@@ -33,8 +33,8 @@ export type IdbReferentialAction = "cascade" | "setNull" | "setDefault" | "restr
 
 export type IdbForeignKeyStorage = {
   readonly relation: string; // the model's "N:1" relation
-  readonly onDelete?: IdbReferentialAction; // default: "restrict"
-  readonly onUpdate?: IdbReferentialAction; // default: "restrict"
+  readonly onDelete?: IdbReferentialAction; // default: "noAction"
+  readonly onUpdate?: IdbReferentialAction; // default: "noAction"
 };
 
 export type IdbModelStorage = {
@@ -65,15 +65,15 @@ Writes that don't touch any foreign key take the ordinary write path, with no ex
 
 When a record is deleted, the client finds every relation whose children point at it and applies that relation's `onDelete`:
 
-| Action               | What happens to the children                                              |
-| -------------------- | ------------------------------------------------------------------------- |
-| `cascade`            | They are deleted too.                                                     |
-| `setNull`            | Their foreign-key fields are set to `null`.                               |
-| `setDefault`         | Their foreign-key fields are set to the field's declared `@default(...)`. |
-| `restrict` (default) | The delete fails if any children exist.                                   |
-| `noAction`           | Same as `restrict`.                                                       |
+| Action               | What happens to the children                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| `cascade`            | They are deleted too.                                                                           |
+| `setNull`            | Their foreign-key fields are set to `null`.                                                     |
+| `setDefault`         | Their foreign-key fields are set to the field's declared `@default(...)`.                       |
+| `noAction` (default) | The delete fails if any children exist, unless another row now holds the values they reference. |
+| `restrict`           | The delete fails if any children exist.                                                         |
 
-The same happens on `updateFirst()`, including a nested update, using `onUpdate`, when the update changes a value that children refer to. The client compares the old and new values, so including an unchanged field in the patch doesn't trigger anything. The default `onUpdate` is `restrict`. Declare `onUpdate: Cascade` to copy the new value to the children instead.
+The same happens on `updateFirst()`, including a nested update, using `onUpdate`, when the update changes a value that children refer to. The client compares the old and new values, so including an unchanged field in the patch doesn't trigger anything. The default `onUpdate` is `noAction`. Declare `onUpdate: Cascade` to copy the new value to the children instead.
 
 ### 4. Run actions in Postgres's order
 
@@ -84,7 +84,8 @@ Whether a write succeeds can depend on the order of its actions. A `restrict` ch
 - **Rows a cascade reaches are queued at the end.** Postgres writes them at once but runs their own actions after the events already queued.
 - **Checks skip deleted rows.** A child that the statement deletes doesn't block the delete, and a row a cascade reaches twice is visited once, so cycles end.
 - **Child foreign keys are checked when the check reaches the front of the queue.** A `setNull` or `setDefault` write, and an update's `cascade`, queues a check of the child's changed foreign keys, like the child's own foreign-key trigger in Postgres. The check reads the child's latest values and skips a child the statement has deleted by then.
-- **A `setDefault` default equal to the old referenced value fails at once** with the `restrict` error. Postgres rechecks `NO ACTION` right after a `SET DEFAULT`, and the child still references the old value.
+- **A `setDefault` default equal to the old referenced value fails at once** with the `restrict` error, unless another row now holds that value. Postgres runs its `NO ACTION` check right after a `SET DEFAULT`, and the child still references the old value.
+- **`noAction` passes when another row now holds the referenced values**, like Postgres's `NO ACTION` check and the check after `SET DEFAULT`. An earlier action of the same statement can give another row the values a row gave up, for example a `setDefault` that moves a row onto the key an update freed. `restrict` doesn't look for such a row. On delete, the case can't arise yet: the row that would take the key needs the deleted row's unique index entry, and the client refuses to free an entry that a pending check still references.
 
 The client knows a table's name only from its store: a store with the derived name `lowerFirst(model)` belongs to the table named after the model, and any other store name is taken as the `@@map` name. The order can differ from Postgres in these cases:
 
@@ -102,10 +103,10 @@ A deleted row that stays in its store also keeps its unique index entries, and I
 
 ### Why the defaults match Postgres, not Prisma 7
 
-Prisma 7 defaulted `onUpdate` to `cascade`, and `onDelete` to `setNull` for optional relations. Prisma 8 emits no `ON DELETE` or `ON UPDATE` clause for an action you don't declare, so Postgres uses `NO ACTION`, which rejects the change. Postgres checks `NO ACTION` in the same order as `RESTRICT`. It differs in two ways that can't arise here:
+Prisma 7 defaulted `onUpdate` to `cascade`, and `onDelete` to `setNull` for optional relations. Prisma 8 emits no `ON DELETE` or `ON UPDATE` clause for an action you don't declare, so Postgres uses `NO ACTION`, which rejects the change. Postgres checks `NO ACTION` in the same order as `RESTRICT`. It differs in two ways:
 
-- **It can be deferred to the end of the transaction.** Prisma 8 doesn't create deferrable constraints.
-- **It passes when another row now holds the referenced values.** One update writes the same value, or a newly generated one, to every row it changes, and referenced fields are unique.
+- **It passes when another row now holds the referenced values.** The client checks for such a row too, as section 4 describes.
+- **It can be deferred to the end of the transaction.** This can't arise here, because Prisma 8 doesn't create deferrable constraints.
 
 A syncing app builds its client and server contracts from one schema ([ADR 012](ADR%20012%20-%20Client%20Contract%20Subsetting.md)). If the client cascaded where the server refused, a local change would succeed, then fail on push, and the two sides would disagree for good. Refusing on the client makes the problem visible when the user makes the change.
 
@@ -119,7 +120,7 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 
 ## Consequences
 
-- **Deletes and key changes are safe by default.** With the default `restrict`, a change that would leave dangling children throws. You opt in to `cascade`, `setNull` or `setDefault`.
+- **Deletes and key changes are safe by default.** With the default `noAction`, a change that would leave dangling children throws. You opt in to `cascade`, `setNull` or `setDefault`.
 - **There is no way to turn enforcement off** for a relation. Postgres has none either. An earlier version treated `noAction` as "don't enforce", which let the client delete rows the server would refuse to.
 - **`deleteAll()`, `deleteAndCount()`, `updateAll()` and `updateAndCount()`** run as one statement: they write every row, then run the actions, inside the same transaction.
 - **Foreign-key checks cost one read per relation per write**, and only when the write sets a foreign key. For a primary-key reference, that read fetches only the key.

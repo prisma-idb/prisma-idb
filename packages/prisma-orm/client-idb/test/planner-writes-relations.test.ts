@@ -169,7 +169,7 @@ for (const action of ["cascade", "setNull", "setDefault", "restrict"] as const) 
     await withDatabase(action, async (orm, db) => {
       const update = orm["parents"]!.where({ code: "a" }).updateFirst({ code: "z" });
       if (action === "restrict") {
-        await expect(update).rejects.toThrow("would orphan child records");
+        await expect(update).rejects.toThrow("is blocked, because child records");
         expect(await contents(db, "parents")).toEqual(parents);
         expect(await contents(db, "children")).toEqual(children);
         return;

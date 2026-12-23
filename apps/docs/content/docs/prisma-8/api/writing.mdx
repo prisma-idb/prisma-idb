@@ -211,13 +211,13 @@ This applies to `create`, `createAll`, `updateFirst`, `updateAll`, both branches
 
 When you delete a row, or update a field that other rows refer to, each relation's `onDelete` or `onUpdate` action decides what happens to the rows that point at it:
 
-| Action               | Children                                                                                 |
-| -------------------- | ---------------------------------------------------------------------------------------- |
-| `Restrict` (default) | The write fails while any child exists.                                                  |
-| `NoAction`           | Same as `Restrict`.                                                                      |
-| `Cascade`            | Deleted too, or updated to the new value. Continues to their own children.               |
-| `SetNull`            | Their foreign key is set to `null`. The field must be optional.                          |
-| `SetDefault`         | Their foreign key is set to its `@default` value, which must point at a row that exists. |
+| Action               | Children                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `NoAction` (default) | The write fails while any child exists, unless another row now holds the values the children reference. |
+| `Restrict`           | The write fails while any child exists.                                                                 |
+| `Cascade`            | Deleted too, or updated to the new value. Continues to their own children.                              |
+| `SetNull`            | Their foreign key is set to `null`. The field must be optional.                                         |
+| `SetDefault`         | Their foreign key is set to its `@default` value, which must point at a row that exists.                |
 
 Declare the actions on the relation that holds the foreign key, as in Prisma:
 
@@ -235,7 +235,7 @@ Without them, deleting a user who still has todos fails:
 Cannot delete User 'user_1': child records exist on relation 'todos'. Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in Todo.
 ```
 
-Both actions default to `Restrict`, matching Postgres, where an undeclared action is `NO ACTION`. So a synced app's client and server refuse the same changes. An update only triggers `onUpdate` when a referenced value actually changes.
+Both actions default to `NoAction`, as in Postgres, so a synced app's client and server refuse the same changes. `NoAction` passes when an earlier action of the same write gave another row the values the children reference, for example a `SetDefault` that moves another row onto a key the update gave up. An update only triggers `onUpdate` when a referenced value actually changes.
 
 #### Order of actions
 
@@ -250,7 +250,7 @@ The order decides some writes. For example, if `Comment` has two relations to `U
 
 Some rows reference rows that the same write deletes. Those rows don't block the delete:
 
-- **`deleteAll()` can delete a whole tree.** A self-relation with the default `Restrict` doesn't stop it when the filter matches every row in the tree.
+- **`deleteAll()` can delete a whole tree.** A self-relation with the default `NoAction` doesn't stop it when the filter matches every row in the tree.
 - **Cycles end.** Two rows that cascade to each other are both deleted once.
 
 Deleted rows are removed from their stores children first, so the outbox holds a child's delete before its parent's. An update writes the changed row before the child rows its `Cascade` changes. The sync server applies each outbox event on its own, so it can't replay these writes:

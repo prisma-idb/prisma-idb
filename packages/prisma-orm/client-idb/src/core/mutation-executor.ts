@@ -1126,10 +1126,9 @@ type UpdateEvent = ({ readonly kind: "updated"; readonly modelName: string } & U
  * - Actions run for one row at a time, in the order of
  *   {@link getChildEnforcementEdges}.
  * - `restrict` and `noAction` reject the update when a child still references
- *   the row's old values. Postgres lets `noAction` pass when another row now
- *   holds those values. That can't happen here: one update writes the same
- *   value, or a newly generated one, to every row it changes, and referenced
- *   fields are unique.
+ *   the row's old values. `noAction` passes when another row now holds those
+ *   values, as Postgres's `NO ACTION` check does: an earlier action of the
+ *   same statement can give another row the values this row gave up.
  * - `cascade` writes the new values to the children and queues their own
  *   actions, in case the children's changed fields are referenced in turn.
  * - `setNull` and `setDefault` write the children and stop there.
@@ -1173,14 +1172,15 @@ export async function applyOnUpdateActions(
       const restricted = (): Error =>
         new Error(
           `Cannot update ${model} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
-            `would orphan child records on relation '${edge.relationName}'. ` +
+            `is blocked, because child records on relation '${edge.relationName}' still reference the old values. ` +
             `Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the foreign-key relation in ${edge.relatedModelName}.`
         );
       switch (edge.onUpdate) {
         case "noAction":
         case "restrict": {
-          if (await childExists(scope, contract, meta, edge, oldRow)) throw restricted();
-          break;
+          if (!(await childExists(scope, contract, meta, edge, oldRow))) break;
+          if (edge.onUpdate === "noAction" && (await referencedValuesHeld(scope, contract, model, edge, oldRow))) break;
+          throw restricted();
         }
         case "cascade": {
           const childPatch: Record<string, unknown> = {};
@@ -1220,9 +1220,14 @@ export async function applyOnUpdateActions(
           for (const check of await patchRows(scope, contract, edge.relatedModelName, children, childPatch, writes)) {
             queue.push(check);
           }
-          // A default equal to the row's old values leaves the children referencing values
-          // no row holds any more. Postgres checks for that right after the action.
-          if (await childExists(scope, contract, meta, edge, oldRow)) throw restricted();
+          // A default equal to the row's old values leaves the children referencing them.
+          // Postgres runs its NO ACTION check right after the action.
+          if (
+            (await childExists(scope, contract, meta, edge, oldRow)) &&
+            !(await referencedValuesHeld(scope, contract, model, edge, oldRow))
+          ) {
+            throw restricted();
+          }
           break;
         }
       }
@@ -1545,8 +1550,8 @@ async function executeScalarUpdates(
 
 /**
  * Returns true if the model has at least one child reference to enforce on
- * delete. Every such reference has an `onDelete` action: `noAction`, the
- * default, rejects the delete like `restrict` does.
+ * delete. Every such reference has an `onDelete` action, `noAction` by
+ * default.
  */
 export function hasEnforceableChildRelations(contract: IdbContract, modelName: string): boolean {
   return getChildEnforcementEdges(contract, modelName).length > 0;
@@ -1661,7 +1666,10 @@ async function runDeleteActions(
       switch (edge.onDelete) {
         case "noAction":
         case "restrict": {
-          if (await liveChildExists(scope, contract, edge, row, deleted)) {
+          if (
+            (await liveChildExists(scope, contract, edge, row, deleted)) &&
+            !(edge.onDelete === "noAction" && (await referencedValuesHeld(scope, contract, model, edge, row, deleted)))
+          ) {
             throw deleteRestricted(contract, model, row, edge);
           }
           // The children left are being deleted. Link them so they leave their stores first.
@@ -1691,8 +1699,11 @@ async function runDeleteActions(
             queue.push(check);
           }
           // A default equal to the deleted row's values leaves the children referencing it. Postgres
-          // checks for that right after the action, before any later action can delete them.
-          if (await liveChildExists(scope, contract, edge, row, deleted)) {
+          // runs its NO ACTION check right after the action, before any later action can delete them.
+          if (
+            (await liveChildExists(scope, contract, edge, row, deleted)) &&
+            !(await referencedValuesHeld(scope, contract, model, edge, row, deleted))
+          ) {
             throw deleteRestricted(contract, model, row, edge);
           }
           break;
@@ -1807,6 +1818,27 @@ function deleteRestricted(
     `Cannot delete ${modelName} '${rowKey}': child records exist on relation '${edge.relationName}'. ` +
       `Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in ${edge.relatedModelName}.`
   );
+}
+
+/**
+ * `true` if a live row of `modelName` now holds the values `row` held in the
+ * fields `edge` references. Postgres's NO ACTION check passes in that case,
+ * since the children still reference an existing row: an earlier action of
+ * the same statement can give another row the values `row` gave up.
+ * RESTRICT skips this check.
+ */
+async function referencedValuesHeld(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  modelName: string,
+  edge: ChildEnforcementEdge,
+  row: Record<string, unknown>,
+  deleted?: DeletedRows
+): Promise<boolean> {
+  const values = referencedValues(edge, row);
+  if (!values) return false;
+  const filter = deleted?.filterFor(contract, modelName);
+  return rowExists(scope, contract, makePlanMeta(contract), modelName, edge.localFields, values, filter);
 }
 
 /**
