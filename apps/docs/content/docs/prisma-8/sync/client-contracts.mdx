@@ -49,6 +49,8 @@ The sync server strips the IndexedDB exclusion attributes and passes the ignore 
 - **Relations to ignored models.** A synced model can still hold a foreign key to an ignored model. The server checks every parent a create or update references, so the ignored parent's row must already exist on the server.
 - **Pulled changes.** The server marks a change to an ignored model with `validationError: "UNKNOWN_MODEL"` instead of a record, and `applyPull` skips it. A browser still running a contract where the model wasn't ignored keeps its rows.
 - **Queued events.** Only new writes skip the outbox. Events queued before a model became `@@ignore` are still pushed, and the server rejects them as unknown. The browser keeps its local row.
+- **Rows already synced.** Adding `@@ignore` to a model that already syncs leaves its rows on each device. Pulls then skip every change to those rows, including deletes and lost access. To remove the data from devices, use `@@idb.exclude` instead, which plans a migration that [drops the store](/docs/prisma-8/migrations#destructive-changes).
+- **Removing `@@ignore`.** The model syncs again from the device's current cursor. Changes skipped while the model was ignored aren't pulled again, so a row stays out of date until its next change on the server.
 - **Creates.** Make ignored scalars optional or give them defaults so the server can insert rows the browser creates.
 - **Server-only data.** Use `@idb.exclude` or `@@idb.exclude` to keep data on the server. A server-only model can use an `@ignore` field in a key, an index or a relation, because the SQL contract keeps the field.
 
