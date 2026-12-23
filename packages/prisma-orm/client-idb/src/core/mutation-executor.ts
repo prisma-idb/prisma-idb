@@ -1019,8 +1019,12 @@ async function runRowCheck(
     }
     const values = def.localFields.map((field) => row[field]);
     if (values.some((value) => value === null || value === undefined)) continue;
+    if (writes.hasFoundParent(def.relatedModelName, def.targetFields, values)) continue;
     const filter = deleted?.filterFor(contract, def.relatedModelName);
-    if (await rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values, filter)) continue;
+    if (await rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values, filter)) {
+      writes.foundParent(def.relatedModelName, def.targetFields, values);
+      continue;
+    }
     throw new Error(
       `FK violation on relation '${def.relationName}': a referential action set ${check.modelName} ` +
         `'${keyToken(check.key)}' to ${describeTuple(def.localFields, values)}, but no ${def.relatedModelName} with ` +
@@ -1691,6 +1695,7 @@ async function runDeleteActions(
           const childKeyPath = getKeyPath(contract, edge.relatedModelName);
           for (const child of await liveChildren(scope, contract, edge, row, index, deleted)) {
             const added = deleted.add(edge.relatedStoreName, extractKeyFromRow(child, childKeyPath));
+            writes.forgetParents();
             deleted.link(index, added.index);
             queue.push({ kind: "deleted", modelName: edge.relatedModelName, row: child, index: added.index });
           }
