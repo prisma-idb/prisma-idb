@@ -123,11 +123,10 @@ Keeping `./server` out of the browser bundle is the app's bundler configuration'
 
 ## Ignore attributes in shared schemas
 
-In both IndexedDB projections, ignored scalars leave the contract. Ignored models and relations stay in the contract and the client hides them. [ADR 030](ADR%20030%20-%20Ignored%20Models%20and%20Relations%20Stay%20in%20the%20Contract.md)
+IndexedDB omits `@ignore` fields and `@@ignore` models from every projection. Use `@idb.exclude` and `@@idb.exclude` for data that belongs only on the server.
 
 - **SQL contract.** The sync server passes ignore attributes through unchanged. Prisma 8 SQL rc.24 keeps ignored scalars, ignored models and ignored owning relations. It refuses `@ignore` on a list backrelation.
-- **Synced creates.** An ignored scalar on a synced model needs to be optional or have a default so the server can insert rows the browser creates.
-- **Server-only data.** Use `@idb.exclude` and `@@idb.exclude` to keep data off the browser. The client projection doesn't check what uses an `@ignore` field in an excluded model, because the SQL contract accepts it.
+- **Synced creates.** The browser omits ignored fields. An ignored scalar on a synced model needs to be optional or have a default so the SQL insert succeeds.
 
 ## Related
 
