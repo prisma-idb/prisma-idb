@@ -1961,7 +1961,7 @@ describe("children written by setNull and setDefault", () => {
     await env.orm["orgs"]!.create({ id: "o2", code: "fallback" });
     env.executor.writes.length = 0;
 
-    await env.orm["orgs"]!.where({ id: "o1" }).update({ code: "acme2" });
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ code: "acme2" });
 
     expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: "fallback", slug: "core" }]);
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: "fallback", teamSlug: "core" }]);
@@ -1981,7 +1981,7 @@ describe("children written by setNull and setDefault", () => {
   it("runs the child's own onUpdate cascade after a setNull on update", async () => {
     const env = await seed(teamContract({ teamOnUpdate: "setNull", memberOnUpdate: "cascade" }));
 
-    await env.orm["orgs"]!.where({ id: "o1" }).update({ code: "acme2" });
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ code: "acme2" });
 
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: null, teamSlug: "core" }]);
     expect(env.executor.writes).toEqual(["orgs:update:o1", "teams:update:t1", "members:update:m1"]);
@@ -2178,7 +2178,7 @@ describe("a chain of setNull actions", () => {
     await env.orm["members"]!.create({ id: "m1", teamOrg: "acme", teamSlug: "core", name: "ann" });
     await env.orm["badges"]!.create({ id: "b1", memberOrg: "acme", memberSlug: "core", memberName: "ann" });
 
-    await env.orm["orgs"]!.where({ id: "o1" }).update({ code: "acme2" });
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ code: "acme2" });
 
     expect(await getAllRows(env.db, "badges")).toEqual([
       { id: "b1", memberOrg: null, memberSlug: null, memberName: "ann" },
