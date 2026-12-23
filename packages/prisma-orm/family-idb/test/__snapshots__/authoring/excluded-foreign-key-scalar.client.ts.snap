@@ -1,5 +1,5 @@
 {
   "contract": null,
-  "error": "IDB_CANNOT_EXCLUDE_RELATION_FIELD: Relation \"Post.author\" uses a local field that cannot be excluded independently. Remove the exclusion or exclude the whole model.\nIDB_UNRESOLVED_BACKRELATION: Backrelation field \"User.posts\" (list of Post) has no matching @relation in \"Post\" pointing to \"User\". Add @relation(fields: [...], references: [...]) to the FK field in \"Post\".",
+  "error": "IDB_CANNOT_EXCLUDE_RELATION_FIELD: Relation \"Post.author\" uses a local field that cannot be excluded independently. Remove the exclusion or exclude the whole model.\nIDB_UNRESOLVED_BACKRELATION: Backrelation field \"User.posts\" (list of Post) has no matching foreign key in \"Post\" pointing to \"User\". Add @relation(fields: [...], references: [...]) to the FK field in \"Post\", or a relation with cardinality \"N:1\" in TypeScript.",
   "hashes": null
 }

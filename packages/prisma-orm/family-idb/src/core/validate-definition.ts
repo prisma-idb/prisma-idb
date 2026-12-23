@@ -523,6 +523,31 @@ function excludedInverse(model: IdbModelNode, relation: IdbRelationNode, definit
   );
 }
 
+/**
+ * A `"1:1"` relation is the referenced side of a one-to-one. The foreign key it pairs with
+ * must be a `"N:1"` relation on the other model that points back over the same fields.
+ * Without it nothing holds or checks the foreign key, so the relation is refused.
+ */
+function unpairedOneToOne(model: IdbModelNode, relation: IdbRelationNode, definition: IdbContractDefinition): boolean {
+  if (relation.cardinality !== "1:1" || relation.unresolvedBackrelation) return false;
+  const target = definition.models.find((node) => node.modelName === relation.to);
+  // A malformed join, or one naming an undeclared field, is reported by the relation checks.
+  if (
+    !target ||
+    relation.localFields.length === 0 ||
+    relation.localFields.length !== relation.targetFields.length ||
+    relation.targetFields.some((name) => !target.fields.some((field) => field.name === name))
+  ) {
+    return false;
+  }
+  return !target.relations.some(
+    (inverse) =>
+      inverse.cardinality === "N:1" &&
+      inverse.to === model.modelName &&
+      sameFieldPairs(inverse.localFields, inverse.targetFields, relation.targetFields, relation.localFields)
+  );
+}
+
 /** Whether two tuples contain the same distinct fields, regardless of their order. */
 function sameFieldSet(a: readonly string[], b: readonly string[]): boolean {
   const fields = new Set(a);
@@ -588,8 +613,9 @@ function isUniqueFieldSet(model: IdbModelNode, fields: readonly string[]): boole
 }
 
 /**
- * Report a non-unique reference once, on the foreign-key side. A `1:N` or `1:1` relation
- * reports it only when no `N:1` inverse references the same fields.
+ * Report a non-unique reference once, on the foreign-key side. A `1:N` relation reports it
+ * only when no `N:1` inverse references the same fields. A `1:1` has that inverse, unless its
+ * join names a field the other model doesn't declare.
  */
 function reportsReference(model: IdbModelNode, relation: IdbRelationNode, target: IdbModelNode): boolean {
   if (relation.cardinality === "N:1") return true;
@@ -616,10 +642,10 @@ export function validateRelationActionPlacement(
   const relationAt = ["models", modelName, "fields", relation.name];
   for (const kind of ["onDelete", "onUpdate"] as const) {
     if (relation[kind] === undefined || relation.cardinality === "N:1") continue;
-    // Either side of a one-to-one relation can hold the foreign key, so name the rule rather than a side.
+    // A one-to-one's "N:1" can be on either model, so name it by role rather than by direction.
     const fix =
       relation.cardinality === "1:1"
-        ? `Declare the side that holds the foreign key with cardinality "N:1" and put "${kind}" there; this relation can be that side.`
+        ? `Declare "${kind}" on the "N:1" relation that holds this one-to-one's foreign key instead.`
         : `Declare "${kind}" on the "N:1" relation from "${relation.to}" to "${modelName}" instead, and add that relation if it is missing.`;
     report(
       "IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY",
@@ -628,10 +654,6 @@ export function validateRelationActionPlacement(
     );
   }
 }
-
-/** Advice for a `"1:1"` relation written on the side that holds the foreign key. */
-const ownForeignKeyHint =
-  'make this relation the side that holds it: cardinality "N:1" in TypeScript, or @relation(fields: [...], references: [...]) in PSL.';
 
 /** The `nullable` flag of each of `model`'s `fields`, `undefined` for a field it doesn't declare. */
 function fieldNullability(model: IdbModelNode | undefined, fields: readonly string[]): Array<boolean | undefined> {
@@ -687,7 +709,7 @@ function validateToOneRelation(
   if (relation.nullable === false) {
     report(
       "IDB_INVALID_RELATION",
-      `${label} is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a "${relation.to}" row exists. Make the relation optional. If "${model.modelName}" holds the foreign key, ${ownForeignKeyHint}`,
+      `${label} is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a "${relation.to}" row exists. Make the relation optional.`,
       at
     );
   }
@@ -726,7 +748,13 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
     const relationAt = [...at, "fields", relation.name];
     // Run before projection-related skips so client builds reject invalid action placement too.
     validateRelationActionPlacement(model.modelName, relation, report);
-    if (relation.unresolvedBackrelation || excludedInverse(model, relation, definition)) continue;
+    if (
+      relation.unresolvedBackrelation ||
+      excludedInverse(model, relation, definition) ||
+      unpairedOneToOne(model, relation, definition)
+    ) {
+      continue;
+    }
     if (relation.localFields.some((name) => model.exclusions?.fields.includes(name))) {
       report(
         "IDB_CANNOT_EXCLUDE_RELATION_FIELD",
@@ -766,13 +794,9 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
         !isUniqueFieldSet(reference.model, reference.fields) &&
         reportsReference(model, relation, target)
       ) {
-        // A "1:1" is the referenced side, so its own fields are the ones checked. When they
-        // are the foreign key, the author most likely meant the side that holds it.
-        const ownsForeignKey =
-          relation.cardinality === "1:1" ? ` If "${model.modelName}" holds the foreign key, ${ownForeignKeyHint}` : "";
         report(
           "IDB_NON_UNIQUE_RELATION_REFERENCE",
-          `Relation "${model.modelName}.${relation.name}" references fields (${reference.fields.join(", ")}) of "${reference.model.modelName}" that are not unique. Reference the primary key of "${reference.model.modelName}", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL, or unique: true on a TypeScript index).${ownsForeignKey}`,
+          `Relation "${model.modelName}.${relation.name}" references fields (${reference.fields.join(", ")}) of "${reference.model.modelName}" that are not unique. Reference the primary key of "${reference.model.modelName}", or add a unique index on exactly those fields (@unique or @@unique([...]) in PSL, or unique: true on a TypeScript index).`,
           relationAt
         );
       }
@@ -784,10 +808,16 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
 /** Preserve actionable backrelation errors when projection invalidates their owning relation. */
 function validateBackrelations(model: IdbModelNode, definition: IdbContractDefinition, report: Report): void {
   for (const relation of model.relations) {
-    if (!relation.unresolvedBackrelation && !excludedInverse(model, relation, definition)) continue;
+    const unpaired = unpairedOneToOne(model, relation, definition);
+    if (!relation.unresolvedBackrelation && !excludedInverse(model, relation, definition) && !unpaired) continue;
+    // Either model of a one-to-one can hold the foreign key; a list's foreign key is on the related model.
+    const fix =
+      relation.cardinality === "1:1"
+        ? `Declare the foreign key on one side, with cardinality "N:1" in TypeScript or @relation(fields: [...], references: [...]) in PSL: on "${relation.to}", pointing to "${model.modelName}", or on "${model.modelName}" in place of this field.`
+        : `Add @relation(fields: [...], references: [...]) to the FK field in "${relation.to}", or a relation with cardinality "N:1" in TypeScript.`;
     report(
       "IDB_UNRESOLVED_BACKRELATION",
-      `Backrelation field "${model.modelName}.${relation.name}" (${relation.cardinality === "1:N" ? "list of " : ""}${relation.to}) has no matching @relation in "${relation.to}" pointing to "${model.modelName}". Add @relation(fields: [...], references: [...]) to the FK field in "${relation.to}".`,
+      `Backrelation field "${model.modelName}.${relation.name}" (${relation.cardinality === "1:N" ? "list of " : ""}${relation.to}) has no matching foreign key in "${relation.to}" pointing to "${model.modelName}". ${fix}`,
       ["models", model.modelName, "fields", relation.name]
     );
   }

@@ -983,7 +983,7 @@ describe("interpretPslDocumentToIdbContract", () => {
       `);
       expect(result.ok).toBe(false);
       if (result.ok) return;
-      expect(result.failure.diagnostics[0]!.code).toBe("IDB_MISSING_RELATION_ATTRIBUTE");
+      expect(result.failure.diagnostics[0]!.code).toBe("IDB_UNRESOLVED_BACKRELATION");
     });
 
     it.each(['@relation("ProfileUser")', '@relation(name: "ProfileUser")'])(
@@ -1562,7 +1562,7 @@ describe("interpretPslDocumentToIdbContract", () => {
 
     it.each([
       ['profile Profile? @relation("A", bogus: 1)', 'user User? @relation("Other")', "IDB_UNRESOLVED_BACKRELATION"],
-      ["profile Profile? @relation(bogus: 1)", "user User", "IDB_MISSING_RELATION_ATTRIBUTE"],
+      ["profile Profile? @relation(bogus: 1)", "user User", "IDB_UNRESOLVED_BACKRELATION"],
     ])(
       "keeps the other side's error when a backrelation's @relation fails to bind: %s",
       (backrelation, other, otherCode) => {

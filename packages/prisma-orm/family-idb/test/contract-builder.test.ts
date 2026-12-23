@@ -456,11 +456,11 @@ describe("defineContract — to-one relation nullability", () => {
 
     it("a required 1:1", () => {
       expect(() => define({}, { nullable: false })).toThrow(
-        /IDB_INVALID_RELATION: Relation "User.profile" is required, but it is the side of a one-to-one without the foreign key.*If "User" holds the foreign key, make this relation the side that holds it: cardinality "N:1" in TypeScript/
+        /IDB_INVALID_RELATION: Relation "User.profile" is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a "Profile" row exists\. Make the relation optional\.$/
       );
     });
 
-    it("points a 1:1 written on the foreign-key side to the N:1 form", () => {
+    it("refuses a 1:1 that no N:1 on the other model pairs with, such as one written on the foreign-key side", () => {
       expect(() =>
         defineContract({
           family: idbFamilyPack,
@@ -476,7 +476,75 @@ describe("defineContract — to-one relation nullability", () => {
           },
         })
       ).toThrow(
-        /IDB_NON_UNIQUE_RELATION_REFERENCE: Relation "Profile.user" references fields \(userId\) of "Profile" that are not unique\..* If "Profile" holds the foreign key, make this relation the side that holds it: cardinality "N:1" in TypeScript/
+        'IDB_UNRESOLVED_BACKRELATION: Backrelation field "Profile.user" (User) has no matching foreign key in "User" pointing to "Profile". ' +
+          'Declare the foreign key on one side, with cardinality "N:1" in TypeScript or @relation(fields: [...], references: [...]) in PSL: ' +
+          'on "User", pointing to "Profile", or on "Profile" in place of this field.'
+      );
+    });
+
+    it("refuses a 1:1 whose only N:1 on the other model joins a different field", () => {
+      expect(() =>
+        defineContract({
+          family: idbFamilyPack,
+          target: idbTargetPack,
+          models: {
+            User: {
+              store: "users",
+              key: "id",
+              fields: { id: "String" },
+              relations: { profile: { to: "Profile", cardinality: "1:1", on: { local: ["id"], target: ["userId"] } } },
+            },
+            Profile: {
+              store: "profiles",
+              key: "id",
+              fields: { id: "String", userId: "String", editorId: "String" },
+              indexes: {
+                byUser: { keyPath: "userId", unique: true },
+                byEditor: { keyPath: "editorId", unique: true },
+              },
+              relations: { editor: { to: "User", cardinality: "N:1", on: { local: ["editorId"], target: ["id"] } } },
+            },
+          },
+        })
+      ).toThrow(
+        /IDB_UNRESOLVED_BACKRELATION: Backrelation field "User.profile" \(Profile\) has no matching foreign key/
+      );
+    });
+
+    it("refuses two 1:1 relations that point at each other without an N:1", () => {
+      const run = () =>
+        defineContract({
+          family: idbFamilyPack,
+          target: idbTargetPack,
+          models: {
+            User: {
+              store: "users",
+              key: "id",
+              fields: { id: "String" },
+              relations: { profile: { to: "Profile", cardinality: "1:1", on: { local: ["id"], target: ["userId"] } } },
+            },
+            Profile: {
+              store: "profiles",
+              key: "id",
+              fields: { id: "String", userId: "String" },
+              indexes: { byUser: { keyPath: "userId", unique: true } },
+              relations: { user: { to: "User", cardinality: "1:1", on: { local: ["userId"], target: ["id"] } } },
+            },
+          },
+        });
+      expect(run).toThrow(
+        expect.objectContaining({
+          diagnostics: [
+            expect.objectContaining({
+              code: "IDB_UNRESOLVED_BACKRELATION",
+              at: ["models", "User", "fields", "profile"],
+            }),
+            expect.objectContaining({
+              code: "IDB_UNRESOLVED_BACKRELATION",
+              at: ["models", "Profile", "fields", "user"],
+            }),
+          ],
+        })
       );
     });
 
@@ -1184,11 +1252,20 @@ describe("defineContract — referential actions belong to the foreign-key side"
         "Profile.user",
         { User: user({}), Profile: profile({ user: { ...oneToOne("id", "id"), to: "User" } }) },
       ],
-    ] as const)("refuses an action on %s and says to declare the foreign-key side as N:1", (_, name, models) => {
+    ] as const)("refuses an action on %s and points to the N:1 that holds the foreign key", (_, name, models) => {
       expect(build(models)).toThrow(
         new RegExp(
-          `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "${name}".*Declare the side that holds the foreign key with cardinality "N:1"`
+          `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "${name}".*Declare "onDelete" on the "N:1" relation that holds this one-to-one's foreign key instead\\.`
         )
+      );
+    });
+
+    it("refuses an action on a paired 1:1 without telling it to become the N:1", () => {
+      const owner = profile({ user: { to: "User", cardinality: "N:1", on: { local: ["id"], target: ["id"] } } });
+      const parent = user({ profile: { ...oneToOne("id", "id"), to: "Profile" } });
+      expect(build({ User: parent, Profile: owner })).toThrow(
+        'IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY: Relation "User.profile" declares "onDelete", but only a "N:1" relation, which holds the foreign key, can declare referential actions. ' +
+          `Declare "onDelete" on the "N:1" relation that holds this one-to-one's foreign key instead.`
       );
     });
 
@@ -1451,9 +1528,9 @@ describe("defineContract — referenced fields must be unique", () => {
     expect(diagnostics({ Node: node })).toEqual([["models", "Node", "fields", "parent"]]);
   });
 
-  it("reports a non-unique 1:N whose only inverse is a 1:1", () => {
-    // B.a is the referenced side, so it holds no foreign key and the 1:N reports its own reference.
-    // B.a also reports that the foreign key on A, A.code, isn't unique.
+  it("reports a non-unique 1:N whose only inverse is an unpaired 1:1", () => {
+    // B.a holds no foreign key, so the 1:N reports its own reference, and B.a reports
+    // that no N:1 holds its foreign key.
     const models: Record<string, ModelDef> = {
       A: {
         store: "as",
@@ -1472,7 +1549,7 @@ describe("defineContract — referenced fields must be unique", () => {
       expect.objectContaining({
         diagnostics: [
           expect.objectContaining({ code: "IDB_NON_UNIQUE_RELATION_REFERENCE", at: ["models", "A", "fields", "bs"] }),
-          expect.objectContaining({ code: "IDB_INVALID_RELATION", at: ["models", "B", "fields", "a"] }),
+          expect.objectContaining({ code: "IDB_UNRESOLVED_BACKRELATION", at: ["models", "B", "fields", "a"] }),
         ],
       })
     );

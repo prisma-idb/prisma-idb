@@ -2369,6 +2369,7 @@ describe("restrict — shared-primary-key 1:1 (child's own PK is the FK)", () =>
         store: "profiles",
         key: "userId",
         fields: { userId: "String", bio: "String" },
+        relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
       },
     },
   });

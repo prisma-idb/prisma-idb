@@ -859,10 +859,11 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
   const cached = perContract.get(modelName);
   if (cached) return cached;
 
-  // Any parent-side relation can name a foreign key's edge. Only the ones that
-  // hold no foreign key themselves get a default edge when nothing matches.
+  // Any parent-side relation can name a foreign key's edge. A list relation that
+  // matches no foreign key still gets a default edge. A one-to-one always pairs
+  // with a foreign key, since authoring refuses one that doesn't.
   const parentSide = getRelationDefinitions(contract, modelName).filter((def) => def.cardinality !== "N:1");
-  const declared = parentSide.filter((def) => isChildEnforcementRelation(contract, modelName, def));
+  const declared = parentSide.filter((def) => def.cardinality === "1:N");
   const matched = new Set<RelationDefinition>();
   const edges: ChildEnforcementEdge[] = [];
   const childModels = Object.keys(domainModelsAtDefaultNamespace(contract.domain))
@@ -897,20 +898,6 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
 
   perContract.set(modelName, edges);
   return edges;
-}
-
-/** Identify parent-side relations that need child checks when this model changes. */
-function isChildEnforcementRelation(contract: IdbContract, modelName: string, def: RelationDefinition): boolean {
-  if (def.cardinality === "1:N") return true;
-  if (def.cardinality === "1:1") {
-    // Shared-PK 1:1: the non-owning side is the one whose *own* primary key
-    // IS the FK (localFields === the model's own keyPath, field-for-field,
-    // in order — a compound key must match the whole ordered field list, not
-    // just its first member).
-    const keyPath = getKeyPath(contract, modelName);
-    return sameFields(def.localFields, keyPathFields(keyPath));
-  }
-  return false;
 }
 
 // ── Existence lookups ─────────────────────────────────────────────────────────

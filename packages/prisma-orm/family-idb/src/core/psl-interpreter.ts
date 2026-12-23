@@ -1094,15 +1094,6 @@ export function lowerPslDocumentToIdbContractDefinition(
         });
         continue;
       }
-      if (!fk && !field.list && relationAttr === undefined) {
-        diagnostics.push({
-          code: "IDB_MISSING_RELATION_ATTRIBUTE",
-          message: `Field "${model.name}.${field.name}" has model type "${field.typeName}" but no @relation attribute, and no relation on "${field.typeName}" points back at "${model.name}". Add @relation(fields: [...], references: [...]) to the field that holds the foreign key.`,
-          sourceId,
-          span: field.span,
-        });
-        continue;
-      }
       const cardinality = field.list ? "1:N" : "1:1";
       // A singular backrelation is optional or required as written; authoring refuses a required one.
       const nullable = field.list ? {} : { nullable: field.optional };
