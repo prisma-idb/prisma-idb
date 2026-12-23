@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-25
-- **Area:** Contract, client
+- **Area:** Contract, client, sync
 
 Keep stored models and foreign keys when PSL `@@ignore` or relation `@ignore` hides them from the client. An ignored scalar leaves the contract in both projections.
 
@@ -30,13 +30,21 @@ Upstream's own PSL and TypeScript authoring for Prisma 8 can't hide a model or r
 - **Migrations.** Changing only the visibility of a stored model or relation leaves the store definition and `storageHash` unchanged, so the planner emits no migration operation, when both schemas produce valid contracts. A visible singular backrelation is still unsupported: removing the only `@ignore` from a to-one field without join fields fails contract generation with `IDB_MISSING_RELATION_ATTRIBUTE`.
 - **TypeScript.** Set `ignored: true` on a model or relation. A relation flag applies to that direction.
 
+## Sync
+
+`@@ignore` hides a model from the client API and doesn't change whether it syncs. Pulls write its rows, cascades that change them are pushed, and the server requires an ownership path for it. `@@idb.exclude` is the way to keep a model off the browser.
+
+Rows that stop syncing would go stale, and a foreign key in one could block the pulled delete of its parent. The user couldn't see or remove the blocking row.
+
 ## Restrictions
 
 - **Ignored scalars.** A relation needs its join fields, even if the relation is hidden. An ignored join field fails with `IDB_IGNORED_FIELD_REFERENCED`. The SQL compatibility source can keep an ignored relation's foreign key because it preserves the underlying column.
 - **Singular backrelations.** A visible singular backrelation (a to-one field without `fields:`) is unsupported. When that field or its owner is ignored, or either model is `@@ignore`, and it pairs with an owning relation, the contract keeps it as a hidden parent-side relation entry. Delete enforcement then finds the child rows and applies the owning relation's action. The owning relation keeps its foreign key.
-- **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key. Field type and index checks still apply to ignored models.
+- **Primary key.** An ignored model still needs `@id` or `@@id` (`IDB_MISSING_ID`) so IndexedDB can give its store a key path. The SQL compatibility source accepts an ignored model without a primary key; a shared schema marks such a model `@@idb.exclude`. Field type and index checks still apply to ignored models.
 
 ## Alternatives considered
 
+- **Keep ignored rows local.** The outbox, the push and pull protocol and the ownership checks would each need a rule for ignored models, and rows synced before the model was ignored would block pulls.
+- **Store ignored models without a primary key.** IndexedDB could generate their keys, but such rows can't sync because the server has no key to match them by.
 - **Remove ignored models and relations from the contract.** A migration would drop the store when a model becomes ignored. Removing the relation would also skip checks and cascades, changing what a delete does.
 - **Keep a separate list of storage foreign keys.** SQL uses storage-level foreign keys. In IndexedDB, this design would give enforcement a second source to read and would need stores with no associated model.

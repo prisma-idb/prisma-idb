@@ -254,12 +254,13 @@ Use `@ignore` or `@@ignore` to hide a declaration from the client in either proj
 | `@ignore` owning relation | Its foreign key and referential actions. The client hides the owner and its matching backrelation. |
 | `@ignore` backrelation    | The owning relation remains visible and enforces its foreign key.                                  |
 
-- **Primary key.** An `@@ignore` model still needs `@id` or `@@id` (`IDB_MISSING_ID`). The SQL compatibility source accepts an ignored table without a primary key.
+- **Primary key.** An `@@ignore` model still needs `@id` or `@@id` (`IDB_MISSING_ID`). The SQL compatibility source accepts an ignored table without a primary key. If a shared schema has one, add `@@idb.exclude` to leave it out of the `"client"` projection.
 - **Field types.** IndexedDB checks the fields and indexes of an `@@ignore` model like any other model's, so a type it can't store, such as `Unsupported(...)`, fails. Mark that field `@ignore` to leave it out of the contract.
 - **Migrations.** Adding `@@ignore` to a keyed model leaves its store in place and plans no migration operation.
 - **Client access.** Generated types omit hidden relations from `include()` and nested-write callbacks. Both operations reject a hidden relation at runtime and name it in the error. Deleting a visible `User` still cascades or restricts through the hidden foreign key of a backrelation it declares.
 - **References.** A key, index or relation that uses an `@ignore` scalar fails with `IDB_IGNORED_FIELD_REFERENCED`. The diagnostic also applies to `@id` and `@unique` on the ignored scalar. The `"client"` projection doesn't check a model marked `@@idb.exclude` or a relation to one.
 - **Literal defaults.** IndexedDB checks literal defaults on ignored and excluded declarations. It rejects invalid integer literals, non-finite floats, and quoted decimal literals with `IDB_INVALID_DEFAULT_VALUE`.
+- **Sync.** Rows of an `@@ignore` model sync like any other model's. See [Client Contracts](/docs/prisma-8/sync/client-contracts#ignore-attributes-in-shared-schemas).
 - **TypeScript.** Set `ignored: true` on a model or relation. Set it on both directions of a relation when you want both hidden. To omit a scalar, leave it out of `fields`.
 
 Use `@idb.exclude` or `@@idb.exclude` for [server-only data](#server-only-fields-and-models). For a shared SQL schema, see [Client Contracts](/docs/prisma-8/sync/client-contracts).

@@ -469,20 +469,24 @@ describe("applyPull", () => {
     });
   });
 
-  it("skips and consumes logs for a model not present in the contract", async () => {
-    const { client } = await createTestSyncClient();
+  // "toString" is an inherited object property, and "users" is another model's store name.
+  it.each(["Nonexistent", "toString", "users"])(
+    "skips and consumes logs for %s, not a contract model",
+    async (model) => {
+      const { client } = await createTestSyncClient();
 
-    const result = await applyPull(client, [log({ changelogId: "c1", operation: "create", model: "Nonexistent" })]);
+      const result = await applyPull(client, [log({ changelogId: "c1", operation: "create", model })]);
 
-    expect(result).toEqual({
-      changes: [],
-      applied: 0,
-      skipped: 1,
-      validationFailed: 0,
-      halted: false,
-      lastChangelogId: "c1",
-    });
-  });
+      expect(result).toEqual({
+        changes: [],
+        applied: 0,
+        skipped: 1,
+        validationFailed: 0,
+        halted: false,
+        lastChangelogId: "c1",
+      });
+    }
+  );
 
   it("treats a create/update log with a null record as a no-op when nothing is materialized locally yet", async () => {
     const { client } = await createTestSyncClient();

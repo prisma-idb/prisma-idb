@@ -50,6 +50,7 @@
  * unauthorized record has to stop existing locally, not just stop updating.
  */
 
+import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import { getStoreName, getKeyPath, extractKeyFromRow } from "@prisma-idb/client-idb/orm";
@@ -86,19 +87,16 @@ export async function applyPull<TContract extends IdbContract>(
   let lastChangelogId: string | null = null;
   const contract = syncClient.contract;
 
-  const rawOrm = syncClient.rawClient.orm as unknown as Record<string, unknown>;
-
   for (const log of logs) {
-    // The ORM's accessors are keyed by store name (contract.roots keys), not
-    // model name — `log.model` ("User") needs converting via getStoreName()
-    // to `"users"` before it's a valid lookup key here. Comparing against
-    // `log.model` directly always missed (store name almost never equals
-    // model name), so every log was silently treated as "unknown model".
+    // Look the model up in the contract, not among the client's accessors: an
+    // `@@ignore` model has no accessor, but its rows sync like any other
+    // model's. A skipped delete would leave a row whose foreign key blocks the
+    // pulled delete of its parent.
     //
     // A model the client contract doesn't have, such as one a migration removed,
     // can never be applied, so its log is consumed like an already-applied one.
     // Leaving the cursor behind it would request the same page forever.
-    const outcome = rawOrm[getStoreName(contract, log.model)]
+    const outcome = Object.hasOwn(domainModelsAtDefaultNamespace(contract.domain), log.model)
       ? await applyLog(syncClient, contract, log)
       : "unknown-model";
 

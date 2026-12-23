@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import idbFamilyPack from "@prisma-idb/family-idb/pack";
+import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createSyncServer } from "../src/exports/server";
 import { contractWithUnexcludedIsland, cyclicContract, kanbanClientContract, kanbanContract } from "./helpers";
 
@@ -14,6 +17,29 @@ describe("createSyncServer ownership graph", () => {
       { scopeKey: "u1" }
     );
     expect(result?.check).toEqual({ kind: "unknown-model" });
+  });
+
+  it("authorizes an @@ignore model's events through its ownership path", () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: { store: "users", key: "id", fields: { id: "String" } },
+        Legacy: {
+          store: "legacy",
+          key: "id",
+          fields: { id: "String", userId: "String" },
+          relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
+          ignored: true,
+        },
+      },
+    });
+    const server = createSyncServer({ contract, clientContract: contract, rootModel: "User" });
+    const [result] = server.validatePush(
+      [{ id: "e1", model: "Legacy", operation: "delete", payload: { id: "l1" }, wireKey: "l1" }],
+      { scopeKey: "u1" }
+    );
+    expect(result?.check).toMatchObject({ kind: "scoped", paths: [["user"]] });
   });
 
   it("throws when a client model has no path back to root", () => {
