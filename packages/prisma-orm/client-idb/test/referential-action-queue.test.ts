@@ -23,9 +23,10 @@ import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { idbOrm } from "../src/exports/orm";
 import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
 
-/** Records every write a transaction scope runs, in order, as `store:kind:key`. */
+/** Records every write a transaction scope runs, in order, as `store:kind:key`, and counts the reads per store. */
 class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
   readonly writes: string[] = [];
+  readonly reads = new Map<string, number>();
   readonly #driver: IdbRuntimeDriverInstance;
   constructor(driver: IdbRuntimeDriverInstance) {
     this.#driver = driver;
@@ -40,11 +41,13 @@ class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransac
   }
   async transaction(storeNames: string[], mode?: IDBTransactionMode): Promise<IdbTransactionScope> {
     const scope = await this.#driver.transaction(storeNames, mode);
-    const writes = this.writes;
+    const { writes, reads } = this;
     return {
       execute(plan: IdbAtomicPlan) {
         if (plan.kind === "delete" || plan.kind === "update") {
           writes.push(`${plan.storeName}:${plan.kind}:${String(plan.key)}`);
+        } else {
+          reads.set(plan.storeName, (reads.get(plan.storeName) ?? 0) + 1);
         }
         return scope.execute(plan);
       },
@@ -683,6 +686,75 @@ describe("setDefault checks", () => {
     );
     expect(await getAllRows(env.db, "users")).toHaveLength(2);
     expect((await getAllRows(env.db, "posts"))[0]?.["authorId"]).toBe("u1");
+  });
+
+  it("looks up a default once for every child that takes it", async () => {
+    // A Decimal reference has no usable key range, so each lookup would scan the parent store.
+    const env = await setup(setDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    const readsToDeleteAuthorOf = async (postCount: number) => {
+      const author = `author-of-${postCount}`;
+      await env.orm["users"]!.create({ id: author });
+      for (let n = 0; n < postCount; n++) {
+        await env.orm["posts"]!.create({ id: `${author}-${n}`, authorId: author, editorId: null });
+      }
+      env.executor.reads.clear();
+      await env.orm["users"]!.delete(author);
+      return env.executor.reads.get("users");
+    };
+
+    expect(await readsToDeleteAuthorOf(5)).toBe(await readsToDeleteAuthorOf(1));
+    const posts = await getAllRows(env.db, "posts");
+    expect(posts.map((post) => post["authorId"])).toEqual(Array(6).fill("system"));
+  });
+
+  it("looks the default up again after a cascade deletes its row", async () => {
+    // Deleting "a" and "b" resets both posts to "system" and queues a check for
+    // each. Between the two checks, the cascade through "a-report" deletes "system".
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", bossId: "String?" },
+          relations: {
+            boss: { to: "User", cardinality: "N:1", on: { local: ["bossId"], target: ["id"] }, onDelete: "cascade" },
+            reports: { to: "User", cardinality: "1:N", on: { local: ["id"], target: ["bossId"] } },
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String" },
+          fieldDefaults: { authorId: "system" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "a", bossId: null });
+    await env.orm["users"]!.create({ id: "b", bossId: null });
+    await env.orm["users"]!.create({ id: "a-report", bossId: "a" });
+    await env.orm["users"]!.create({ id: "system", bossId: "a-report" });
+    await env.orm["posts"]!.create({ id: "p1", authorId: "a" });
+    await env.orm["posts"]!.create({ id: "p2", authorId: "b" });
+
+    await expect(env.orm["users"]!.where({ bossId: null }).deleteAll().toArray()).rejects.toThrow(
+      /a referential action set Post 'p2' .*, but no User with .* exists/
+    );
+    expect(await getAllRows(env.db, "users")).toHaveLength(4);
   });
 
   it("skips the check for a child that a later action deletes", async () => {

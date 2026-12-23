@@ -43,6 +43,8 @@ interface WrittenRow {
  */
 export class ActionWrites {
   readonly #byStore = new Map<string, Map<string, WrittenRow>>();
+  /** Tokens of the parent references found since the last change, so many children with one default share a lookup. */
+  readonly #foundParents = new Set<string>();
 
   /**
    * Records that an action wrote `row` and returns the check to queue for
@@ -57,6 +59,7 @@ export class ActionWrites {
     patch: Record<string, unknown>,
     satisfied?: SatisfiedForeignKey
   ): RowCheck {
+    this.forgetParents();
     let rows = this.#byStore.get(storeName);
     if (!rows) {
       rows = new Map();
@@ -76,6 +79,21 @@ export class ActionWrites {
     return { kind: "rowCheck", modelName, storeName, key, version: entry.version };
   }
 
+  /** Whether a check already found the parent row `values` reference, with no change since. */
+  hasFoundParent(parentModel: string, fields: readonly string[], values: readonly unknown[]): boolean {
+    return this.#foundParents.has(parentToken(parentModel, fields, values));
+  }
+
+  /** Remembers that the parent row `values` reference exists. */
+  foundParent(parentModel: string, fields: readonly string[], values: readonly unknown[]): void {
+    this.#foundParents.add(parentToken(parentModel, fields, values));
+  }
+
+  /** Forgets the found parents. Call it when the statement marks another row as deleted; {@link record} does it for writes. */
+  forgetParents(): void {
+    this.#foundParents.clear();
+  }
+
   /**
    * The row and its written fields when `check` is for the latest write to
    * the row, or `undefined` when a later write replaced it.
@@ -84,4 +102,8 @@ export class ActionWrites {
     const entry = this.#byStore.get(check.storeName)?.get(keyToken(check.key));
     return entry && entry.version === check.version ? entry : undefined;
   }
+}
+
+function parentToken(parentModel: string, fields: readonly string[], values: readonly unknown[]): string {
+  return keyToken([parentModel, [...fields], values as IDBValidKey[]]);
 }
