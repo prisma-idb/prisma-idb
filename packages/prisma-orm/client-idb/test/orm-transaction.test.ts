@@ -59,7 +59,7 @@ type LooseAccessor = {
   all(): PromiseLike<Row[]> & { toArray(): Promise<Row[]> };
   where(filter: Row | IdbAllRowsFilter): {
     all(): { toArray(): Promise<Row[]> };
-    take(count: number): { update(data: Row): Promise<Row | null> };
+    limit(count: number): { updateFirst(data: Row): Promise<Row | null> };
   };
   include(relation: string): { all(): { toArray(): Promise<Row[]> } };
 };
@@ -425,11 +425,11 @@ describe("db.transaction()", () => {
 
     it("rejects a zero-limit update after the transaction callback has finished", async () => {
       const leaked = await db.transaction(["users"], async (tx) => {
-        expect(await tx.users.where(all()).take(0).update({ name: "Skipped" })).toBeNull();
+        expect(await tx.users.where(all()).limit(0).updateFirst({ name: "Skipped" })).toBeNull();
         return tx;
       });
 
-      await expect(leaked.users.where(all()).take(0).update({ name: "Skipped" })).rejects.toThrow(
+      await expect(leaked.users.where(all()).limit(0).updateFirst({ name: "Skipped" })).rejects.toThrow(
         /transaction has ended/
       );
     });

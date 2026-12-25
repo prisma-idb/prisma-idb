@@ -1,8 +1,8 @@
 /**
- * Phase 6.5 — Include refinement (where / orderBy / take / skip inside include)
+ * Include refinement (where / orderBy / limit / offset inside include)
  *
  * `include(rel, refineFn)` passes the related rows through a refined child
- * accessor: `where` filters them, `orderBy` + `take` + `skip` paginate them
+ * accessor: `where` filters them, `orderBy` + `limit` + `offset` paginate them
  * per parent group (1:N). Exercised end-to-end against real Chromium IndexedDB.
  */
 import { expect, test } from "../helpers";
@@ -46,9 +46,9 @@ test.describe("include refinement", () => {
     expect(findUser(rows, "u2").posts).toHaveLength(1);
   });
 
-  test("orderBy() + take() limits each parent group", async ({ runner }) => {
+  test("orderBy() + limit() limits each parent group", async ({ runner }) => {
     const rows = (await runner.run(
-      `orm.users.include("posts", p => p.orderBy({ views: "desc" }).take(1)).all()`
+      `orm.users.include("posts", p => p.orderBy({ views: "desc" }).limit(1)).all()`
     )) as UserWithPosts[];
     expect(findUser(rows, "u1").posts.map((p) => p.id)).toEqual(["p1"]); // 100 is u1's max
     expect(findUser(rows, "u2").posts.map((p) => p.id)).toEqual(["p4"]); // 200 is u2's max
@@ -61,9 +61,9 @@ test.describe("include refinement", () => {
     expect(findUser(rows, "u1").posts.map((p) => p.id)).toEqual(["p3", "p1"]); // 75, 100
   });
 
-  test("skip() paginates each parent group", async ({ runner }) => {
+  test("offset() paginates each parent group", async ({ runner }) => {
     const rows = (await runner.run(
-      `orm.users.include("posts", p => p.orderBy({ views: "asc" }).skip(1)).all()`
+      `orm.users.include("posts", p => p.orderBy({ views: "asc" }).offset(1)).all()`
     )) as UserWithPosts[];
     expect(findUser(rows, "u1").posts.map((p) => p.id)).toEqual(["p3", "p1"]); // drop p2(50)
   });

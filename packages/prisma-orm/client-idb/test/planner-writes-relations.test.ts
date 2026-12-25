@@ -125,18 +125,20 @@ it("nested connect and disconnect match full filtering when they change the walk
     const apply = (value: unknown, matches: (row: Row) => boolean) => {
       expected = expected.map((row) => (matches(row) ? { ...row, parentCode: value } : row));
     };
-    await orm["parents"]!.where({ code: "b" }).update({ children: (rel: Rel) => rel.connect({ parentCode: "a" }) });
+    await orm["parents"]!.where({ code: "b" }).updateFirst({
+      children: (rel: Rel) => rel.connect({ parentCode: "a" }),
+    });
     apply("b", (row) => evaluateFilter(fieldFilter("parentCode", "eq", "a"), row));
     expect(await contents(db, "children")).toEqual(expected);
-    await orm["parents"]!.where({ code: "b" }).update({
+    await orm["parents"]!.where({ code: "b" }).updateFirst({
       children: (rel: Rel) => rel.disconnect([{ id: "c1" }, { id: "c3" }, { id: "c4" }]),
     });
     apply(null, (row) => row["parentCode"] === "b" && ["c1", "c3", "c4"].includes(row["id"] as string));
     expect(await contents(db, "children")).toEqual(expected);
-    await orm["parents"]!.where({ code: "b" }).update({ children: (rel: Rel) => rel.disconnect() });
+    await orm["parents"]!.where({ code: "b" }).updateFirst({ children: (rel: Rel) => rel.disconnect() });
     apply(null, (row) => row["parentCode"] === "b");
     expect(await contents(db, "children")).toEqual(expected);
-    await orm["children"]!.where({ id: "c4" }).update({ parent: (rel: Rel) => rel.connect({ code: "b" }) });
+    await orm["children"]!.where({ id: "c4" }).updateFirst({ parent: (rel: Rel) => rel.connect({ code: "b" }) });
     apply("b", (row) => row["id"] === "c4");
     expect(await contents(db, "children")).toEqual(expected);
     expect(await contents(db, "parents")).toEqual(parents);
@@ -146,7 +148,7 @@ it("nested connect and disconnect match full filtering when they change the walk
 for (const action of ["cascade", "setNull", "setDefault", "restrict"] as const) {
   it(`indexed delete ${action} sees all children and matches full filtering`, async () => {
     await withDatabase(action, async (orm, db) => {
-      const deletion = orm["parents"]!.where({ code: "a" }).deleteCount();
+      const deletion = orm["parents"]!.where({ code: "a" }).deleteAndCount();
       if (action === "restrict") {
         await expect(deletion).rejects.toThrow("child records exist");
         expect(await contents(db, "parents")).toEqual(parents);
@@ -165,7 +167,7 @@ for (const action of ["cascade", "setNull", "setDefault", "restrict"] as const) 
 
   it(`indexed update ${action} sees all children and matches full filtering`, async () => {
     await withDatabase(action, async (orm, db) => {
-      const update = orm["parents"]!.where({ code: "a" }).update({ code: "z" });
+      const update = orm["parents"]!.where({ code: "a" }).updateFirst({ code: "z" });
       if (action === "restrict") {
         await expect(update).rejects.toThrow("would orphan child records");
         expect(await contents(db, "parents")).toEqual(parents);

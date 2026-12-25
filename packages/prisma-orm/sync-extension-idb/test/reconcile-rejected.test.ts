@@ -82,7 +82,7 @@ describe("a push the server rejected for good", () => {
     const users = asAccessors(client.orm)["users"]!;
     await users.create({ id: "u1", name: "Alice" });
     await syncOnce(client, accept);
-    await users.where({ id: "u1" }).update({ name: "Local edit" });
+    await users.where({ id: "u1" }).updateFirst({ name: "Local edit" });
 
     await syncOnce(client, reject({ id: "u1", name: "Server name" }));
 
@@ -198,8 +198,8 @@ describe("a push the server rejected for good", () => {
       const users = asAccessors(client.orm)["users"]!;
       await users.create({ id: "u1", name: "Alice" });
       await syncOnce(client, accept);
-      await users.where({ id: "u1" }).update({ name: "First edit" });
-      await users.where({ id: "u1" }).update({ name: "Second edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "First edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "Second edit" });
 
       // The first edit is rejected with the server's row as it was before the second edit landed.
       const [push] = await syncOnce(client, (event) =>
@@ -218,8 +218,8 @@ describe("a push the server rejected for good", () => {
       const users = asAccessors(client.orm)["users"]!;
       await users.create({ id: "u1", name: "Alice" });
       await syncOnce(client, accept);
-      await users.where({ id: "u1" }).update({ name: "First edit" });
-      await users.where({ id: "u1" }).update({ name: "Second edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "First edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "Second edit" });
 
       const worker = createSyncWorker({
         syncClient: client,
@@ -244,8 +244,8 @@ describe("a push the server rejected for good", () => {
       const users = asAccessors(client.orm)["users"]!;
       await users.create({ id: "u1", name: "Alice" });
       await syncOnce(client, accept);
-      await users.where({ id: "u1" }).update({ name: "First edit" });
-      await users.where({ id: "u1" }).update({ name: "Second edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "First edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "Second edit" });
 
       await syncOnce(client, (event) =>
         reject({
@@ -262,7 +262,7 @@ describe("a push the server rejected for good", () => {
       const users = asAccessors(client.orm)["users"]!;
       await users.create({ id: "u1", name: "Alice" });
       await syncOnce(client, accept);
-      await users.where({ id: "u1" }).update({ name: "Edit" });
+      await users.where({ id: "u1" }).updateFirst({ name: "Edit" });
       await users.delete("u1");
       await users.create({ id: "u1", name: "Again" });
 

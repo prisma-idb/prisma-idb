@@ -5,7 +5,7 @@ import type { IdbFilterExpr } from "@prisma-idb/adapter-idb/runtime";
  * `.include()`d relation should be materialised.
  *
  * - `collection`: load the related rows, applying the refined `state`
- *   (its `filters` / `orderBy` / `skip` / `take`) to the child scan.
+ *   (its `filters` / `orderBy` / `offset` / `limit`) to the child scan.
  *   `state` is `emptyAccessorState()` for an unrefined `.include(rel)`.
  * - `scalar`: count the related rows. The `state.filters` still constrain
  *   which children are counted.
@@ -48,7 +48,7 @@ export function isIncludeScalar(value: unknown): value is IdbIncludeScalar {
  * Immutable state carried by each {@link IdbStoreAccessorImpl} node in the
  * builder chain.
  *
- * Every mutating method (`.where()`, `.take()`, etc.) returns a cloned
+ * Every mutating method (`.where()`, `.limit()`, etc.) returns a cloned
  * instance with an updated state rather than mutating in place, making the
  * accessor safe to reuse across multiple query branches.
  */
@@ -65,9 +65,9 @@ export interface IdbAccessorState {
   /** Sort spec: field → direction. Applied as an in-memory comparator. */
   readonly orderBy?: Record<string, "asc" | "desc">;
   /** OFFSET (number of rows to skip). */
-  readonly skip?: number;
+  readonly offset?: number;
   /** LIMIT (maximum number of rows to return). */
-  readonly take?: number;
+  readonly limit?: number;
   /**
    * Relations that have been `.include()`d — keys are relation names, values
    * describe how to materialise each (collection vs scalar count, plus any

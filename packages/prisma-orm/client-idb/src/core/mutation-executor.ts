@@ -376,7 +376,7 @@ function parseMutationInput(
     }
 
     if (kind === "create" && mutation.kind === "disconnect") {
-      throw new Error("disconnect() is only supported in update() nested mutations");
+      throw new Error("disconnect() is only supported in updateFirst() nested mutations");
     }
     if (relation.cardinality === "M:N") throw new Error("M:N nested mutations are not supported");
     // An empty list names no row to unlink. Only disconnect() without an argument unlinks every related row.

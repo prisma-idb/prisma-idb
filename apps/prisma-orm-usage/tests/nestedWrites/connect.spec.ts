@@ -3,8 +3,8 @@
  *
  * Covers:
  * - N:1 parent-owned connect: post.create({ author: rel.connect({ id: "u1" }) })
- * - N:1 connect in update: post.update({ author: rel.connect({ id: "u2" }) })
- * - 1:N child-owned connect: user.update({ posts: rel.connect([{ id: "p1" }]) })
+ * - N:1 connect in update: post.updateFirst({ author: rel.connect({ id: "u2" }) })
+ * - 1:N child-owned connect: user.updateFirst({ posts: rel.connect([{ id: "p1" }]) })
  * - connect() throws when the referenced row does not exist
  */
 import { expect, test } from "../helpers";
@@ -31,13 +31,13 @@ test.describe("nestedWrites / connect", () => {
     expect(p).toMatchObject({ id: "p1", authorId: "u1" });
   });
 
-  test("N:1 — post.update() with author connect re-links to a different user", async ({ runner }) => {
+  test("N:1 — post.updateFirst() with author connect re-links to a different user", async ({ runner }) => {
     await runner.run(`orm.users.create(${alice})`);
     await runner.run(`orm.users.create(${bob})`);
     await runner.run(`orm.posts.create(${post("p1", "u1")})`);
 
     await runner.run(`
-      orm.posts.where({ id: "p1" }).update({
+      orm.posts.where({ id: "p1" }).updateFirst({
         author: (rel) => rel.connect({ id: "u2" }),
       })
     `);
@@ -45,14 +45,14 @@ test.describe("nestedWrites / connect", () => {
     expect(updated!.authorId).toBe("u2");
   });
 
-  test("1:N — user.update() with posts connect sets FK on the child row", async ({ runner }) => {
+  test("1:N — user.updateFirst() with posts connect sets FK on the child row", async ({ runner }) => {
     await runner.run(`orm.users.create(${alice})`);
     await runner.run(`orm.users.create(${bob})`);
     // p1 initially belongs to u2
     await runner.run(`orm.posts.create(${post("p1", "u2")})`);
 
     await runner.run(`
-      orm.users.where({ id: "u1" }).update({
+      orm.users.where({ id: "u1" }).updateFirst({
         posts: (rel) => rel.connect([{ id: "p1" }]),
       })
     `);

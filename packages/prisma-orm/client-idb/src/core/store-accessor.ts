@@ -109,8 +109,8 @@ type FieldTuple<TContract, ModelName extends string> = readonly [
 /**
  * The child accessor handed to an `include()` refinement callback.
  *
- * Exposes the chainable narrowing methods (`where` / `orderBy` / `take` /
- * `skip`) plus the scalar `count()` reducer. Mirrors the vendor
+ * Exposes the chainable narrowing methods (`where` / `orderBy` / `limit` /
+ * `offset`) plus the scalar `count()` reducer. Mirrors the vendor
  * `IncludeRefinementCollection`: chainable methods return the same refinement
  * surface so `count()` stays reachable after a `where()`, and `count()` returns
  * an {@link IdbIncludeScalar} marker rather than the async terminal `count()`
@@ -121,8 +121,8 @@ export interface IdbIncludeRefinementAccessor<TContract, ModelName extends strin
     filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName> | IdbAllRowsFilter
   ): IdbIncludeRefinementAccessor<TContract, ModelName>;
   orderBy(spec: OrderBySpec<TContract, ModelName>): IdbIncludeRefinementAccessor<TContract, ModelName>;
-  take(n: number): IdbIncludeRefinementAccessor<TContract, ModelName>;
-  skip(n: number): IdbIncludeRefinementAccessor<TContract, ModelName>;
+  limit(n: number): IdbIncludeRefinementAccessor<TContract, ModelName>;
+  offset(n: number): IdbIncludeRefinementAccessor<TContract, ModelName>;
   count(): IdbIncludeScalar;
 }
 
@@ -139,7 +139,7 @@ declare const filtered: unique symbol;
 /**
  * Immutable query-builder for a single IDB object store.
  *
- * Each method that narrows the query (`.where()`, `.take()`, etc.) returns a
+ * Each method that narrows the query (`.where()`, `.limit()`, etc.) returns a
  * new, independent accessor instance — the original is never mutated. This
  * mirrors the `MongoCollection` pattern from Prisma ORM's Mongo family.
  *
@@ -151,7 +151,7 @@ declare const filtered: unique symbol;
  *   default) means "all fields"; otherwise the row narrows to these fields
  *   (plus any included relations).
  * @template TFiltered   - `true` once `.where()` has been called. The bulk
- *   writes `updateAll()`, `updateCount()`, `deleteAll()` and `deleteCount()`
+ *   writes `updateAll()`, `updateAndCount()`, `deleteAll()` and `deleteAndCount()`
  *   require it, so changing every row of a store takes an explicit filter.
  */
 export interface IdbStoreAccessor<
@@ -194,10 +194,10 @@ export interface IdbStoreAccessor<
   ): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered>;
 
   /** Limit the number of rows returned. Bulk writes reject a collection with a limit. */
-  take(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered>;
+  limit(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered>;
 
   /** Skip the first `n` rows (OFFSET). Bulk writes reject a collection with an offset. */
-  skip(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered>;
+  offset(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered>;
 
   /**
    * Include a reference relation in the returned rows.
@@ -210,13 +210,13 @@ export interface IdbStoreAccessor<
    * An optional refinement callback narrows the loaded relation:
    *
    * - return the (chained) collection to apply `where` / `orderBy` /
-   *   `take` / `skip` to the related rows (per-parent for `1:N`);
+   *   `limit` / `offset` to the related rows (per-parent for `1:N`);
    * - return `collection.count()` to reduce a to-many relation to the
    *   number of matching children (the field becomes a `number`).
    *
    * @example
    * ```ts
-   * db.users.include("posts", (posts) => posts.where({ published: true }).take(5))
+   * db.users.include("posts", (posts) => posts.where({ published: true }).limit(5))
    * db.users.include("posts", (posts) => posts.count())
    * ```
    */
@@ -309,8 +309,8 @@ export interface IdbStoreAccessor<
   delete(key: KeyType<TContract, ModelName>): Promise<DefaultModelRow<TContract, ModelName>>;
 
   /**
-   * Update the first row of the chain: `orderBy()` and `skip()` pick the
-   * row, as they do for `first()`, and `take(0)` matches none. Returns the
+   * Update the first row of the chain: `orderBy()` and `offset()` pick the
+   * row, as they do for `first()`, and `limit(0)` matches none. Returns the
    * merged row, or `null` if no row matches.
    *
    * Requires a `.where()` with a condition, or `.where(all())` to choose from
@@ -320,9 +320,9 @@ export interface IdbStoreAccessor<
    * relation callback is present, all writes run in a single multi-store
    * IDB transaction (requires IdbRuntime). Such an update finds its row by
    * the filter alone, so it throws `IdbRelationUpdateError` on a collection
-   * with `orderBy()`, `skip()` or `take()`.
+   * with `orderBy()`, `offset()` or `limit()`.
    */
-  update(
+  updateFirst(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>,
     patch: MutationUpdateInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<DefaultModelRow<TContract, ModelName> | null>;
@@ -333,7 +333,7 @@ export interface IdbStoreAccessor<
    *
    * Requires a `.where()` with a condition, or `.where(all())`; throws
    * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
-   * with `skip()` or `take()`, which a bulk write can't apply.
+   * with `offset()` or `limit()`, which a bulk write can't apply.
    */
   updateAll(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>,
@@ -346,9 +346,9 @@ export interface IdbStoreAccessor<
    *
    * Requires a `.where()` with a condition, or `.where(all())`; throws
    * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
-   * with `skip()` or `take()`, which a bulk write can't apply.
+   * with `offset()` or `limit()`, which a bulk write can't apply.
    */
-  updateCount(
+  updateAndCount(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>,
     patch: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<number>;
@@ -380,7 +380,7 @@ export interface IdbStoreAccessor<
    * Insert multiple records in a single atomic transaction.
    * Returns the count of inserted rows.
    */
-  createCount(data: CreateInput<TContract, ModelName>[]): Promise<number>;
+  createAndCount(data: CreateInput<TContract, ModelName>[]): Promise<number>;
 
   /**
    * Delete all rows matching the accumulated `.where()` filter.
@@ -388,7 +388,7 @@ export interface IdbStoreAccessor<
    *
    * Requires a `.where()` with a condition, or `.where(all())`; throws
    * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
-   * with `skip()` or `take()`, which a bulk write can't apply.
+   * with `offset()` or `limit()`, which a bulk write can't apply.
    */
   deleteAll(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>
@@ -400,19 +400,19 @@ export interface IdbStoreAccessor<
    *
    * Requires a `.where()` with a condition, or `.where(all())`; throws
    * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
-   * with `skip()` or `take()`, which a bulk write can't apply.
+   * with `offset()` or `limit()`, which a bulk write can't apply.
    */
-  deleteCount(this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>): Promise<number>;
+  deleteAndCount(this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>): Promise<number>;
 
   /**
    * Count all rows matching the accumulated `.where()` filter.
    * With no filter, counts all rows in the store.
    *
-   * **Note — `skip`/`take` are respected**: unlike Prisma's SQL `count()`,
+   * **Note — `offset`/`limit` are respected**: unlike Prisma's SQL `count()`,
    * which ignores pagination, this implementation reuses the same planned row
-   * read as `all()`. That means `where(...).take(5).count()` returns at most 5,
+   * read as `all()`. That means `where(...).limit(5).count()` returns at most 5,
    * not the total number of matching rows. Use `where(...).count()` without
-   * `take`/`skip` when you need an unbounded total.
+   * `limit`/`offset` when you need an unbounded total.
    */
   count(): Promise<number>;
 }
@@ -424,7 +424,7 @@ export interface IdbStoreAccessor<
  * `Number.MAX_SAFE_INTEGER`, as Prisma 8 does. IndexedDB access paths would
  * otherwise read a negative or fractional value differently from each other.
  */
-function assertPageArgument(argument: "take" | "skip", value: unknown): void {
+function assertPageArgument(argument: "limit" | "offset", value: unknown): void {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return;
   const received = typeof value === "number" ? `, got ${value}` : "";
   throw new RangeError(`${argument} must be an integer from 0 to ${Number.MAX_SAFE_INTEGER}${received}`);
@@ -453,7 +453,7 @@ function snapshotOrderBy(spec: unknown, contract: IdbContract, modelName: string
  * Concrete immutable query builder.
  *
  * Internal details:
- * - All state is in `#state` (filters, orderBy, skip, take, includes, selectedFields).
+ * - All state is in `#state` (filters, orderBy, offset, limit, includes, selectedFields).
  * - Builder methods clone via `#clone()` — O(1) copies since state is
  *   structurally shared.
  * - `all()` materialises the main rows first, then batch-loads each included
@@ -520,14 +520,14 @@ export class IdbStoreAccessorImpl<
     return this.#clone({ orderBy: snapshotOrderBy(spec, this.#contract, this.#modelName) });
   }
 
-  take(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered> {
-    assertPageArgument("take", n);
-    return this.#clone({ take: n });
+  limit(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered> {
+    assertPageArgument("limit", n);
+    return this.#clone({ limit: n });
   }
 
-  skip(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered> {
-    assertPageArgument("skip", n);
-    return this.#clone({ skip: n });
+  offset(n: number): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, TFiltered> {
+    assertPageArgument("offset", n);
+    return this.#clone({ offset: n });
   }
 
   include<K extends ReferenceRelKeys<TContract, ModelName>>(
@@ -624,7 +624,7 @@ export class IdbStoreAccessorImpl<
   }
 
   async first(): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected> | null> {
-    return this.take(1).all().first();
+    return this.limit(1).all().first();
   }
 
   /** Reduce all filtered rows; query pagination does not constrain aggregates. */
@@ -641,7 +641,7 @@ export class IdbStoreAccessorImpl<
       aggregates: toAggregateRequests(spec),
       ...(combined !== undefined ? { where: combined } : {}),
     };
-    // Like SQL's aggregate, skip/take don't apply.
+    // Like SQL's aggregate, offset/limit don't apply.
     const rows = await this.#materialize(this.#newGroupingKey(), ast);
     return computeAggregateSpec(spec, rows, fields) as IdbAggregateResult<Spec>;
   }
@@ -751,10 +751,10 @@ export class IdbStoreAccessorImpl<
   }
 
   /** Update the first matching row with scalar or nested relation validation. */
-  async update(
+  async updateFirst(
     patch: MutationUpdateInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<DefaultModelRow<TContract, ModelName> | null> {
-    assertWriteHasCondition(this.#state, this.#modelName, "update");
+    assertWriteHasCondition(this.#state, this.#modelName, "updateFirst");
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, patch);
     const patchRecord = resolvedUpdates.patch;
 
@@ -771,7 +771,7 @@ export class IdbStoreAccessorImpl<
     }
 
     // A zero-limit update returns before asking the executor for a transaction scope.
-    if (this.#state.take === 0 && this.#executor instanceof OpenTransaction) this.#executor.assertNotEnded();
+    if (this.#state.limit === 0 && this.#executor instanceof OpenTransaction) this.#executor.assertNotEnded();
 
     // Writes route through the transaction scope, whether or not the patch
     // touches a scalar FK field — same reasoning as `updateAll()` below: the
@@ -801,8 +801,8 @@ export class IdbStoreAccessorImpl<
       operations: resolvedUpdates.operations,
       window: {
         ...(this.#state.orderBy === undefined ? {} : { orderBy: this.#state.orderBy }),
-        ...(this.#state.skip === undefined ? {} : { skip: this.#state.skip }),
-        ...(this.#state.take === undefined ? {} : { take: this.#state.take }),
+        ...(this.#state.offset === undefined ? {} : { skip: this.#state.offset }),
+        ...(this.#state.limit === undefined ? {} : { take: this.#state.limit }),
       },
     });
     return row as DefaultModelRow<TContract, ModelName> | null;
@@ -810,7 +810,7 @@ export class IdbStoreAccessorImpl<
 
   /**
    * Always routes through the transaction scope (`executeBulkUpdateWithFkValidation`),
-   * unlike single-row `update()`'s plan-level fallback for the no-FK-field
+   * unlike single-row `updateFirst()`'s plan-level fallback for the no-FK-field
    * case. A bulk scan-write's affected row set isn't knowable until it
    * actually runs — going through the transaction scope is what lets the
    * sync interceptor observe the real affected rows and write one outbox
@@ -844,11 +844,11 @@ export class IdbStoreAccessorImpl<
     );
   }
 
-  async updateCount(
+  async updateAndCount(
     patch: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<number> {
-    assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "updateCount");
-    assertWriteHasCondition(this.#state, this.#modelName, "updateCount");
+    assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "updateAndCount");
+    assertWriteHasCondition(this.#state, this.#modelName, "updateAndCount");
     return (await this.updateAll(patch).toArray()).length;
   }
 
@@ -996,7 +996,7 @@ export class IdbStoreAccessorImpl<
     );
   }
 
-  async createCount(data: CreateInput<TContract, ModelName>[]): Promise<number> {
+  async createAndCount(data: CreateInput<TContract, ModelName>[]): Promise<number> {
     return (await this.createAll(data).toArray()).length;
   }
 
@@ -1030,9 +1030,9 @@ export class IdbStoreAccessorImpl<
     );
   }
 
-  async deleteCount(): Promise<number> {
-    assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "deleteCount");
-    assertWriteHasCondition(this.#state, this.#modelName, "deleteCount");
+  async deleteAndCount(): Promise<number> {
+    assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "deleteAndCount");
+    assertWriteHasCondition(this.#state, this.#modelName, "deleteAndCount");
     return (await this.deleteAll().toArray()).length;
   }
 
@@ -1053,7 +1053,7 @@ export class IdbStoreAccessorImpl<
   /** Count this filtered page through the planner, without applying select or include. */
   async #countTerminal(): Promise<number> {
     const combined = this.#combinedFilterExpr();
-    const { skip, take } = this.#state;
+    const { offset: skip, limit: take } = this.#state;
     // Ordering never changes how many rows match, so the request omits it.
     const request: RowsRequest = {
       ...(combined === undefined ? {} : { where: combined }),
@@ -1109,7 +1109,7 @@ export class IdbStoreAccessorImpl<
     }
 
     throw new Error(
-      `include('${relation}') refinement must return the collection (for where/orderBy/take/skip) or a count() selector`
+      `include('${relation}') refinement must return the collection (for where/orderBy/limit/offset) or a count() selector`
     );
   }
 
@@ -1140,8 +1140,8 @@ export class IdbStoreAccessorImpl<
       modelName: this.#modelName,
       ...(combined !== undefined ? { where: combined } : {}),
       ...(this.#state.orderBy !== undefined ? { orderBy: this.#state.orderBy } : {}),
-      ...(this.#state.skip !== undefined ? { skip: this.#state.skip } : {}),
-      ...(this.#state.take !== undefined ? { take: this.#state.take } : {}),
+      ...(this.#state.offset !== undefined ? { skip: this.#state.offset } : {}),
+      ...(this.#state.limit !== undefined ? { take: this.#state.limit } : {}),
     };
     const lowered = this.#lowerRows(meta, ast);
     return { plan: { meta, ast, idbPlan: lowered.idbPlan }, finish: lowered.finish };

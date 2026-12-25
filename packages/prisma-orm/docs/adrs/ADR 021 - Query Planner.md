@@ -80,7 +80,7 @@ A plan is `exact` when the key ranges consume every condition in the filter. The
 
 ### 5. Writes use the same access paths
 
-`updateAll`, `deleteAll`, `update`, `upsert`, nested relation writes and referential actions use the planner's selected access path. This can be a planned range or a full-store scan. Primary keys stay immutable ([ADR 020](ADR%20020%20-%20Primary%20Keys%20Are%20Immutable.md)). An update that changes a primary key fails and rolls back the whole mutation. Non-primary fields in an index can still change. Two cases need care, because a write can change what the walk sees:
+`updateAll`, `deleteAll`, `updateFirst`, `upsert`, nested relation writes and referential actions use the planner's selected access path. This can be a planned range or a full-store scan. Primary keys stay immutable ([ADR 020](ADR%20020%20-%20Primary%20Keys%20Are%20Immutable.md)). An update that changes a primary key fails and rolls back the whole mutation. Non-primary fields in an index can still change. Two cases need care, because a write can change what the walk sees:
 
 - **A patch that changes fields used by the walked index.** The ORM reads and collects every match first, then writes each row by its unchanged primary key. For example, changing an indexed `status` from `"todo"` to `"done"` moves the index entry while the row's `id` stays fixed. Updating during the index walk could make that entry re-enter the cursor or a later range.
 - **Several ranges with a limit.** The limit applies to the combined matches, so the ORM collects first as well.
@@ -89,7 +89,7 @@ All reads and writes of one operation stay in the same transaction. No step wait
 
 ### 6. Row order is unspecified without `orderBy`
 
-The access path decides the order in which rows come back. An index range returns rows in key order, a full scan in primary-key order, and a multi-range plan in range order. The planner is free to change the path, so the order can change from one release to the next. Without `orderBy`, `skip`, `take` and `first` may select different matching rows as the path changes. Rows tied on every `orderBy` field also have no defined order. A caller who needs stable pages adds a unique field to `orderBy`.
+The access path decides the order in which rows come back. An index range returns rows in key order, a full scan in primary-key order, and a multi-range plan in range order. The planner is free to change the path, so the order can change from one release to the next. Without `orderBy`, `offset`, `limit` and `first` may select different matching rows as the path changes. Rows tied on every `orderBy` field also have no defined order. A caller who needs stable pages adds a unique field to `orderBy`.
 
 This matches Prisma, which also defines no order without `orderBy`.
 
@@ -124,7 +124,7 @@ Each of three paired rounds used five warmups and 30 samples per path, with five
 | 5,000         | 2     | 194.54  | 0.97         | 99.50%      | [-99.53%, -99.46%]     |
 | 5,000         | 3     | 197.56  | 0.94         | 99.52%      | [-99.54%, -99.48%]     |
 
-Every round exceeded the agreed 20% and 0.5 ms/query improvement bar. The plan-shape gate separately pins one value read for numeric and Date suffix `first()`, and six for a residual-filtered page with `skip(1).take(2)`, at 100 and 1,000 total rows. These timings measure equivalent MyFit query semantics in `client-idb`. These figures describe the benchmark queries at the recorded sizes.
+Every round exceeded the agreed 20% and 0.5 ms/query improvement bar. The plan-shape gate separately pins one value read for numeric and Date suffix `first()`, and six for a residual-filtered page with `offset(1).limit(2)`, at 100 and 1,000 total rows. These timings measure equivalent MyFit query semantics in `client-idb`. These figures describe the benchmark queries at the recorded sizes.
 
 ## Related
 

@@ -220,41 +220,43 @@ describe("count()", () => {
     await check((a) => a.orderBy({ score: "asc" }), 10);
   });
 
-  describe("skip / take apply to the matching rows", () => {
-    it("skip", async () => {
-      await check((a) => a.where({ category: "a" }).skip(1), 3);
-      await check((a) => a.skip(4), 6);
+  describe("offset / limit apply to the matching rows", () => {
+    it("offset", async () => {
+      await check((a) => a.where({ category: "a" }).offset(1), 3);
+      await check((a) => a.offset(4), 6);
     });
-    it("take", async () => {
-      await check((a) => a.where({ category: "a" }).take(2), 2);
-      await check((a) => a.take(3), 3);
+    it("limit", async () => {
+      await check((a) => a.where({ category: "a" }).limit(2), 2);
+      await check((a) => a.limit(3), 3);
     });
-    it("skip + take", async () => {
-      await check((a) => a.where({ category: "a" }).skip(1).take(2), 2);
-      await check((a) => a.where({ category: "a" }).skip(3).take(5), 1);
+    it("offset + limit", async () => {
+      await check((a) => a.where({ category: "a" }).offset(1).limit(2), 2);
+      await check((a) => a.where({ category: "a" }).offset(3).limit(5), 1);
     });
-    it("take larger than the total is capped at the total", async () => {
-      await check((a) => a.where({ category: "b" }).take(100), 3);
+    it("limit larger than the total is capped at the total", async () => {
+      await check((a) => a.where({ category: "b" }).limit(100), 3);
     });
-    it("skip beyond the total gives 0, never negative", async () => {
-      await check((a) => a.where({ category: "a" }).skip(50), 0);
-      await check((a) => a.skip(50).take(5), 0);
+    it("offset beyond the total gives 0, never negative", async () => {
+      await check((a) => a.where({ category: "a" }).offset(50), 0);
+      await check((a) => a.offset(50).limit(5), 0);
     });
-    it("take(0) gives 0", async () => {
-      await check((a) => a.where({ category: "a" }).take(0), 0);
+    it("limit(0) gives 0", async () => {
+      await check((a) => a.where({ category: "a" }).limit(0), 0);
     });
     // A full scan, an index scan and a primary-key lookup read a negative take differently.
     it.each([
       ["a full scan", (a: Accessor) => a],
       ["an index scan", (a: Accessor) => a.where({ category: "a" })],
       ["a primary-key lookup", (a: Accessor) => a.where((m) => m["id"]!.in(["i1", "i2", "i3"]))],
-    ])("rejects a negative or fractional take or skip on %s", (_, build) => {
+    ])("rejects a negative or fractional limit or offset on %s", (_, build) => {
       for (const bad of [-1, 1.5, Number.NaN, Infinity]) {
-        expect(() => build(items).take(bad)).toThrow(RangeError);
-        expect(() => build(items).skip(bad)).toThrow(`skip must be an integer from 0 to ${Number.MAX_SAFE_INTEGER}`);
+        expect(() => build(items).limit(bad)).toThrow(RangeError);
+        expect(() => build(items).offset(bad)).toThrow(
+          `offset must be an integer from 0 to ${Number.MAX_SAFE_INTEGER}`
+        );
       }
     });
-    it.each(["take", "skip"] as const)(
+    it.each(["limit", "offset"] as const)(
       "reports a RangeError when %s receives an object without string conversion",
       (method) => {
         const invalid: unknown = Object.create(null);
@@ -291,11 +293,11 @@ describe("count()", () => {
       expect(n).toBe(4);
     });
 
-    it("OR honours skip/take", async () => {
+    it("OR honours offset/limit", async () => {
       const n = await items
         .where(() => or(fieldFilter("category", "eq", "a"), fieldFilter("category", "eq", "b")))
-        .skip(2)
-        .take(3)
+        .offset(2)
+        .limit(3)
         .count();
       expect(n).toBe(3);
     });
@@ -400,16 +402,16 @@ describe("aggregate() with count selectors", () => {
     expect(res).toEqual({ n: 1 });
   });
 
-  it("ignores skip/take, with or without other selectors", async () => {
+  it("ignores offset/limit, with or without other selectors", async () => {
     const countOnly = await items
       .where({ category: "b" })
-      .skip(1)
-      .take(1)
+      .offset(1)
+      .limit(1)
       .aggregate((agg) => ({ n: agg.count() }));
     const mixed = await items
       .where({ category: "b" })
-      .skip(1)
-      .take(1)
+      .offset(1)
+      .limit(1)
       .aggregate((agg) => ({ n: agg.count(), s: agg.sum("score") }));
     expect(countOnly.n).toBe(3);
     expect(countOnly.n).toBe(mixed.n);

@@ -359,7 +359,7 @@ type RelationRowType<TContract, ModelName extends string, RelKey extends string>
  * Per-relation include marker tracked at the type level.
  *
  * - `true` — the relation is loaded as rows (array for `1:N`, single/null
- *   otherwise), optionally refined by a `where`/`orderBy`/`take` callback.
+ *   otherwise), optionally refined by a `where`/`orderBy`/`limit` callback.
  * - `"scalar"` — the relation is reduced to a `count()`, so the
  *   row field becomes a `number` instead of related rows.
  */
@@ -436,7 +436,7 @@ type MutableModelRow<TContract, ModelName extends string> = Omit<
 type PartialPatch<Row> = keyof Row extends never ? Record<string, never> : Partial<Row>;
 
 /**
- * Partial update shape for `update()`, `updateAll()`, `updateCount()`, and the
+ * Partial update shape for `updateFirst()`, `updateAll()`, `updateAndCount()`, and the
  * `update` arm of `upsert()`. Primary-key fields are excluded. Remaining
  * fields are optional and shallow-merged onto the existing record. The
  * conditional preserves each model's fields when ModelName is a union,
@@ -570,7 +570,7 @@ export type MutationCreateInput<TContract, ModelName extends string> = NestedCre
   RelationMutationFields<TContract, ModelName>;
 
 /**
- * Input shape for `update()` with optional relation callbacks.
+ * Input shape for `updateFirst()` with optional relation callbacks.
  * Non-key scalar fields are optional (shallow merge); relation fields accept
  * `connect` or `disconnect` callbacks. Check emptiness after adding relation
  * fields so a key-only scalar row can still accept declared callbacks without

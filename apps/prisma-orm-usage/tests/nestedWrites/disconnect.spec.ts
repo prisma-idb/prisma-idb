@@ -18,7 +18,7 @@ test.describe("nestedWrites / disconnect", () => {
 
     await runner.expectError(
       `
-      orm.posts.where({ id: "p1" }).update({
+      orm.posts.where({ id: "p1" }).updateFirst({
         author: (rel) => rel.disconnect(),
       })
     `,
@@ -35,7 +35,7 @@ test.describe("nestedWrites / disconnect", () => {
 
     await runner.expectError(
       `
-      orm.users.where({ id: "u1" }).update({
+      orm.users.where({ id: "u1" }).updateFirst({
         posts: (rel) => rel.disconnect(),
       })
     `,
@@ -55,7 +55,7 @@ test.describe("nestedWrites / disconnect", () => {
 
     await runner.expectError(
       `
-      orm.users.where({ id: "u1" }).update({
+      orm.users.where({ id: "u1" }).updateFirst({
         posts: (rel) => rel.disconnect([{ id: "p1" }]),
       })
     `,

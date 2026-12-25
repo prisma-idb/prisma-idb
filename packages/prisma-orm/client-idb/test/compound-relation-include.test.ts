@@ -46,8 +46,8 @@ type Row = Record<string, unknown>;
 type IncludeRefinement = {
   where(filter: Row): IncludeRefinement;
   orderBy(spec: Record<string, "asc" | "desc">): IncludeRefinement;
-  skip(n: number): IncludeRefinement;
-  take(n: number): IncludeRefinement;
+  offset(n: number): IncludeRefinement;
+  limit(n: number): IncludeRefinement;
   count(): unknown;
 };
 type Accessor = {
@@ -188,7 +188,7 @@ describe.each(variants)("include() on a compound relation: $name", (variant) => 
 
   it("filters, sorts and paginates compound children per parent", async () => {
     const members = await orm["members"]!.include("posts", (r) =>
-      r.where({ orgId: "org-B" }).orderBy({ title: "desc" }).skip(1).take(1)
+      r.where({ orgId: "org-B" }).orderBy({ title: "desc" }).offset(1).limit(1)
     )
       .all()
       .toArray();
@@ -200,7 +200,9 @@ describe.each(variants)("include() on a compound relation: $name", (variant) => 
   });
 
   it("counts filtered compound children without applying child pagination", async () => {
-    const members = await orm["members"]!.include("posts", (r) => r.where({ orgId: "org-B" }).skip(1).take(1).count())
+    const members = await orm["members"]!.include("posts", (r) =>
+      r.where({ orgId: "org-B" }).offset(1).limit(1).count()
+    )
       .all()
       .toArray();
     expect(Object.fromEntries(members.map((m) => [m["id"], m["posts"]]))).toEqual({ m1: 0, m2: 2, m3: 0 });

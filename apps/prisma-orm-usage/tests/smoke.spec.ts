@@ -3,7 +3,7 @@
  *
  * Drives the auto-migrated client through every MVP terminal exposed by
  * `IdbStoreAccessor`: create / all / where (shorthand) / first /
- * findUnique / delete / orderBy / take / skip / include. Each test
+ * findUnique / delete / orderBy / limit / offset / include. Each test
  * runs against a fresh per-spec IDB database so the assertions are
  * order-independent.
  */
@@ -50,7 +50,7 @@ test.describe("smoke", () => {
     expect(row).toBeNull();
   });
 
-  test("orderBy + take + skip", async ({ runner }) => {
+  test("orderBy + limit + offset", async ({ runner }) => {
     for (const [id, name, score] of [
       ["u1", "Carol", 75],
       ["u2", "Alice", 100],
@@ -60,10 +60,10 @@ test.describe("smoke", () => {
         `orm.users.create({ id: "${id}", name: "${name}", email: "${id}@x.com", bio: null, score: ${score}, active: true, joinedAt: new Date() })`
       );
     }
-    const ordered = (await runner.run(`orm.users.orderBy({ name: "asc" }).take(2).skip(1).all()`)) as Array<{
+    const ordered = (await runner.run(`orm.users.orderBy({ name: "asc" }).limit(2).offset(1).all()`)) as Array<{
       name: string;
     }>;
-    // Sorted: Alice, Bob, Carol → skip 1 → [Bob, Carol] → take 2 → [Bob, Carol]
+    // Sorted: Alice, Bob, Carol → offset 1 → [Bob, Carol] → limit 2 → [Bob, Carol]
     expect(ordered.map((r) => r.name)).toEqual(["Bob", "Carol"]);
   });
 

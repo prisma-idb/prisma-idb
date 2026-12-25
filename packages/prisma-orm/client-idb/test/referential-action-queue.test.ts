@@ -67,7 +67,7 @@ function getAllRows(db: IDBDatabase, storeName: string): Promise<Record<string, 
 type Loose = {
   create(d: Record<string, unknown>): Promise<unknown>;
   delete(key: unknown): Promise<unknown>;
-  where(w: Record<string, unknown>): { update(p: Record<string, unknown>): Promise<unknown> };
+  where(w: Record<string, unknown>): { updateFirst(p: Record<string, unknown>): Promise<unknown> };
 };
 
 /** Opens a fresh database and an ORM over `contract`. */
@@ -229,10 +229,10 @@ describe("null referenced fields", () => {
     await env.orm["orgs"]!.create({ id: "o1", orgId: "acme", handle: null });
     await env.orm["members"]!.create({ id: "m1", orgId: "acme", orgHandle: null });
 
-    await env.orm["orgs"]!.where({ id: "o1" }).update({ handle: "core" });
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ handle: "core" });
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", orgId: "acme", orgHandle: null }]);
 
-    await env.orm["orgs"]!.where({ id: "o1" }).update({ handle: null });
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ handle: null });
     await env.orm["orgs"]!.delete("o1");
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", orgId: "acme", orgHandle: null }]);
   });

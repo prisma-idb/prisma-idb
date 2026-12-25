@@ -235,7 +235,7 @@ describe("ORM nested update", () => {
     const { fieldFilter } = await import("@prisma-idb/adapter-idb/runtime");
     const result = await idbOrm({ contract, executor })
       ["users"]!.where(() => fieldFilter("id", "eq", "nonexistent"))
-      .update({ posts: (rel: RelMutator) => rel.disconnect() } as never);
+      .updateFirst({ posts: (rel: RelMutator) => rel.disconnect() } as never);
     expect(result).toBeNull();
   });
 
@@ -245,7 +245,7 @@ describe("ORM nested update", () => {
       await expect(
         orm_()
           ["users"]!.where({ id: "missing" })
-          .update({
+          .updateFirst({
             posts: (rel: RelMutator) => rel[action]([{ typo: null }]),
           } as never)
       ).rejects.toThrow('Model "Post" has no field "typo"');
@@ -272,7 +272,10 @@ describe("ORM nested update", () => {
         [{ id: "p1", title: undefined }, 'Cannot filter Post: the value for field "title" is undefined'],
       ] as const) {
         await expect(
-          users.update({ name: "Changed", posts: (rel: RelMutator) => rel[action]([firstMatch, criterion]) } as never)
+          users.updateFirst({
+            name: "Changed",
+            posts: (rel: RelMutator) => rel[action]([firstMatch, criterion]),
+          } as never)
         ).rejects.toThrow(message);
       }
       expect(await getAllRows(db, "posts")).toEqual(posts);
@@ -310,7 +313,7 @@ describe("ORM nested update", () => {
     const post = { id: "p1", authorId: "u1", title: "First" };
     await orm["posts"]!.create(post as never);
 
-    await expect(orm["posts"]!.where({ id: "p1" }).update({ author: mutate } as never)).resolves.toEqual({
+    await expect(orm["posts"]!.where({ id: "p1" }).updateFirst({ author: mutate } as never)).resolves.toEqual({
       ...post,
       authorId,
     });
@@ -326,7 +329,7 @@ describe("ORM nested update", () => {
     await orm_()["posts"]!.create({ id: "p1", authorId: "u1", title: "Post" } as never);
     const update = orm_()
       ["users"]!.where({ id: "u1" })
-      .update({ name: "Changed", posts: (rel: RelMutator) => rel.disconnect(criteria as never) } as never);
+      .updateFirst({ name: "Changed", posts: (rel: RelMutator) => rel.disconnect(criteria as never) } as never);
     if (message === undefined) await expect(update).resolves.toMatchObject({ name: "Changed" });
     else await expect(update).rejects.toThrow(message);
     expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
@@ -337,21 +340,21 @@ describe("ORM nested update", () => {
     await orm_()["posts"]!.create({ id: "p1", authorId: "u1", title: "Post" } as never);
     await orm_()
       ["posts"]!.where({ id: "p1" })
-      .update({ author: (rel: RelMutator) => rel.disconnect([]) } as never);
+      .updateFirst({ author: (rel: RelMutator) => rel.disconnect([]) } as never);
     expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
   });
 
   it.each([
     ["orderBy()", (q: FilteredPosts) => q.orderBy({ id: "desc" } as never), "an order"],
-    ["skip()", (q: FilteredPosts) => q.skip(1), "an offset"],
-    ["take()", (q: FilteredPosts) => q.take(1), "a limit"],
+    ["offset()", (q: FilteredPosts) => q.offset(1), "an offset"],
+    ["limit()", (q: FilteredPosts) => q.limit(1), "a limit"],
   ])("rejects a relation update after %s instead of changing another row", async (_, chain, noun) => {
     await orm_()["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm_()["users"]!.create({ id: "u2", name: "Bob" } as never);
     await orm_()["posts"]!.create({ id: "p1", authorId: "u1", title: "Post" } as never);
     // A filter on the primary key doesn't avoid the error: the guard reads only the order and window.
     const posts = chain(idbOrm({ contract, executor })["posts"]!.where({ id: "p1" }) as never);
-    const update = posts.update({ author: (rel: RelMutator) => rel.connect({ id: "u2" }) } as never);
+    const update = posts.updateFirst({ author: (rel: RelMutator) => rel.connect({ id: "u2" }) } as never);
     await expect(update).rejects.toThrow(IdbRelationUpdateError);
     await expect(update).rejects.toThrow(`the collection has ${noun}`);
     expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
@@ -367,7 +370,7 @@ describe("ORM nested update", () => {
     await orm_()["posts"]!.create({ id: "p1", authorId: "u1", title: "First" } as never);
     const posts = chain(idbOrm({ contract, executor })["posts"]! as never);
     await expect(
-      posts.update({ title: "Moved", author: (rel: RelMutator) => rel.connect({ id: "u2" }) } as never)
+      posts.updateFirst({ title: "Moved", author: (rel: RelMutator) => rel.connect({ id: "u2" }) } as never)
     ).resolves.toEqual({ id: "p1", authorId: "u2", title: "Moved" });
     expect(await getAllRows(db, "posts")).toEqual([
       { id: "p1", authorId: "u2", title: "Moved" },
@@ -383,7 +386,7 @@ describe("ORM nested update", () => {
     const { fieldFilter } = await import("@prisma-idb/adapter-idb/runtime");
     const row = await idbOrm({ contract, executor })
       ["posts"]!.where(() => fieldFilter("id", "eq", "p1"))
-      .update({ author: (rel: RelMutator) => rel.connect({ id: "u2" }) } as never);
+      .updateFirst({ author: (rel: RelMutator) => rel.connect({ id: "u2" }) } as never);
 
     expect(row).toMatchObject({ id: "p1", authorId: "u2" });
     const posts = await getAllRows(db, "posts");
@@ -398,7 +401,7 @@ describe("ORM nested update", () => {
       (rel: RelMutator) => rel.connect([{ typo: "x" }]),
       (rel: RelMutator) => rel.disconnect([{ typo: "x" }]),
     ]) {
-      await expect(users.update({ posts: mutate } as never)).rejects.toThrow('Model "Post" has no field "typo"');
+      await expect(users.updateFirst({ posts: mutate } as never)).rejects.toThrow('Model "Post" has no field "typo"');
     }
     expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
   });
@@ -410,7 +413,7 @@ describe("ORM nested update", () => {
     const { fieldFilter } = await import("@prisma-idb/adapter-idb/runtime");
     const row = await idbOrm({ contract, executor })
       ["posts"]!.where(() => fieldFilter("id", "eq", "p1"))
-      .update({ author: (rel: RelMutator) => rel.disconnect() } as never);
+      .updateFirst({ author: (rel: RelMutator) => rel.disconnect() } as never);
 
     expect(row).toMatchObject({ id: "p1", authorId: null });
   });
@@ -423,7 +426,7 @@ describe("ORM nested update", () => {
     const { fieldFilter } = await import("@prisma-idb/adapter-idb/runtime");
     await idbOrm({ contract, executor })
       ["users"]!.where(() => fieldFilter("id", "eq", "u1"))
-      .update({ posts: (rel: RelMutator) => rel.disconnect() } as never);
+      .updateFirst({ posts: (rel: RelMutator) => rel.disconnect() } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts.every((p) => p["authorId"] === null)).toBe(true);
@@ -437,7 +440,7 @@ describe("ORM nested update", () => {
     const { fieldFilter } = await import("@prisma-idb/adapter-idb/runtime");
     await idbOrm({ contract, executor })
       ["users"]!.where(() => fieldFilter("id", "eq", "u1"))
-      .update({ posts: (rel: RelMutator) => rel.disconnect([{ id: "p1" }]) } as never);
+      .updateFirst({ posts: (rel: RelMutator) => rel.disconnect([{ id: "p1" }]) } as never);
 
     const posts = await getAllRows(db, "posts");
     const p1 = posts.find((p) => p["id"] === "p1");
@@ -471,7 +474,7 @@ describe("ORM nested update — 1:N connect matches all", () => {
     const { fieldFilter } = await import("@prisma-idb/adapter-idb/runtime");
     await idbOrm({ contract, executor })
       ["users"]!.where(() => fieldFilter("id", "eq", "u1"))
-      .update({ posts: (rel: RelMutator) => rel.connect([{ title: "shared" }]) } as never);
+      .updateFirst({ posts: (rel: RelMutator) => rel.connect([{ title: "shared" }]) } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts.find((p) => p["id"] === "p1")?.["authorId"]).toBe("u1");
@@ -568,7 +571,7 @@ describe("scalar FK validation — create()", () => {
 
 // ── scalar FK validation — update ─────────────────────────────────────────────
 
-describe("scalar FK validation — update()", () => {
+describe("scalar FK validation — updateFirst()", () => {
   let db: IDBDatabase;
   let executor: TestExecutorWithTransaction;
 
@@ -584,7 +587,7 @@ describe("scalar FK validation — update()", () => {
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["users"]!.create({ id: "u2", name: "Bob" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Hello", authorId: "u1" } as never);
-    const updated = await orm["posts"]!.where({ id: "p1" } as never).update({ authorId: "u2" } as never);
+    const updated = await orm["posts"]!.where({ id: "p1" } as never).updateFirst({ authorId: "u2" } as never);
     expect(updated).toMatchObject({ id: "p1", authorId: "u2" });
   });
 
@@ -592,16 +595,16 @@ describe("scalar FK validation — update()", () => {
     const orm = idbOrm({ contract, executor });
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Hello", authorId: "u1" } as never);
-    await expect(orm["posts"]!.where({ id: "p1" } as never).update({ authorId: "ghost" } as never)).rejects.toThrow(
-      /FK violation.*author.*ghost/i
-    );
+    await expect(
+      orm["posts"]!.where({ id: "p1" } as never).updateFirst({ authorId: "ghost" } as never)
+    ).rejects.toThrow(/FK violation.*author.*ghost/i);
   });
 
   it("update setting FK to null skips validation", async () => {
     const orm = idbOrm({ contract, executor });
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Hello", authorId: "u1" } as never);
-    const updated = await orm["posts"]!.where({ id: "p1" } as never).update({ authorId: null } as never);
+    const updated = await orm["posts"]!.where({ id: "p1" } as never).updateFirst({ authorId: null } as never);
     expect(updated).toMatchObject({ id: "p1", authorId: null });
   });
 });
@@ -637,7 +640,7 @@ describe("ORM nested scalar validation", () => {
     const orm = idbOrm({ contract, executor });
     await orm["posts"]!.create({ id: "p1", title: "before", authorId: null } as never);
     await expect(
-      orm["posts"]!.where({ id: "p1" }).update({
+      orm["posts"]!.where({ id: "p1" }).updateFirst({
         title: 3,
         author: (rel: RelMutator) => rel.create({ id: "u1", name: "Alice" }),
       } as never)
@@ -680,7 +683,7 @@ describe("ORM nested scalar validation", () => {
     const write =
       action === "delete"
         ? orm["users"]!.delete("u1")
-        : orm["users"]!.where({ id: "u1" }).update({
+        : orm["users"]!.where({ id: "u1" }).updateFirst({
             name: "after",
             posts: (rel: RelMutator) =>
               action === "disconnect-key" ? rel.disconnect([{ id: "p1" }]) : rel.disconnect(),
@@ -690,15 +693,18 @@ describe("ORM nested scalar validation", () => {
     expect(await orm["posts"]!.findUnique("p1")).toMatchObject({ authorId: "u1" });
   });
 
-  it.each(["createAll", "createCount"] as const)("rolls back invalid scalar data in FK %s batches", async (method) => {
-    const orm = idbOrm({ contract, executor });
-    await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
-    const write = async () =>
-      await orm["posts"]![method]([
-        { id: "p1", title: "valid", authorId: "u1" },
-        { id: "p2", title: 3, authorId: "u1" },
-      ] as never);
-    await expect(write()).rejects.toThrow(IdbRecordValidationError);
-    expect(await orm["posts"]!.all()).toEqual([]);
-  });
+  it.each(["createAll", "createAndCount"] as const)(
+    "rolls back invalid scalar data in FK %s batches",
+    async (method) => {
+      const orm = idbOrm({ contract, executor });
+      await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
+      const write = async () =>
+        await orm["posts"]![method]([
+          { id: "p1", title: "valid", authorId: "u1" },
+          { id: "p2", title: 3, authorId: "u1" },
+        ] as never);
+      await expect(write()).rejects.toThrow(IdbRecordValidationError);
+      expect(await orm["posts"]!.all()).toEqual([]);
+    }
+  );
 });

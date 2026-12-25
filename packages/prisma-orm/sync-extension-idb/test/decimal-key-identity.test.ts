@@ -244,7 +244,7 @@ describe.each([false, true])("Decimal sync identity (compound: %s)", (compound) 
       expect(await applyPull(client, [log("10.00", 3)])).toMatchObject({ applied: 1 });
       expect(await applyPull(client, [log("1e1", 1)])).toMatchObject({ applied: 0, halted: false });
       expect(await scanAll(client, "items")).toMatchObject([{ id: "10" }]);
-      expect(await items.where({ id: "10.00" }).update({ id: "1e1", note: "local" })).toMatchObject({
+      expect(await items.where({ id: "10.00" }).updateFirst({ id: "1e1", note: "local" })).toMatchObject({
         id: "10",
         note: "local",
       });

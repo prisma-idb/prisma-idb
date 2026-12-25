@@ -53,7 +53,7 @@ String, Int, Float, Decimal, Boolean, and enum lists accept nonempty defaults. E
 
 ## Writes
 
-Pass a plain array in `create`, `createAll`, `createCount`, or the create arm of `upsert`. A plain update patch replaces the whole array. Update callbacks work in `update`, `updateAll`, `updateCount`, and the update arm of `upsert`.
+Pass a plain array in `create`, `createAll`, `createAndCount`, or the create arm of `upsert`. A plain update patch replaces the whole array. Update callbacks work in `updateFirst`, `updateAll`, `updateAndCount`, and the update arm of `upsert`.
 
 | Update callback method      | Behavior                                               |
 | --------------------------- | ------------------------------------------------------ |

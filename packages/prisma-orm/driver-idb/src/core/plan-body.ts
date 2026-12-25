@@ -174,7 +174,7 @@ export interface IdbPutPlan extends ExecutionPlan {
 /**
  * Atomic partial update: get → merge → put in a single readwrite transaction.
  *
- * Used for Prisma `update` where only a subset of fields change. The driver:
+ * Used for updates where only a subset of fields change. The driver:
  *   1. Reads the current record via `store.get(key)`.
  *   2. Shallow-merges `patch` onto the existing record with `{ ...existing, ...patch }`.
  *   3. Writes the merged record back via `store.put(merged)`.
@@ -211,8 +211,8 @@ export interface IdbDeletePlan extends ExecutionPlan {
 /**
  * Cursor scan with in-place write for each matching row.
  *
- * Used for `update` (take:1), `updateAll`, `updateCount`, `deleteAll`,
- * `deleteCount`. Opens a readwrite cursor and applies `write` to each
+ * Used for `updateFirst` (take:1), `updateAll`, `updateAndCount`, `deleteAll`,
+ * `deleteAndCount`. Opens a readwrite cursor and applies `write` to each
  * row that passes `filter`:
  *
  * - `"put-merged"`: shallow-merges `patch` onto the row and calls

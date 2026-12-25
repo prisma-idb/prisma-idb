@@ -73,7 +73,7 @@ describe("referenced Decimal field updated to an equal spelling", () => {
     "restrict does not refuse a single update to %s",
     async (spelling) => {
       await withClient("restrict", async (orm) => {
-        await orm["accounts"]!.where({ id: "a1" } as never).update({ rate: spelling } as never);
+        await orm["accounts"]!.where({ id: "a1" } as never).updateFirst({ rate: spelling } as never);
         expect(await accountRates(orm)).toEqual([spelling]);
         expect(await entryRates(orm)).toEqual(["5"]);
       });
@@ -102,7 +102,7 @@ describe("referenced Decimal field updated to an equal spelling", () => {
 
   it("restrict still refuses a numerically different value", async () => {
     await withClient("restrict", async (orm) => {
-      await expect(orm["accounts"]!.where({ id: "a1" } as never).update({ rate: "6" } as never)).rejects.toThrow(
+      await expect(orm["accounts"]!.where({ id: "a1" } as never).updateFirst({ rate: "6" } as never)).rejects.toThrow(
         /would orphan child records/
       );
       expect(await accountRates(orm)).toEqual(["5"]);
@@ -112,7 +112,7 @@ describe("referenced Decimal field updated to an equal spelling", () => {
 
   it("cascade leaves the children's stored spelling alone for an equal spelling", async () => {
     await withClient("cascade", async (orm) => {
-      await orm["accounts"]!.where({ id: "a1" } as never).update({ rate: "5.0" } as never);
+      await orm["accounts"]!.where({ id: "a1" } as never).updateFirst({ rate: "5.0" } as never);
       expect(await accountRates(orm)).toEqual(["5.0"]);
       expect(await entryRates(orm)).toEqual(["5"]);
     });
@@ -120,7 +120,7 @@ describe("referenced Decimal field updated to an equal spelling", () => {
 
   it("cascade still propagates a numerically different value", async () => {
     await withClient("cascade", async (orm) => {
-      await orm["accounts"]!.where({ id: "a1" } as never).update({ rate: "6.0" } as never);
+      await orm["accounts"]!.where({ id: "a1" } as never).updateFirst({ rate: "6.0" } as never);
       expect(await accountRates(orm)).toEqual(["6.0"]);
       expect(await entryRates(orm)).toEqual(["6.0"]);
     });

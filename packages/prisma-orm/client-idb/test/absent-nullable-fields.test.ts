@@ -169,7 +169,7 @@ describe("rows stored without a nullable field", () => {
   });
 
   it("reads the field as null in the row an update returns", async () => {
-    expect(await users.where({ id: "u1" }).update({ name: "Alicia" })).toEqual({
+    expect(await users.where({ id: "u1" }).updateFirst({ name: "Alicia" })).toEqual({
       id: "u1",
       name: "Alicia",
       nickname: null,

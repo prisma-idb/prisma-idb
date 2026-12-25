@@ -87,7 +87,7 @@ export function testContract(): IdbContract {
 
 /**
  * Minimal untyped view of an `IdbStoreAccessor`, for tests that don't care
- * about the full generic contract typing. NOTE: `create`/`update` take the
+ * about the full generic contract typing. NOTE: `create`/`updateFirst` take the
  * record/patch directly — NOT Prisma's nested `{ data: {...} }` shape.
  */
 export interface TestStoreAccessor {
@@ -96,9 +96,9 @@ export interface TestStoreAccessor {
   findUnique(key: unknown): Promise<Record<string, unknown> | null>;
   delete(key: unknown): Promise<void>;
   where(filter: Record<string, unknown>): TestStoreAccessor;
-  skip(n: number): TestStoreAccessor;
+  offset(n: number): TestStoreAccessor;
   count(): Promise<number>;
-  update(patch: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+  updateFirst(patch: Record<string, unknown>): Promise<Record<string, unknown> | null>;
   updateAll(patch: Record<string, unknown>): { toArray(): Promise<Record<string, unknown>[]> };
   deleteAll(): { toArray(): Promise<Record<string, unknown>[]> };
   upsert(args: {

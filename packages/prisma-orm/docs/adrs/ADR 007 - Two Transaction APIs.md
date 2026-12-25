@@ -21,7 +21,7 @@ Some operations must write to several stores atomically. For example, `db.orm.us
 
 ### Automatic: nested writes from the ORM
 
-When a `create()` or `update()` call includes relation callbacks, the ORM collects every store the write touches by following the relations in the contract. It then opens one transaction over all of them with `withMutationScope()`. The user never names a store.
+When a `create()` or `updateFirst()` call includes relation callbacks, the ORM collects every store the write touches by following the relations in the contract. It then opens one transaction over all of them with `withMutationScope()`. The user never names a store.
 
 ```ts
 await db.orm.users.create({

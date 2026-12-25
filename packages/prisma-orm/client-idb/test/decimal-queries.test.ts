@@ -95,7 +95,7 @@ describe.each([false, true])("Decimal queries (indexed: %s)", (indexed) => {
       .all()
       .toArray();
     expect(rows.map((row) => row["price"]).sort()).toEqual(["10", "100"]);
-    const ordered = await items.orderBy({ price: "asc" }).take(2).all().toArray();
+    const ordered = await items.orderBy({ price: "asc" }).limit(2).all().toArray();
     expect(ordered.map((row) => row["price"])).toEqual(["2.5", "9"]);
   });
 });
@@ -163,8 +163,8 @@ describe.each([false, true])("Decimal predicate regressions (indexed: %s)", (ind
     const items = await setup(indexed, [...expected].reverse());
     expect(await prices(items.orderBy({ price: "asc" }))).toEqual(expected);
     expect(await prices(items.orderBy({ price: "desc" }))).toEqual([...expected].reverse());
-    expect(await prices(items.orderBy({ price: "asc" }).skip(3).take(4))).toEqual(expected.slice(3, 7));
-    expect(await prices(items.orderBy({ price: "desc" }).take(2))).toEqual(["1e400", "9007199254740993"]);
+    expect(await prices(items.orderBy({ price: "asc" }).offset(3).limit(4))).toEqual(expected.slice(3, 7));
+    expect(await prices(items.orderBy({ price: "desc" }).limit(2))).toEqual(["1e400", "9007199254740993"]);
     expect(
       await prices(items.where(() => fieldFilter("price", "gt", "9007199254740992")).orderBy({ price: "asc" }))
     ).toEqual(["9007199254740993", "1e400"]);
@@ -175,7 +175,7 @@ describe.each([false, true])("Decimal predicate regressions (indexed: %s)", (ind
     const query = items.where(() =>
       andExpr([fieldFilter("category", "eq", "a"), fieldFilter("price", "gt", "1.000000000000000000001")])
     );
-    expect(await prices(query.orderBy({ price: "asc" }).take(1))).toEqual(["1.000000000000000000002"]);
+    expect(await prices(query.orderBy({ price: "asc" }).limit(1))).toEqual(["1.000000000000000000002"]);
   });
 
   it("preserves null behavior and uses a secondary field to break numeric ties", async () => {
@@ -195,8 +195,8 @@ describe.each([false, true])("Decimal predicate regressions (indexed: %s)", (ind
         items
           .where(() => fieldFilter("price", "gt", "9"))
           .orderBy({ price: "desc" })
-          .skip(1)
-          .take(1)
+          .offset(1)
+          .limit(1)
       )
       .all()
       .toArray();

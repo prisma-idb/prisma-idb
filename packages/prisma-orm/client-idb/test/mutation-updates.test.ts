@@ -56,12 +56,12 @@ describe("updates with a partially set compound foreign key", () => {
 
   it("update changes exactly one matching row and returns null for no match", async () => {
     await client.orm["users"]!.create({ tenantId: "new", id: "bob" });
-    const updated = await client.orm["posts"]!.where({ tenantId: "old" }).update({ tenantId: "new" });
+    const updated = await client.orm["posts"]!.where({ tenantId: "old" }).updateFirst({ tenantId: "new" });
     expect(updated).toMatchObject({ tenantId: "new" });
     const rows = byId(await client.orm["posts"]!.all().toArray());
     expect(rows.filter((row) => row["tenantId"] === "new")).toEqual([updated]);
     expect(rows.filter((row) => row["tenantId"] === "old")).toHaveLength(1);
-    expect(await client.orm["posts"]!.where({ id: "missing" }).update({ tenantId: "new" })).toBeNull();
+    expect(await client.orm["posts"]!.where({ id: "missing" }).updateFirst({ tenantId: "new" })).toBeNull();
   });
 
   it("updateAll rolls back earlier matches when a later row has no matching parent", async () => {

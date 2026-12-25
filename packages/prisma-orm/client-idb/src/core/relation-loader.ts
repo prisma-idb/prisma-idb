@@ -39,7 +39,7 @@ export function storeNamesForRead(contract: IdbContract, modelName: string, relN
  * The `entry` carries any `include()` refinement:
  *
  * - `collection` — the refined `where` further filters the child scan;
- *   `orderBy` / `skip` / `take` are applied **per parent group** for `1:N`
+ *   `orderBy` / `offset` / `limit` are applied **per parent group** for `1:N`
  *   relations (each parent's children are independently sorted and paginated).
  * - `scalar` — the relation field becomes the `count` of matching children
  *   (to-many only; `include()` rejects scalar refinements on to-one relations).
@@ -181,10 +181,10 @@ function attachRelatedRows(
       }));
     }
 
-    // Collection: apply refined orderBy / skip / take per parent group.
+    // Collection: apply refined orderBy / offset / limit per parent group.
     const comparator = buildRowComparator(entry.state.orderBy, fields);
-    const skip = entry.state.skip ?? 0;
-    const take = entry.state.take;
+    const skip = entry.state.offset ?? 0;
+    const take = entry.state.limit;
     return rows.map((row) => {
       let group = groupFor(row);
       if (comparator !== undefined) group = [...group].sort(comparator);

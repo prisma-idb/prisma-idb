@@ -137,7 +137,7 @@ describe("nullable SQL predicates", () => {
       "applies %s before pagination",
       async (_name, expr, expected) => {
         let query = users.where((m) => andExpr([m["score"]!.gte(0), expr]));
-        if (cursor) query = query.take(1);
+        if (cursor) query = query.limit(1);
         const rows = (await query.all().toArray()) as Array<{ id: string }>;
         expect(rows.map((row) => row.id)).toEqual(expected);
         expect(executor.plans[0]?.idbPlan).toMatchObject({
