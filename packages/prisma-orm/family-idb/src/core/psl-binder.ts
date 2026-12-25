@@ -316,7 +316,7 @@ const excludeFieldSpec = fieldAttribute(IDB_EXCLUDE_ATTR, {
 /**
  * Every attribute the IDB interpreter reads, keyed by PSL name. Upstream expects a
  * factory per entry because a spec may depend on the field or model; none of
- * these do. The binder refuses other attributes, except the portable `@map`, `@db.*` and `@@schema`.
+ * these do. The binder refuses other attributes, except the portable `@map`.
  */
 export const idbAttributeSpecs = {
   model: {
@@ -344,12 +344,11 @@ export const idbAttributeSpecs = {
 const SINGLE_MODEL_ATTRIBUTES = new Set(["map", "id", IDB_EXCLUDE_ATTR]);
 
 /**
- * Model attributes IDB accepts: the indexes it reads, and `@@schema`, which
- * names a SQL schema in a schema shared with a SQL server. Anything else is
- * refused rather than dropped.
+ * Model attributes that may repeat. Anything else is refused rather than
+ * dropped.
  */
 function isPortableModelAttribute(name: string): boolean {
-  return name === "index" || name === "unique" || name === "schema";
+  return name === "index" || name === "unique";
 }
 
 /** Field attributes IDB reads, each at most once per field. */
@@ -367,13 +366,13 @@ const SINGLE_FIELD_ATTRIBUTES = new Set([
 const SCALAR_ONLY_FIELD_ATTRIBUTES = new Set(["id", "unique", "default", "onCreate", "onUpdate"]);
 
 /**
- * Field attributes IDB accepts without reading, so a schema shared with a SQL
- * server still compiles: `@map` names a SQL column, and `@db.*` a native SQL
- * type. Records are keyed by field name either way. Anything else is refused
- * rather than dropped, since dropping it could change what the schema means.
+ * Field attributes this check accepts. `@map` names a SQL column, and IDB
+ * ignores it so a schema shared with a SQL server still compiles: records are
+ * keyed by field name either way. Anything else is refused rather than
+ * dropped, since dropping it could change what the schema means.
  */
 function isPortableFieldAttribute(name: string): boolean {
-  return name === "onCreate" || name === "onUpdate" || name === "map" || name.startsWith("db.");
+  return name === "onCreate" || name === "onUpdate" || name === "map";
 }
 
 /** One attribute's typed arguments and the source span of the whole attribute. */

@@ -125,12 +125,9 @@ describe("createIdbAttributeBinder", () => {
     );
   });
 
-  it("ignores attributes IDB does not read", () => {
-    const { binder, diagnostics, model, field } = bind(
-      'model Post {\n  id String @id @map("post_id") @db.VarChar(10)\n  @@schema("x")\n}'
-    );
+  it("ignores @map on a field", () => {
+    const { binder, diagnostics, field } = bind('model Post {\n  id String @id @map("post_id")\n}');
 
-    binder.model(model("Post"));
     binder.field(...field("Post", "id"));
 
     expect(diagnostics).toEqual([]);
