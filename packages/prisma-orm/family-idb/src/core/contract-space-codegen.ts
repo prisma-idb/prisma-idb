@@ -1,9 +1,8 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { printMigrationMetadata } from "@prisma-idb/target-idb/migration";
 import type { MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { dirname, join, relative } from "pathe";
 import { chainOrderByMetadata, type ChainablePackage } from "./chain-order";
-import { readMigrationMetadata } from "./migration-metadata";
+import { addMissingFormatVersions, readMigrationMetadata } from "./migration-metadata";
 
 /**
  * Options for {@link generateContractSpace}.
@@ -25,8 +24,6 @@ export interface GenerateContractSpaceOptions {
 
 interface LoadedPackage extends ChainablePackage {
   readonly metadata: MigrationMetadata;
-  /** `false` for a package planned before Prisma 8.0.1, which refuses a file without a format version. */
-  readonly hasFormatVersion: boolean;
 }
 
 /**
@@ -60,11 +57,11 @@ export async function generateContractSpace(opts: GenerateContractSpaceOptions):
   // a package left out would leave the generated head on an earlier migration.
   const packages = await loadPackages(appDir);
 
-  // The migration hash doesn't cover the format version, so adding it keeps the package valid.
-  for (const { dirName, metadata } of packages.filter((pkg) => !pkg.hasFormatVersion)) {
-    await writeFile(join(appDir, dirName, "migration.json"), printMigrationMetadata(metadata), "utf-8");
-    out(`Added the format version to ${relative(process.cwd(), join(appDir, dirName, "migration.json"))}\n`);
-  }
+  await addMissingFormatVersions(
+    appDir,
+    packages.map((pkg) => pkg.dirName),
+    out
+  );
 
   // Warn when no packages exist — the output module will have an empty
   // migrations list, which breaks createAutoMigratingIdbClient
@@ -109,13 +106,12 @@ async function loadPackages(appDir: string): Promise<LoadedPackage[]> {
   // baselines may use `T120000`). The truth is in metadata.from/to edges.
   const unordered = new Map<string, LoadedPackage>();
   for (const dirName of dirs) {
-    const stored = (await readPackageJson(appDir, dirName, "migration.json")) as MigrationMetadata;
-    const metadata = readMigrationMetadata(stored);
+    const metadata = readMigrationMetadata(await readPackageJson(appDir, dirName, "migration.json"));
     const ops = await readPackageJson(appDir, dirName, "ops.json");
     if (!Array.isArray(ops)) {
       throw new Error(`Migration package ${dirName} has an invalid ops.json. Expected an array of operations.`);
     }
-    unordered.set(dirName, { dirName, metadata, hasFormatVersion: "formatVersion" in stored });
+    unordered.set(dirName, { dirName, metadata });
   }
 
   return chainOrderByMetadata(unordered);

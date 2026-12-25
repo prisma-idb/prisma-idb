@@ -336,7 +336,7 @@ Keep the server's migrations in their own folder, such as `migrations-postgres/`
 
 ### Custom server contract configuration
 
-`defineConfig` from `@prisma-idb/sync-server/postgres` wraps `sqlContractWithSync` from `@prisma-idb/sync-server/schema`. Use the schema helper when you need options the wrapper does not expose. Other SQL targets require your own sync adapter. The example passes the contract to Prisma's own PostgreSQL config.
+`defineConfig` from `@prisma-idb/sync-server/postgres` wraps `sqlContractWithSync` from `@prisma-idb/sync-server/schema`. Use the schema helper when you need options the wrapper does not expose. Other SQL targets require your own sync adapter. The example passes the contract to Prisma's own PostgreSQL config. Install `@prisma/orm-postgres` and `@prisma/orm-target-postgres` to use it.
 
 ```ts
 import { definePrismaConfig } from "@prisma/cli-engine";

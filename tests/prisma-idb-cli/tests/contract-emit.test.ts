@@ -323,6 +323,23 @@ type IndexNames = Assert<Equal<keyof Indexes, "by\nName" | "unique\rName">>;
     expect(runtime.default.targetFamily).toBe("sql");
   });
 
+  it("refuses a SQL config without a types module instead of writing IndexedDB types", async () => {
+    const cwd = await project();
+    await writeFile(
+      join(cwd, "prisma.config.postgres.ts"),
+      `
+import { definePrismaConfig } from "@prisma/cli-engine";
+import { defineConfig } from "@prisma-idb/sync-server/postgres";
+const { contract, ...orm } = defineConfig({ schema: "schema.prisma", output: "generated/server.json" });
+const { typesModule, ...withoutTypesModule } = contract;
+export default definePrismaConfig({ orm: { ...orm, contract: withoutTypesModule } });
+`
+    );
+    const result = await cli(["contract", "emit", "--config", "prisma.config.postgres.ts"], { cwd });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("CONTRACT_TYPES_MODULE_MISSING");
+  });
+
   it("requires a configured contract even when the output directory is overridden", async () => {
     const cwd = await project();
     await writeFile(

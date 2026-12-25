@@ -33,9 +33,11 @@ const FORMS = {
   backfill: "Name the field as the new contract declares it, for example --backfill User.age.",
 } as const;
 
-/** Reads `Model` or `Model.field`. */
+/** Reads `Model` or `Model.field`, each with or without the `unbound.` namespace in front. */
 function parseCoordinate(text: string): Coordinate | undefined {
-  const [model, field, ...rest] = text.split(".");
+  const parts = text.split(".");
+  if (parts.length > 1 && parts[0] === UNBOUND_NAMESPACE_ID) parts.shift();
+  const [model, field, ...rest] = parts;
   if (!model || field === "" || rest.length > 0) return undefined;
   return field === undefined ? { model } : { model, field };
 }
@@ -44,10 +46,18 @@ function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
-/** Whether both fields hold values of the same type. Nullability isn't part of the type. */
+/**
+ * Whether both fields hold values of the same type. Nullability isn't part of the type. An enum's namespace
+ * isn't compared: IndexedDB has one, which contracts from before Prisma 8.0.1 name `__unbound__`.
+ */
 function sameType(a: ContractField, b: ContractField): boolean {
   const shape = ({ type, many, dict, valueSet }: ContractField) =>
-    canonicalStringify({ type, many: many ?? false, dict: dict ?? false, valueSet: valueSet ?? null });
+    canonicalStringify({
+      type,
+      many: many ?? false,
+      dict: dict ?? false,
+      valueSet: valueSet ? { ...valueSet, namespaceId: UNBOUND_NAMESPACE_ID } : null,
+    });
   return shape(a) === shape(b);
 }
 
@@ -149,14 +159,15 @@ export function resolveStatements(input: {
     const target = parseCoordinate(text);
     if (target?.field === undefined) return refuse(statement, `"${text}" doesn't name a field.`);
     const { model, field } = target;
+    const name = `${model}.${field}`;
     const leaveOut = `Leave out --${verb} ${text}.`;
     const after = own(destination, model);
     if (!after) return refuse(statement, `The destination contract has no model "${model}".`);
     const newField = own(after.fields, field);
     if (!newField) return refuse(statement, `The destination model "${model}" has no field "${field}".`);
-    if (seen.has(`${verb}:${text}`))
+    if (seen.has(`${verb}:${name}`))
       return refuse(statement, "An earlier statement already names this field.", leaveOut);
-    seen.add(`${verb}:${text}`);
+    seen.add(`${verb}:${name}`);
 
     const oldModel = oldModelOf.get(model) ?? model;
     const before = own(origin, oldModel);
@@ -167,7 +178,7 @@ export function resolveStatements(input: {
         `If the model was renamed, add --rename <old name>:${model}. Otherwise, leave out --${verb} ${text}.`
       );
     }
-    const oldField = own(before.fields, oldFieldOf.get(text) ?? field);
+    const oldField = own(before.fields, oldFieldOf.get(name) ?? field);
     if (verb === "backfill") {
       if (newField.nullable) {
         return refuse(statement, `The field "${text}" is optional, so no existing record needs a value.`, leaveOut);
@@ -179,7 +190,7 @@ export function resolveStatements(input: {
       return refuse(
         statement,
         `The origin model "${oldModel}" has no field "${field}".`,
-        `If the field was renamed, add --rename ${model}.<old name>:${text}. Otherwise, leave out --convert ${text}.`
+        `If the field was renamed, add --rename ${model}.<old name>:${name}. Otherwise, leave out --convert ${text}.`
       );
     } else if (sameType(oldField, newField)) {
       return refuse(statement, `The field "${text}" has the same type in both contracts.`, leaveOut);

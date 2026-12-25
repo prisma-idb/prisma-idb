@@ -73,6 +73,37 @@ describe("resolveStatements", () => {
     expect(resolve("rename Todo:Task", "backfill Task.note").ok).toBe(true);
   });
 
+  it("reads names with the namespace in front as the names without it", () => {
+    const plain = resolve("rename Todo:Task", "rename Task.title:Task.name", "convert Task.size");
+    expect(plain.ok).toBe(true);
+    expect(
+      resolve(
+        "rename unbound.Todo:unbound.Task",
+        "rename unbound.Task.title:unbound.Task.name",
+        "convert unbound.Task.size"
+      )
+    ).toEqual(plain);
+  });
+
+  it("refuses to convert an enum field that only changed its namespace's name in the Prisma 8.0.1 upgrade", () => {
+    const current = contract(`
+      enum Role {
+        @@type("text")
+        USER = "USER"
+      }
+      model User {
+        id   String @id
+        role Role
+      }
+    `);
+    const earlier = JSON.parse(JSON.stringify(current).replaceAll('"unbound"', '"__unbound__"')) as typeof current;
+    const statements: StatementText[] = [{ verb: "convert", text: "User.role" }];
+    expect(resolveStatements({ statements, origin: earlier, destination: current })).toMatchObject({
+      ok: false,
+      failure: { why: expect.stringMatching(/same type/) },
+    });
+  });
+
   it.each([
     [["rename Todo"], /both must be models or both fields/],
     [["rename Todo:Task.name"], /both must be models or both fields/],

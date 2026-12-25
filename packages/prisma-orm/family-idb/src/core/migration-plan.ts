@@ -16,6 +16,7 @@ import { dirname, join, relative } from "pathe";
 import { IDB_MIGRATION_MODULE } from "./generated-file-modules";
 import { generateContractSpace } from "./contract-space-codegen";
 import { chainOrderByMetadata } from "./chain-order";
+import { addMissingFormatVersions } from "./migration-metadata";
 import { formatMigrationDirName } from "./migration-dir-name";
 import { resolveStatements, type StatementText } from "./resolve-statements";
 
@@ -118,7 +119,11 @@ export async function migrationPlan(opts: MigrationPlanOptions): Promise<number>
   } else {
     exitCode = await planIncremental(ctx, existingDirs);
   }
-  if (exitCode !== 0 || !isAppSpace) return exitCode;
+  if (exitCode !== 0) return exitCode;
+  if (!isAppSpace) {
+    await addMissingFormatVersions(targetDir, existingDirs, out);
+    return 0;
+  }
 
   return generateContractSpace({
     migrationsDir: opts.migrationsDir,

@@ -94,6 +94,16 @@ export const contractEmitCommand = defineCommand({
       if (!output?.endsWith(".json")) {
         throw new CliStructuredError("IDB-CLI.CONTRACT_OUTPUT", "contract.output must name a .json file.");
       }
+      // The IndexedDB module has no types for another family's contract, so only an IndexedDB config falls back to it.
+      const typesModule =
+        contract.typesModule ?? (ctx.config.family?.familyId === "idb" ? IDB_TYPES_MODULE : undefined);
+      if (typesModule === undefined) {
+        throw new CliStructuredError("CONFIG.CONTRACT_TYPES_MODULE_MISSING", "contract.typesModule is not set.", {
+          why:
+            "The generated contract.d.ts has no module to import its contract types from. " +
+            "Use the defineConfig of your database package, such as @prisma/orm-postgres/config, which sets it.",
+        });
+      }
       const jsonPath = resolve(ctx.cwd, output);
       const stem = basename(jsonPath, ".json");
       const dtsPath = join(dirname(jsonPath), `${stem}.d.ts`);
@@ -106,7 +116,7 @@ export const contractEmitCommand = defineCommand({
             contractConfig: {
               source: contract.source,
               output: jsonPath,
-              typesModule: contract.typesModule ?? IDB_TYPES_MODULE,
+              typesModule,
             },
           });
           if (!result.ok) {

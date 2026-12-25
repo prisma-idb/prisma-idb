@@ -37,7 +37,9 @@ export function sqlContractWithSync(schemaPath: string, options: PrismaContractO
 export function withSyncSchema(
   config: ContractConfig,
   schemaPath: string,
-  defaultControlPolicy?: ControlPolicy
+  defaultControlPolicy?: ControlPolicy,
+  /** A `capabilities` block to add to a schema that has none, when the config lists no capabilities either. */
+  defaultCapabilitiesBlock?: string
 ): ContractConfig {
   const { source } = config;
   if (!hasPslInterpreter(source)) {
@@ -73,15 +75,23 @@ export function withSyncSchema(
           });
         }
 
+        const read = (schema: string) => {
+          const { document, sources, diagnostics: parseDiagnostics } = parse(schema, schemaPath);
+          const documents = [document];
+          const table = buildSymbolTable({ documents, sources, defaultNamespaceId: context.defaultNamespaceId });
+          return { documents, sources, parseDiagnostics, ...table };
+        };
         const schema = prepareSqlSchemaWithSync(raw);
-
-        const { document, sources, diagnostics: parseDiagnostics } = parse(schema, schemaPath);
-        const documents = [document];
-        const { symbolTable, diagnostics: symbolTableDiagnostics } = buildSymbolTable({
+        const written = read(schema);
+        const {
           documents,
           sources,
-          defaultNamespaceId: context.defaultNamespaceId,
-        });
+          parseDiagnostics,
+          symbolTable,
+          diagnostics: symbolTableDiagnostics,
+        } = defaultCapabilitiesBlock !== undefined && written.symbolTable.capabilities === undefined
+          ? read(`${schema}\n${defaultCapabilitiesBlock}\n`)
+          : written;
         const { binder, diagnostics: binderDiagnostics } = createBinder({
           capabilityMixins: source.capabilityMixins ?? [],
           symbolTable,

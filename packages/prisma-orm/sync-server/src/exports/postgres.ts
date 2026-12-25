@@ -1,12 +1,10 @@
 import type { PrismaConfig } from "@prisma/orm-framework/config/config-types";
 import { ifDefined } from "@prisma/orm-framework/utils/defined";
-import {
-  defineConfig as definePostgresConfig,
-  postgres15,
-  postgresDriver,
-  type RequiredCapabilities,
-} from "@prisma/orm-postgres/config";
+import { defineConfig as definePostgresConfig, type RequiredCapabilities } from "@prisma/orm-postgres/config";
 import { withSyncSchema } from "../core/sql-contract";
+
+/** What PostgreSQL 15 has, as a schema states it. */
+const POSTGRES_15_CAPABILITIES = "capabilities {\n  +postgres15\n  +postgresDriver\n}";
 
 /**
  * Configures a shared PSL schema, emitted server contract, and Postgres connection.
@@ -26,8 +24,9 @@ export interface PostgresSyncConfigOptions {
   readonly migrations?: { readonly dir?: string };
   /**
    * What the server contract needs from its database, as lists from `@prisma/orm-postgres/config`, for
-   * example `[...postgres18, ...postgresDriver]`. Defaults to what PostgreSQL 15 has, the oldest version
-   * Prisma supports. List a newer version when your queries use one of its features.
+   * example `[...postgres18, ...postgresDriver]`. List a newer version when your queries use one of its features.
+   * Leave this out when the schema has a `capabilities` block. With neither, the contract needs what
+   * PostgreSQL 15 has, the oldest version Prisma supports.
    */
   readonly requiredCapabilities?: RequiredCapabilities;
 }
@@ -55,13 +54,21 @@ export function defineConfig(options: PostgresSyncConfigOptions): PrismaConfig<"
   const config = definePostgresConfig({
     contract: {
       path: options.schema,
-      requiredCapabilities: options.requiredCapabilities ?? [...postgres15, ...postgresDriver],
+      ...ifDefined("requiredCapabilities", options.requiredCapabilities),
     },
     ...ifDefined("db", options.db),
     ...ifDefined("migrations", options.migrations),
   });
   return {
     ...config,
-    contract: { ...withSyncSchema(config.contract!, options.schema), ...ifDefined("output", options.output) },
+    contract: {
+      ...withSyncSchema(
+        config.contract!,
+        options.schema,
+        undefined,
+        options.requiredCapabilities === undefined ? POSTGRES_15_CAPABILITIES : undefined
+      ),
+      ...ifDefined("output", options.output),
+    },
   };
 }
