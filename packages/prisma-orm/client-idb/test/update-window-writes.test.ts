@@ -225,7 +225,7 @@ describe("windowed updateFirst() with onUpdate actions", () => {
   it("restricts a changed referenced value of the picked row and writes nothing", async () => {
     const owners = await seed("Restrict");
     await expect(owners.orderBy({ rank: "desc" }).where(all()).updateFirst({ slug: "b2" })).rejects.toThrow(
-      /would orphan child records on relation 'children'/
+      /is blocked, because child records on relation 'children'/
     );
     expect((await rowsOf("owner")).map((row) => row["slug"])).toEqual(["a", "b"]);
     expect((await rowsOf("child")).map((row) => row["ownerSlug"])).toEqual(["a", "b"]);

@@ -306,7 +306,7 @@ describe("@onUpdate(...) generators on fields other rows depend on", () => {
   it("applies onUpdate: Restrict when a nested disconnect() regenerates a referenced field", async () => {
     const slug = await seedSlugs("Restrict");
 
-    await expect(disconnectPosts()).rejects.toThrow(/would orphan child records on relation 'attachments'/);
+    await expect(disconnectPosts()).rejects.toThrow(/is blocked, because child records on relation 'attachments'/);
     expect(await client!.orm["post"]!.findUnique("p1")).toMatchObject({ authorId: "a1", slug });
   });
 
@@ -336,7 +336,7 @@ describe("@onUpdate(...) generators on fields other rows depend on", () => {
     await client.orm["post"]!.create({ id: "p1", authorId: "a1", touchedAt: old });
     await client.orm["attachment"]!.create({ id: "f1", postTouchedAt: old });
 
-    await expect(disconnectPosts()).rejects.toThrow(/would orphan child records on relation 'attachments'/);
+    await expect(disconnectPosts()).rejects.toThrow(/is blocked, because child records on relation 'attachments'/);
     expect(await client!.orm["post"]!.findUnique("p1")).toMatchObject({ authorId: "a1", touchedAt: old });
   });
 

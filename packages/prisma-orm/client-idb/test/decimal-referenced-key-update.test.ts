@@ -103,7 +103,7 @@ describe("referenced Decimal field updated to an equal spelling", () => {
   it("restrict still refuses a numerically different value", async () => {
     await withClient("restrict", async (orm) => {
       await expect(orm["accounts"]!.where({ id: "a1" } as never).updateFirst({ rate: "6" } as never)).rejects.toThrow(
-        /would orphan child records/
+        /is blocked, because child records/
       );
       expect(await accountRates(orm)).toEqual(["5"]);
       expect(await entryRates(orm)).toEqual(["5"]);

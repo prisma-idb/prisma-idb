@@ -63,7 +63,6 @@ import {
   extractKeyFromRow,
   getKeyPath,
   getStoreName,
-  keyEquals,
   keyToken,
 } from "./types";
 import { keyPathFields } from "@prisma-idb/target-idb/pack";
@@ -324,6 +323,7 @@ async function updateFirstGraph(
   }
 
   let parentRow = existingRow;
+  let nestedParentRow = existingRow;
 
   if (Object.keys(scalarData).length > 0) {
     const storeName = getStoreName(contract, modelName);
@@ -334,14 +334,35 @@ async function updateFirstGraph(
     assertEnumValues(contract, modelName, patch);
     assertValidRecord(contract, modelName, "update", patch);
     await validateScalarFks(scope, contract, modelName, patch, existingRow);
-    await applyReferentialActionsForRowOnUpdate(scope, contract, modelName, existingRow, patch);
     const rows = await scope.execute({ meta, kind: "update", storeName, key, patch });
+    await applyOnUpdateActions(scope, contract, modelName, [{ oldRow: existingRow, patch }]);
     const updated = rows[0];
-    if (updated) parentRow = absentAsNull(contract, modelName)(updated);
+    if (updated) {
+      parentRow = absentAsNull(contract, modelName)(updated);
+      nestedParentRow = parentRow;
+    }
+    if (childOwned.length > 0) {
+      // A self-referencing onUpdate cascade can change this row after the initial write;
+      // nested child mutations need the current values while the return stays the written snapshot.
+      const keyFields = keyPathFields(keyPath);
+      const keyValues = typeof keyPath === "string" ? [key] : (key as IDBValidKey[]);
+      const byKey = andExpr(keyFields.map((field, i) => fieldFilter(field, "eq", keyValues[i])));
+      const currentRows = await readMutationRows(scope, contract, modelName, byKey, 1);
+      const current = currentRows[0];
+      if (current) nestedParentRow = absentAsNull(contract, modelName)(current);
+    }
   }
 
   for (const item of childOwned) {
-    await applyChildOwnedMutation(scope, contract, modelName, parentRow, item.relation, item.mutation, defaultsCache);
+    await applyChildOwnedMutation(
+      scope,
+      contract,
+      modelName,
+      nestedParentRow,
+      item.relation,
+      item.mutation,
+      defaultsCache
+    );
   }
 
   return parentRow;
@@ -717,16 +738,19 @@ async function writeChildRows(
   // into or out of the match set.
   const meta = makePlanMeta(contract);
   const keyPath = getKeyPath(contract, modelName);
+  const updates: UpdatedRow[] = [];
   for (const row of await readMutationRows(scope, contract, modelName, where)) {
     const patch = applyUpdateDefaults(defaults, storeName, setValues, defaultsCache);
     assertValidRecord(contract, modelName, "update", patch);
     // A generated value can be a foreign key, or a field other rows reference,
     // so each row's patch gets the checks and actions of any other update.
     await validateScalarFks(scope, contract, modelName, patch, row);
-    await applyReferentialActionsForRowOnUpdate(scope, contract, modelName, row, patch);
     const key = extractKeyFromRow(row, keyPath);
     await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
+    updates.push({ oldRow: row, patch });
   }
+  // Like one SQL `UPDATE`, the actions run once every row is written.
+  await applyOnUpdateActions(scope, contract, modelName, updates);
 }
 
 function buildParentJoinWhere(parentValues: Map<string, unknown>): IdbFilterExpr {
@@ -948,14 +972,6 @@ async function patchRows(
   return checks;
 }
 
-/**
- * Builds a filter matching a relation's children against one specific parent
- * row's values. Used by `onUpdate` cascade (`applyReferentialActionsForRowOnUpdate`).
- */
-function buildChildWhereFromRow(def: RelationDefinition, row: Record<string, unknown>): IdbFilterExpr {
-  return andExpr(def.targetFields.map((field, i) => fieldFilter(field, "eq", row[def.localFields[i]!])));
-}
-
 /** Reads a field's literal `@default(...)` value from `IdbModelStorage.fieldDefaults`, if declared. */
 function getFieldDefault(contract: IdbContract, modelName: string, fieldName: string): unknown {
   const model = domainModelsAtDefaultNamespace(contract.domain)[modelName];
@@ -1050,75 +1066,20 @@ function addActionCheckStores(
   }
 }
 
-/**
- * Validates that a `setDefault` patch actually references a real row before
- * it's written — without this, `setDefault` would silently reintroduce the
- * exact dangling-FK problem the rest of this file exists to prevent. A real
- * SQL database only makes `SET DEFAULT` safe because its FK constraint
- * re-checks the new value transactionally at write time; IDB has no such
- * engine to delegate to, so this check is IDB's equivalent.
- *
- * Checks against `modelName`'s own store (the parent being deleted/updated)
- * using `def.localFields` — the relation's own semantics ("child.targetField
- * references parent.localField") mean that's exactly what a default value
- * written to the child's FK field must match. That store is always already
- * part of the transaction (it's the model literally being written), so no
- * store-list changes are needed to call this.
- *
- * A compound relation is checked as one tuple: a single parent row must
- * match every field's default.
- *
- * `excludeKey`, when given, excludes the parent row currently being
- * deleted/updated from the existence scan. That row is still physically
- * present in the store at this point (its own write/delete hasn't happened
- * yet — this check runs first, before the enforcement loop's caller applies
- * it), so without the exclusion, a default value equal to that row's *old*
- * `localField` value would false-positive: the scan would find the row about
- * to disappear (or change away from that value) and wrongly conclude the
- * default references a real row, when after the transaction nothing will.
- */
-async function validateSetDefaultPatch(
-  scope: IdbTransactionScope,
-  contract: IdbContract,
-  modelName: string,
-  def: RelationDefinition,
-  patch: Record<string, unknown>,
-  excludeKey?: IDBValidKey
-): Promise<void> {
-  const values = def.targetFields.map((f) => patch[f]);
-  // A default of null leaves no reference to check.
-  if (values.some((v) => v === null || v === undefined)) return;
-
-  const meta = makePlanMeta(contract);
-  const exists = await parentExists(scope, contract, meta, modelName, def.localFields, values, excludeKey);
-  if (!exists) {
-    throw new Error(
-      `setDefault referential action on relation '${def.relationName}' would set ` +
-        `${def.relatedModelName} to ${describeTuple(def.targetFields, values)}, but no ${modelName} with ` +
-        `${describeTuple(def.localFields, values)} exists — the declared default does not reference a real row.`
-    );
-  }
-}
-
 // ── Update referential action enforcement ─────────────────────────────────────
 
 /**
  * Collects every store an `onUpdate`-enforced write to `modelName` might
- * touch: the model's own store, plus the related store of any 1:N/1:1-
- * parent-side relation whose `localFields` appear in the raw patch —
- * pessimistic (checks field *presence*, not whether the resolved value will
- * actually change, since the current row isn't read yet when this runs).
- * Once a `cascade` edge is entered, the walk continues transitively (mirrors
- * `collectDeleteStoreNames`'s cascade-only recursion), since a propagated
- * value change may itself need to cascade further.
+ * touch: the model's own store, plus the store of each child reference whose
+ * referenced fields appear in the raw patch. It checks field *presence*, not
+ * whether the value changes, since the current row isn't read yet when this
+ * runs. Once a `cascade` edge is entered, the walk continues transitively,
+ * since a propagated value change may itself need to cascade further.
  *
  * Returns `enforces: false` when no `onUpdate` enforcement can apply to this
- * write — callers use that to keep the existing fast blind-write path
- * instead of paying for a read-before-write. This is tracked as an explicit
- * flag rather than inferred from `storeNames.length > 1`: for a
- * self-referential relation, `def.relatedStoreName` equals `modelName`'s own
- * store (already the seed of the `Set`), so the store count alone can't tell
- * "no enforcement" apart from "enforces, but only against this same store".
+ * write. Callers then keep the blind-write path instead of reading each row
+ * first. The flag is explicit because a self-relation adds no store beyond
+ * the model's own, so the store count can't tell the two cases apart.
  */
 export function collectOnUpdateEnforcementStoreNames(
   contract: IdbContract,
@@ -1126,117 +1087,150 @@ export function collectOnUpdateEnforcementStoreNames(
   data: Record<string, unknown>
 ): { storeNames: string[]; enforces: boolean } {
   const stores = new Set([getStoreName(contract, modelName)]);
-  const visitedModels = new Set<string>([modelName]);
+  // Starts empty: a self-referencing cascade can reach this model again
+  // through a different field, and then every child reference of it counts.
+  const visitedModels = new Set<string>();
   let enforces = false;
 
   for (const edge of getChildEnforcementEdges(contract, modelName)) {
     if (!edge.localFields.some((f) => f in data)) continue;
     enforces = true;
     stores.add(edge.relatedStoreName);
+    if (edge.onUpdate !== "noAction" && edge.onUpdate !== "restrict") {
+      addActionCheckStores(contract, edge.relatedModelName, edge.targetFields, stores);
+    }
     if (edge.onUpdate === "cascade") addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
   }
 
   return { storeNames: [...stores], enforces };
 }
 
+/** A row an update wrote: its values before the write, and the patch the write applied. */
+export interface UpdatedRow {
+  readonly oldRow: Record<string, unknown>;
+  readonly patch: Record<string, unknown>;
+}
+
+/** A queued `onUpdate` event: a row whose referenced values may have changed, or a child row's foreign-key check. */
+type UpdateEvent = ({ readonly kind: "updated"; readonly modelName: string } & UpdatedRow) | RowCheck;
+
 /**
- * Enforces every `onUpdate` action declared on `modelName`'s child relations
- * against one specific `oldRow` about to be patched with `patch`. Only
- * relations whose `localFields` are both present in `patch` and differ from
- * `oldRow`'s current value are enforced — a patch that sets a field to its
- * existing value, or never touches a locally-referenced field, is a no-op
- * here. Children are matched against `oldRow`'s pre-change values.
+ * Runs the `onUpdate` actions for rows of `modelName` that one update
+ * statement has already written, the way Postgres runs them. Call it after
+ * the statement writes every row it changes.
  *
- * `cascade` propagates the new value(s) onto the matched children's FK
- * fields and recurses into each child's own `onUpdate` relations before
- * writing, since the propagated change may need to cascade further.
- * `visited`, keyed by `storeName::key`, stops a cycle of rows that reference
- * each other. Callers leave it at its default, a fresh set per top-level row,
- * so independent rows in one bulk update don't suppress each other's
- * cascades; only the recursive calls pass it on.
- * `setNull`/`setDefault` are leaf actions: the child's FK field changes but
- * its own key doesn't, so nothing below it needs re-enforcement.
+ * Postgres queues each changed row's foreign-key actions and runs the queue
+ * in order. An action that changes child rows writes them at once and queues
+ * their own actions at the end of the queue. So:
  *
- * Compound relations use values from the same `oldRow`/`patch`, so every
- * child is matched against the full pre-change tuple.
+ * - Actions run for one row at a time, in the order of
+ *   {@link getChildEnforcementEdges}.
+ * - `restrict` and `noAction` reject the update when a child still references
+ *   the row's old values. `noAction` passes when another row now holds those
+ *   values, as Postgres's `NO ACTION` check does: an earlier action of the
+ *   same statement can give another row the values this row gave up.
+ * - `cascade` writes the new values to the children and queues their own
+ *   actions, in case the children's changed fields are referenced in turn.
+ * - `setNull` and `setDefault` write the children and stop there.
+ * - Each child an action writes has its changed foreign keys checked once the
+ *   events queued before the check have run. A `setDefault` with no matching
+ *   children doesn't build its default.
+ *
+ * Only fields the patch changes are enforced. Children are matched against
+ * the old values, and a compound reference is matched as one tuple.
+ *
+ * Writing the row first means a check never sees the row's own old values,
+ * and the update reaches the outbox before the child updates it causes. The
+ * sync server applies events in that order, and its database cascades the
+ * parent's change itself.
  */
-export async function applyReferentialActionsForRowOnUpdate(
+export async function applyOnUpdateActions(
   scope: IdbTransactionScope,
   contract: IdbContract,
   modelName: string,
-  oldRow: Record<string, unknown>,
-  patch: Record<string, unknown>,
-  visited: Set<string> = new Set()
+  updates: readonly UpdatedRow[]
 ): Promise<void> {
-  const keyPath = getKeyPath(contract, modelName);
-  patch = preserveDecimalKeySpelling(contract, modelName, patch, extractKeyFromRow(oldRow, keyPath));
-  const rowKey = `${getStoreName(contract, modelName)}::${keyToken(extractKeyFromRow(oldRow, keyPath))}`;
-  if (visited.has(rowKey)) return;
-  visited.add(rowKey);
-
+  const queue: UpdateEvent[] = updates.map((update) => ({ kind: "updated", modelName, ...update }));
+  const writes = new ActionWrites();
   const meta = makePlanMeta(contract);
-  for (const def of getChildEnforcementEdges(contract, modelName)) {
-    const changedFields = def.localFields.filter(
-      (f) => f in patch && fieldValueChanged(contract, modelName, f, patch[f], oldRow[f])
-    );
-    if (changedFields.length === 0) continue;
-    // A null referenced tuple matches no child row in Postgres (MATCH SIMPLE).
-    if (!referencedValues(def, oldRow)) continue;
+  for (let i = 0; i < queue.length; i++) {
+    const event = queue[i]!;
+    if (event.kind === "rowCheck") {
+      await runRowCheck(scope, contract, event, writes);
+      continue;
+    }
 
-    const action = def.onUpdate === "noAction" ? "restrict" : def.onUpdate;
+    const { modelName: model, oldRow } = event;
+    const keyPath = getKeyPath(contract, model);
+    const patch = preserveDecimalKeySpelling(contract, model, event.patch, extractKeyFromRow(oldRow, keyPath));
+    for (const edge of getChildEnforcementEdges(contract, model)) {
+      const changedFields = edge.localFields.filter(
+        (f) => f in patch && fieldValueChanged(contract, model, f, patch[f], oldRow[f])
+      );
+      if (changedFields.length === 0) continue;
 
-    const childWhere = buildChildWhereFromRow(def, oldRow);
-
-    if (action === "restrict") {
-      if (await childExists(scope, contract, meta, def, oldRow)) {
-        throw new Error(
-          `Cannot update ${modelName} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
-            `would orphan child records on relation '${def.relationName}'. ` +
-            `Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the foreign-key relation in ${def.relatedModelName}.`
+      const restricted = (): Error =>
+        new Error(
+          `Cannot update ${model} '${keyToken(extractKeyFromRow(oldRow, keyPath))}': changing field(s) ${changedFields.join(", ")} ` +
+            `is blocked, because child records on relation '${edge.relationName}' still reference the old values. ` +
+            `Update or remove those children first, or declare onUpdate: Cascade, SetNull or SetDefault on the foreign-key relation in ${edge.relatedModelName}.`
         );
+      switch (edge.onUpdate) {
+        case "noAction":
+        case "restrict": {
+          if (!(await childExists(scope, contract, meta, edge, oldRow))) break;
+          if (edge.onUpdate === "noAction" && (await referencedValuesHeld(scope, contract, model, edge, oldRow))) break;
+          throw restricted();
+        }
+        case "cascade": {
+          const childPatch: Record<string, unknown> = {};
+          edge.localFields.forEach((field, index) => {
+            if (changedFields.includes(field)) childPatch[edge.targetFields[index]!] = patch[field];
+          });
+          const children = await readChildren(scope, contract, edge, oldRow);
+          // The children now hold the row's new values, so that foreign key needs no check.
+          const satisfied = { parentModel: model, fields: edge.targetFields, parentFields: edge.localFields };
+          const checks = await patchRows(
+            scope,
+            contract,
+            edge.relatedModelName,
+            children,
+            childPatch,
+            writes,
+            satisfied
+          );
+          for (const child of children) {
+            queue.push({ kind: "updated", modelName: edge.relatedModelName, oldRow: child, patch: childPatch });
+          }
+          for (const check of checks) queue.push(check);
+          break;
+        }
+        case "setNull": {
+          const childPatch = Object.fromEntries(edge.targetFields.map((field) => [field, null]));
+          const children = await readChildren(scope, contract, edge, oldRow);
+          for (const check of await patchRows(scope, contract, edge.relatedModelName, children, childPatch, writes)) {
+            queue.push(check);
+          }
+          break;
+        }
+        case "setDefault": {
+          const children = await readChildren(scope, contract, edge, oldRow);
+          if (children.length === 0) break;
+          const childPatch = buildSetDefaultPatch(contract, edge);
+          for (const check of await patchRows(scope, contract, edge.relatedModelName, children, childPatch, writes)) {
+            queue.push(check);
+          }
+          // A default equal to the row's old values leaves the children referencing them.
+          // Postgres runs its NO ACTION check right after the action.
+          if (
+            (await childExists(scope, contract, meta, edge, oldRow)) &&
+            !(await referencedValuesHeld(scope, contract, model, edge, oldRow))
+          ) {
+            throw restricted();
+          }
+          break;
+        }
       }
-      continue;
-    }
-
-    if (action === "cascade") {
-      const childPatch: Record<string, unknown> = {};
-      for (let i = 0; i < def.localFields.length; i++) {
-        const lf = def.localFields[i]!;
-        const tf = def.targetFields[i]!;
-        if (changedFields.includes(lf)) childPatch[tf] = patch[lf];
-      }
-      const children = await readMutationRows(scope, contract, def.relatedModelName, childWhere);
-      for (const child of children) {
-        await applyReferentialActionsForRowOnUpdate(scope, contract, def.relatedModelName, child, childPatch, visited);
-      }
-      await writeMutationRows(scope, contract, def.relatedModelName, {
-        write: "put-merged",
-        patch: childPatch,
-        where: childWhere,
-      });
-      continue;
-    }
-
-    if (action === "setNull") {
-      const childPatch: Record<string, unknown> = {};
-      for (const targetField of def.targetFields) childPatch[targetField] = null;
-      await writeMutationRows(scope, contract, def.relatedModelName, {
-        write: "put-merged",
-        patch: childPatch,
-        where: childWhere,
-      });
-      continue;
-    }
-
-    if (action === "setDefault") {
-      const childPatch = buildSetDefaultPatch(contract, def);
-      await validateSetDefaultPatch(scope, contract, modelName, def, childPatch, extractKeyFromRow(oldRow, keyPath));
-      await writeMutationRows(scope, contract, def.relatedModelName, {
-        write: "put-merged",
-        patch: childPatch,
-        where: childWhere,
-      });
-      continue;
     }
   }
 }
@@ -1298,7 +1292,7 @@ export async function validateScalarFks(
     const values = def.localFields.map((f) => (f in data ? data[f] : existingRow?.[f]));
     if (values.some((v) => v === null || v === undefined)) continue;
 
-    const exists = await parentExists(scope, contract, meta, def.relatedModelName, def.targetFields, values);
+    const exists = await rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values);
     if (!exists) {
       throw new Error(
         `FK violation on relation '${def.relationName}': no ${def.relatedModelName} with ${describeTuple(def.targetFields, values)}`
@@ -1318,29 +1312,6 @@ function fkCheckNeedsExistingRow(contract: IdbContract, modelName: string, data:
     const set = def.localFields.filter((f) => f in data).length;
     return set > 0 && set < def.localFields.length;
   });
-}
-
-/**
- * Does `parentModel` have a row whose `fields` equal `values`, pairwise?
- *
- * `excludeKey` leaves out one parent row, for checks that run while that row
- * is being deleted or changed.
- */
-async function parentExists(
-  scope: IdbTransactionScope,
-  contract: IdbContract,
-  meta: PlanMeta,
-  parentModel: string,
-  fields: readonly string[],
-  values: readonly unknown[],
-  excludeKey?: IDBValidKey
-): Promise<boolean> {
-  const keyPath = getKeyPath(contract, parentModel);
-  const notExcluded =
-    excludeKey === undefined
-      ? undefined
-      : (row: Record<string, unknown>): boolean => !keyEquals(extractKeyFromRow(row, keyPath), excludeKey);
-  return rowExists(scope, contract, meta, parentModel, fields, values, notExcluded);
 }
 
 /** `id='u1'`, or `orgId='a', id='u1'` for a compound key. */
@@ -1404,6 +1375,9 @@ function addOnUpdateCascadeStores(
   visitedModels.add(modelName);
   for (const edge of getChildEnforcementEdges(contract, modelName)) {
     stores.add(edge.relatedStoreName);
+    if (edge.onUpdate !== "noAction" && edge.onUpdate !== "restrict") {
+      addActionCheckStores(contract, edge.relatedModelName, edge.targetFields, stores);
+    }
     if (edge.onUpdate === "cascade") addOnUpdateCascadeStores(contract, edge.relatedModelName, stores, visitedModels);
   }
 }
@@ -1544,6 +1518,7 @@ async function executeScalarUpdates(
     const oldRows = await readMutationRows(scope, contract, modelName, where, take, window);
     const keyPath = getKeyPath(contract, modelName);
     const results: Record<string, unknown>[] = [];
+    const updates: UpdatedRow[] = [];
     for (const oldRow of oldRows) {
       const rowData = defaultsPerRow ? applyUpdateDefaults(defaults, storeName, data, defaultsCache) : patch;
       const rowPatch = applyFieldUpdates(
@@ -1557,12 +1532,14 @@ async function executeScalarUpdates(
       if (windowed || needsRowForFks || defaultsPerRow) {
         await validateScalarFks(scope, contract, modelName, rowPatch, oldRow);
       }
-      if (enforcesOnUpdate) await applyReferentialActionsForRowOnUpdate(scope, contract, modelName, oldRow, rowPatch);
       const key = extractKeyFromRow(oldRow, keyPath);
       const rows = await scope.execute({ meta, kind: "update", storeName, key, patch: rowPatch } as IdbAtomicPlan);
       const updated = rows[0];
       if (updated) results.push(updated);
+      updates.push({ oldRow, patch: rowPatch });
     }
+    // Like one SQL `UPDATE`, the actions run once every row is written.
+    if (enforcesOnUpdate) await applyOnUpdateActions(scope, contract, modelName, updates);
     return results;
   });
   // The rows come straight from the store, so a field added after they were written is absent.
@@ -1572,9 +1549,9 @@ async function executeScalarUpdates(
 // ── Delete referential action enforcement ─────────────────────────────────────
 
 /**
- * Returns true if the model has at least one child relation (1:N or parent-side
- * 1:1). Every such relation has an `onDelete` action to enforce: `noAction`
- * behaves like `restrict`, which is also the default.
+ * Returns true if the model has at least one child reference to enforce on
+ * delete. Every such reference has an `onDelete` action, `noAction` by
+ * default.
  */
 export function hasEnforceableChildRelations(contract: IdbContract, modelName: string): boolean {
   return getChildEnforcementEdges(contract, modelName).length > 0;
@@ -1590,13 +1567,11 @@ export function collectRelatedStoreNames(contract: IdbContract, modelName: strin
 /**
  * Transitively walks the `onDelete` cascade graph from `modelName`, collecting
  * every store a recursive delete might touch. `cascade` edges are walked
- * further (a cascaded child's own children may themselves cascade);
- * `restrict`/`setNull`/`setDefault` edges still need their store added (each
- * is read or written once) but don't recurse further, since none of them
- * delete the child row. Guarded by a model-level visited set — required
- * because IDB must declare every store a transaction might touch before it
- * opens, so this static walk must terminate even on a self-referential model
- * or a cycle of mutually-cascading models.
+ * further, since a cascaded child's own children may cascade too. Other edges
+ * still need their store, which is read or written once, but aren't walked,
+ * since they don't delete the child. IndexedDB needs every store before the
+ * transaction opens, so the walk visits each model once and ends even on a
+ * self-relation or a cycle of cascades.
  */
 export function collectDeleteStoreNames(contract: IdbContract, modelName: string): string[] {
   const stores = new Set<string>();
@@ -1691,7 +1666,10 @@ async function runDeleteActions(
       switch (edge.onDelete) {
         case "noAction":
         case "restrict": {
-          if (await liveChildExists(scope, contract, edge, row, deleted)) {
+          if (
+            (await liveChildExists(scope, contract, edge, row, deleted)) &&
+            !(edge.onDelete === "noAction" && (await referencedValuesHeld(scope, contract, model, edge, row, deleted)))
+          ) {
             throw deleteRestricted(contract, model, row, edge);
           }
           // The children left are being deleted. Link them so they leave their stores first.
@@ -1721,8 +1699,11 @@ async function runDeleteActions(
             queue.push(check);
           }
           // A default equal to the deleted row's values leaves the children referencing it. Postgres
-          // checks for that right after the action, before any later action can delete them.
-          if (await liveChildExists(scope, contract, edge, row, deleted)) {
+          // runs its NO ACTION check right after the action, before any later action can delete them.
+          if (
+            (await liveChildExists(scope, contract, edge, row, deleted)) &&
+            !(await referencedValuesHeld(scope, contract, model, edge, row, deleted))
+          ) {
             throw deleteRestricted(contract, model, row, edge);
           }
           break;
@@ -1837,6 +1818,27 @@ function deleteRestricted(
     `Cannot delete ${modelName} '${rowKey}': child records exist on relation '${edge.relationName}'. ` +
       `Delete those children first, or declare onDelete: Cascade, SetNull or SetDefault on the foreign-key relation in ${edge.relatedModelName}.`
   );
+}
+
+/**
+ * `true` if a live row of `modelName` now holds the values `row` held in the
+ * fields `edge` references. Postgres's NO ACTION check passes in that case,
+ * since the children still reference an existing row: an earlier action of
+ * the same statement can give another row the values `row` gave up.
+ * RESTRICT skips this check.
+ */
+async function referencedValuesHeld(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  modelName: string,
+  edge: ChildEnforcementEdge,
+  row: Record<string, unknown>,
+  deleted?: DeletedRows
+): Promise<boolean> {
+  const values = referencedValues(edge, row);
+  if (!values) return false;
+  const filter = deleted?.filterFor(contract, modelName);
+  return rowExists(scope, contract, makePlanMeta(contract), modelName, edge.localFields, values, filter);
 }
 
 /**
