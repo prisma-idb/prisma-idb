@@ -362,6 +362,55 @@ export default definePrismaConfig({
 
 For your own schema pipeline, `prepareSqlSchemaWithSync` takes schema text and returns it with the `idb` attributes removed, each plain `Decimal` read as text, and the `Changelog` added. `injectChangelogModelSql` only adds the `Changelog`.
 
+## Upgrade a database to Prisma 8.0.1
+
+Prisma 8.0.1 computes contract hashes in a new way, so you must bring a database set up with a release candidate up to date once. These steps change Prisma's own records and your stored migration files, not your tables.
+
+The commands use `prisma.config.postgres.ts` and `migrations-postgres`, the names from the [sync tutorial](/docs/prisma-8/sync). Replace them if your server config or its migrations folder has another name. You need Node.js 24 or later and PostgreSQL 15 or later.
+
+### If you keep migration files
+
+1. Before you upgrade any package, apply every pending migration to every database.
+
+2. Upgrade the packages, then run two of Prisma's upgrade scripts on the Postgres migrations folder:
+
+   ```sh
+   dir="$(mktemp -d)"
+   curl -fsSL https://registry.npmjs.org/@prisma/orm-postgres/-/orm-postgres-8.0.1.tgz | tar -xz -C "$dir"
+   scripts="$dir/package/skills/prisma-8/upgrading/app/upgrades/8.0.0-rc.25-to-8.0.0-rc.26/scripts"
+   node "$scripts/stored-files-format-version/stored-files-format-version.ts" migrations-postgres
+   node "$scripts/contract-hash-inputs/contract-hash-inputs.ts" migrations-postgres
+   ```
+
+   Pass the Postgres folder, not the whole project. The second script refuses a folder that also holds IndexedDB migrations. `prisma-idb migration plan` upgrades those.
+
+3. Emit the contract:
+
+   ```sh
+   prisma-idb contract emit --config prisma.config.postgres.ts
+   ```
+
+4. Sign each existing database with the last migration you applied in step 1:
+
+   ```sh
+   prisma db sign --no-advance-ref --contract <last applied migration directory> --config prisma.config.postgres.ts
+   ```
+
+   Do this before you deploy a server that runs `prisma db migrate` when it starts, because that command fails on an unsigned database. Without `--contract`, signing fails with `MIGRATION.SIGN_SPACES_NOT_SIGNED` if the current contract has changes the database doesn't have yet.
+
+If you upgrade from a release candidate older than `8.0.0-rc.24`, some releases in between have scripts of their own. Follow `package/skills/prisma-8/references/upgrade-app.md` in the folder you downloaded, and run each script on the Postgres migrations folder.
+
+### If you use `db update`
+
+Emit the contract, then run `prisma db update` once for each database:
+
+```sh
+prisma-idb contract emit --config prisma.config.postgres.ts
+prisma db update --config prisma.config.postgres.ts
+```
+
+This run brings Prisma's records up to date. Until then, `prisma db update --dry-run` fails with `CONTRACT.PRISMA_CONTRACT_SPACE_BEHIND`.
+
 ## Upgrade a database created before 0.10
 
 From `@prisma-idb/sync-server` 0.10, a `DateTime` field is a `timestamptz(3)` column: an instant with millisecond precision, read as a JavaScript `Date`. A database created with an earlier version stores `DateTime` fields as `timestamptz`, which has microsecond precision. Migrate it once to match the contract.
@@ -378,7 +427,9 @@ Prisma counts a lower precision as a change that can lose data, so it asks you t
 
 Run each command with your Postgres config. The commands below use `prisma.config.postgres.ts`, the name from the [sync tutorial](/docs/prisma-8/sync); replace it if your server config has another name. Without `--config`, Prisma reads `prisma.config.ts`, which describes the IndexedDB contract.
 
-1. List the columns that need consent. The dry run lists them under "An apply asks about":
+1. If a release candidate of Prisma 8 set up the database, first [upgrade it to Prisma 8.0.1](#upgrade-a-database-to-prisma-801). With `db update`, that run stops with `CLI.CONSENT_REQUIRED` before it changes your tables, and you can go on to the next step.
+
+2. List the columns that need consent. The dry run lists them under "An apply asks about":
 
    ```sh
    prisma db update --dry-run --config prisma.config.postgres.ts
@@ -390,7 +441,7 @@ Run each command with your Postgres config. The commands below use `prisma.confi
    └─ Alter type of "Todo"."dueAt" to timestamptz(3): --delete Todo.dueAt
    ```
 
-2. Apply the change with one `--delete` for each listed column.
+3. Apply the change with one `--delete` for each listed column.
    - If you keep migration files, plan a migration, then apply it with `prisma db migrate`:
 
      ```sh
