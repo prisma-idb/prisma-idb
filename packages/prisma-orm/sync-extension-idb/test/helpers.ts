@@ -19,7 +19,7 @@ export function testDbName(): string {
   return `sync-extension-idb-test-${++dbCounter}`;
 }
 
-type StoreIndex = { name: string; keyPath: string; unique?: boolean };
+type StoreIndex = { name: string; keyPath: string | string[]; unique?: boolean };
 type StoreSpec = { name: string; keyPath: string | string[]; indexes?: StoreIndex[] };
 
 export const USERS_STORE: StoreSpec = { name: "users", keyPath: "id" };

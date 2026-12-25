@@ -1864,3 +1864,422 @@ describe("onUpdate order", () => {
     ]);
   });
 });
+
+// ── Children written by setNull and setDefault ────────────────────────────────
+
+/**
+ * orgs ← teams ← members. A team's foreign key to its org is part of the key
+ * members reference, so resetting it is an update of a referenced field.
+ * Postgres resets the team with an `UPDATE`, which queues the team's own
+ * actions on its members.
+ */
+function teamContract(options: {
+  teamOnDelete?: "setNull" | "setDefault";
+  teamOnUpdate?: "setNull" | "setDefault";
+  memberOnUpdate: "cascade" | "restrict";
+}) {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Org: {
+        store: "orgs",
+        key: "id",
+        fields: { id: "String", code: "String" },
+        indexes: { byCode: { keyPath: "code", unique: true } },
+        relations: { teams: { to: "Team", cardinality: "1:N", on: { local: ["code"], target: ["orgCode"] } } },
+      },
+      Team: {
+        store: "teams",
+        key: "id",
+        fields: { id: "String", orgCode: "String?", slug: "String" },
+        fieldDefaults: { orgCode: "fallback" },
+        indexes: { byOrgSlug: { keyPath: ["orgCode", "slug"], unique: true } },
+        relations: {
+          org: {
+            to: "Org",
+            cardinality: "N:1",
+            on: { local: ["orgCode"], target: ["code"] },
+            ...(options.teamOnDelete ? { onDelete: options.teamOnDelete } : {}),
+            ...(options.teamOnUpdate ? { onUpdate: options.teamOnUpdate } : {}),
+          },
+          members: {
+            to: "Member",
+            cardinality: "1:N",
+            on: { local: ["orgCode", "slug"], target: ["teamOrg", "teamSlug"] },
+          },
+        },
+      },
+      Member: {
+        store: "members",
+        key: "id",
+        fields: { id: "String", teamOrg: "String?", teamSlug: "String" },
+        relations: {
+          team: {
+            to: "Team",
+            cardinality: "N:1",
+            on: { local: ["teamOrg", "teamSlug"], target: ["orgCode", "slug"] },
+            onUpdate: options.memberOnUpdate,
+          },
+        },
+      },
+    },
+  });
+}
+
+describe("children written by setNull and setDefault", () => {
+  async function seed(contract: ReturnType<typeof teamContract>) {
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", teamOrg: "acme", teamSlug: "core" });
+    env.executor.writes.length = 0;
+    return env;
+  }
+
+  it("runs the child's own onUpdate cascade after a setNull on delete", async () => {
+    const env = await seed(teamContract({ teamOnDelete: "setNull", memberOnUpdate: "cascade" }));
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: null, teamSlug: "core" }]);
+    expect(env.executor.writes).toEqual(["teams:update:t1", "members:update:m1", "orgs:delete:o1"]);
+  });
+
+  it("rolls the delete back when the child's own onUpdate restricts the setNull", async () => {
+    const env = await seed(teamContract({ teamOnDelete: "setNull", memberOnUpdate: "restrict" }));
+
+    await expect(env.orm["orgs"]!.delete("o1")).rejects.toThrow(/Cannot update Team 't1'.*relation 'members'/);
+
+    expect(await getAllRows(env.db, "orgs")).toHaveLength(1);
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: "acme", slug: "core" }]);
+  });
+
+  it("runs the child's own onUpdate cascade after a setDefault on update", async () => {
+    const env = await seed(teamContract({ teamOnUpdate: "setDefault", memberOnUpdate: "cascade" }));
+    await env.orm["orgs"]!.create({ id: "o2", code: "fallback" });
+    env.executor.writes.length = 0;
+
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ code: "acme2" });
+
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: "fallback", slug: "core" }]);
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: "fallback", teamSlug: "core" }]);
+    expect(env.executor.writes).toEqual(["orgs:update:o1", "teams:update:t1", "members:update:m1"]);
+  });
+  it("runs the child's own onUpdate cascade after a setDefault on delete", async () => {
+    const env = await seed(teamContract({ teamOnDelete: "setDefault", memberOnUpdate: "cascade" }));
+    await env.orm["orgs"]!.create({ id: "o2", code: "fallback" });
+    env.executor.writes.length = 0;
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: "fallback", teamSlug: "core" }]);
+    expect(env.executor.writes).toEqual(["teams:update:t1", "members:update:m1", "orgs:delete:o1"]);
+  });
+
+  it("runs the child's own onUpdate cascade after a setNull on update", async () => {
+    const env = await seed(teamContract({ teamOnUpdate: "setNull", memberOnUpdate: "cascade" }));
+
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ code: "acme2" });
+
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: null, teamSlug: "core" }]);
+    expect(env.executor.writes).toEqual(["orgs:update:o1", "teams:update:t1", "members:update:m1"]);
+  });
+
+  // Postgres queues each reset team's onUpdate behind the rows already queued,
+  // so both teams are written before either member.
+  it("queues the child's own onUpdate behind the other rows the setNull resets", async () => {
+    const env = await seed(teamContract({ teamOnDelete: "setNull", memberOnUpdate: "cascade" }));
+    await env.orm["teams"]!.create({ id: "t2", orgCode: "acme", slug: "web" });
+    await env.orm["members"]!.create({ id: "m2", teamOrg: "acme", teamSlug: "web" });
+    env.executor.writes.length = 0;
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(env.executor.writes).toEqual([
+      "teams:update:t1",
+      "teams:update:t2",
+      "members:update:m1",
+      "members:update:m2",
+      "orgs:delete:o1",
+    ]);
+  });
+});
+
+/**
+ * users ← slots ← widgets. A slot is deleted through `doomedBy` and reset
+ * through `owner`, and widgets cascade both ways from the slot. Postgres
+ * deletes `gone`'s widget before `kept`'s update cascades onto the unique
+ * value that widget held.
+ */
+const slotModels = {
+  User: { store: "users", key: "id", fields: { id: "String" } },
+  Slot: {
+    store: "slots",
+    key: "id",
+    fields: { id: "String", a: "String", b: "String", doomedBy: "String?" },
+    fieldDefaults: { a: "d" },
+    indexes: { byAB: { keyPath: ["a", "b"], unique: true } },
+    relations: {
+      doomer: { to: "User", cardinality: "N:1", on: { local: ["doomedBy"], target: ["id"] }, onDelete: "cascade" },
+      owner: { to: "User", cardinality: "N:1", on: { local: ["a"], target: ["id"] }, onDelete: "setDefault" },
+    },
+  },
+  Widget: {
+    store: "widgets",
+    key: "id",
+    fields: { id: "String", a: "String", b: "String" },
+    indexes: { byA: { keyPath: "a", unique: true } },
+    relations: {
+      slot: {
+        to: "Slot",
+        cardinality: "N:1",
+        on: { local: ["a", "b"], target: ["a", "b"] },
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      },
+    },
+  },
+} as const;
+
+const slotContract = defineContract({ family: idbFamilyPack, target: idbTargetPack, models: slotModels });
+
+describe("a cascade inside a delete", () => {
+  it("takes a unique value a row the delete removes still holds", async () => {
+    const env = await setup(slotContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "p" });
+    await env.orm["users"]!.create({ id: "d" });
+    await env.orm["slots"]!.create({ id: "kept", a: "p", b: "1", doomedBy: null });
+    await env.orm["slots"]!.create({ id: "gone", a: "d", b: "2", doomedBy: "p" });
+    await env.orm["widgets"]!.create({ id: "wk", a: "p", b: "1" });
+    await env.orm["widgets"]!.create({ id: "wg", a: "d", b: "2" });
+
+    await env.orm["users"]!.delete("p");
+
+    expect(await getAllRows(env.db, "slots")).toEqual([{ id: "kept", a: "d", b: "1", doomedBy: null }]);
+    expect(await getAllRows(env.db, "widgets")).toEqual([{ id: "wk", a: "d", b: "1" }]);
+  });
+
+  it("refuses when a row still references the widget that holds the value", async () => {
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          ...slotModels,
+          Part: {
+            store: "parts",
+            key: "id",
+            fields: { id: "String", widgetId: "String" },
+            relations: {
+              widget: { to: "Widget", cardinality: "N:1", on: { local: ["widgetId"], target: ["id"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    await env.orm["users"]!.create({ id: "p" });
+    await env.orm["users"]!.create({ id: "d" });
+    await env.orm["slots"]!.create({ id: "kept", a: "p", b: "1", doomedBy: null });
+    await env.orm["slots"]!.create({ id: "gone", a: "d", b: "2", doomedBy: "p" });
+    await env.orm["widgets"]!.create({ id: "wk", a: "p", b: "1" });
+    await env.orm["widgets"]!.create({ id: "wg", a: "d", b: "2" });
+    await env.orm["parts"]!.create({ id: "x", widgetId: "wg" });
+
+    await expect(env.orm["users"]!.delete("p")).rejects.toThrow(
+      "Cannot set Widget 'wk' to its parent's new values on relation 'Widget.slot': Widget 'wg', which this delete also removes, " +
+        "still holds that value in unique index 'byA', and rows still reference it through actions that haven't run. " +
+        "Change or delete the rows that reference Widget 'wg' first, then retry."
+    );
+    expect(await getAllRows(env.db, "widgets")).toHaveLength(2);
+  });
+});
+
+describe("rows an action writes, one at a time", () => {
+  // Postgres runs a reset row's own actions and then its foreign-key check
+  // before it moves on to the next row. t1's default org doesn't exist, so
+  // its check fails before t2's member can restrict t2's reset.
+  it("checks each reset row's foreign key before the next row's actions", async () => {
+    const env = await setup(teamContract({ teamOnDelete: "setDefault", memberOnUpdate: "restrict" }));
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "a" });
+    await env.orm["teams"]!.create({ id: "t2", orgCode: "acme", slug: "b" });
+    await env.orm["members"]!.create({ id: "m2", teamOrg: "acme", teamSlug: "b" });
+
+    await expect(env.orm["orgs"]!.delete("o1")).rejects.toThrow(/Team 't1'/);
+    expect(await getAllRows(env.db, "orgs")).toHaveLength(1);
+  });
+});
+
+/**
+ * orgs ← teams ← members ← badges. A team's reset org nulls the key members
+ * reference, a member's reset team nulls the key badges reference, and badges
+ * cascade. The update must open every store along the chain.
+ */
+const chainContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    Org: {
+      store: "orgs",
+      key: "id",
+      fields: { id: "String", code: "String" },
+      indexes: { byCode: { keyPath: "code", unique: true } },
+    },
+    Team: {
+      store: "teams",
+      key: "id",
+      fields: { id: "String", orgCode: "String?", slug: "String" },
+      indexes: { byOrgSlug: { keyPath: ["orgCode", "slug"], unique: true } },
+      relations: {
+        org: { to: "Org", cardinality: "N:1", on: { local: ["orgCode"], target: ["code"] }, onUpdate: "setNull" },
+      },
+    },
+    Member: {
+      store: "members",
+      key: "id",
+      fields: { id: "String", teamOrg: "String?", teamSlug: "String?", name: "String" },
+      indexes: { byTeamName: { keyPath: ["teamOrg", "teamSlug", "name"], unique: true } },
+      relations: {
+        team: {
+          to: "Team",
+          cardinality: "N:1",
+          on: { local: ["teamOrg", "teamSlug"], target: ["orgCode", "slug"] },
+          onUpdate: "setNull",
+        },
+      },
+    },
+    Badge: {
+      store: "badges",
+      key: "id",
+      fields: { id: "String", memberOrg: "String?", memberSlug: "String?", memberName: "String" },
+      relations: {
+        member: {
+          to: "Member",
+          cardinality: "N:1",
+          on: { local: ["memberOrg", "memberSlug", "memberName"], target: ["teamOrg", "teamSlug", "name"] },
+          onUpdate: "cascade",
+        },
+      },
+    },
+  },
+});
+
+describe("a chain of setNull actions", () => {
+  it("reaches a row three relations away", async () => {
+    const env = await setup(chainContract);
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", teamOrg: "acme", teamSlug: "core", name: "ann" });
+    await env.orm["badges"]!.create({ id: "b1", memberOrg: "acme", memberSlug: "core", memberName: "ann" });
+
+    await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ code: "acme2" });
+
+    expect(await getAllRows(env.db, "badges")).toEqual([
+      { id: "b1", memberOrg: null, memberSlug: null, memberName: "ann" },
+    ]);
+  });
+});
+
+/**
+ * The same chain, where members also reference their org directly with
+ * `onDelete: Cascade`. Postgres runs the members' cascade first, since
+ * `members` sorts before `teams`, so by the time the teams are reset the
+ * cascaded members are already gone.
+ */
+function memberOrgContract(memberOnUpdate: "cascade" | "restrict" | "setDefault") {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Org: {
+        store: "orgs",
+        key: "id",
+        fields: { id: "String", code: "String" },
+        indexes: { byCode: { keyPath: "code", unique: true } },
+        relations: { teams: { to: "Team", cardinality: "1:N", on: { local: ["code"], target: ["orgCode"] } } },
+      },
+      Team: {
+        store: "teams",
+        key: "id",
+        fields: { id: "String", orgCode: "String?", slug: "String" },
+        indexes: { byOrgSlug: { keyPath: ["orgCode", "slug"], unique: true } },
+        relations: {
+          org: { to: "Org", cardinality: "N:1", on: { local: ["orgCode"], target: ["code"] }, onDelete: "setNull" },
+          members: {
+            to: "Member",
+            cardinality: "1:N",
+            on: { local: ["orgCode", "slug"], target: ["teamOrg", "teamSlug"] },
+          },
+        },
+      },
+      Member: {
+        store: "members",
+        key: "id",
+        fields: { id: "String", orgId: "String", teamOrg: "String?", teamSlug: "String" },
+        fieldDefaults: { teamOrg: "fallback", teamSlug: "core" },
+        indexes: { byTeam: { keyPath: ["teamOrg", "teamSlug"], unique: true } },
+        relations: {
+          org: { to: "Org", cardinality: "N:1", on: { local: ["orgId"], target: ["id"] }, onDelete: "cascade" },
+          team: {
+            to: "Team",
+            cardinality: "N:1",
+            on: { local: ["teamOrg", "teamSlug"], target: ["orgCode", "slug"] },
+            onUpdate: memberOnUpdate,
+          },
+        },
+      },
+    },
+  });
+}
+
+describe("children the same delete already removed", () => {
+  it("doesn't let a deleted child restrict the setNull", async () => {
+    const env = await setup(memberOrgContract("restrict"));
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", orgId: "o1", teamOrg: "acme", teamSlug: "core" });
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "members")).toEqual([]);
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: null, slug: "core" }]);
+  });
+
+  it("doesn't write a deleted child the setNull would cascade to", async () => {
+    const env = await setup(memberOrgContract("cascade"));
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", orgId: "o1", teamOrg: "acme", teamSlug: "core" });
+    env.executor.writes.length = 0;
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "members")).toEqual([]);
+    expect(env.executor.writes).toEqual(["teams:update:t1", "members:delete:m1", "orgs:delete:o1"]);
+  });
+
+  it("lets a setDefault take a unique value that a deleted child holds", async () => {
+    const env = await setup(memberOrgContract("setDefault"));
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["orgs"]!.create({ id: "o2", code: "fallback" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "core" });
+    await env.orm["teams"]!.create({ id: "t2", orgCode: "fallback", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", orgId: "o2", teamOrg: "acme", teamSlug: "core" });
+    await env.orm["members"]!.create({ id: "m2", orgId: "o1", teamOrg: "fallback", teamSlug: "core" });
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "members")).toEqual([
+      { id: "m1", orgId: "o2", teamOrg: "fallback", teamSlug: "core" },
+    ]);
+  });
+});
