@@ -199,8 +199,8 @@ function applyQuery(base: IdbStoreAccessor<never, never>, query: Query) {
   let result = base;
   if (query.where) result = result.where(() => query.where!);
   if (query.orderBy) result = result.orderBy(query.orderBy);
-  if (query.skip !== undefined) result = result.skip(query.skip);
-  if (query.take !== undefined) result = result.take(query.take);
+  if (query.skip !== undefined) result = result.offset(query.skip);
+  if (query.take !== undefined) result = result.limit(query.take);
   return result;
 }
 
@@ -538,8 +538,8 @@ it("aggregate and groupBy reapply residual filters and ignore collection paginat
     const expected = await oracle(db, { where });
     const query = accessor(driver)
       .where(() => where)
-      .skip(100)
-      .take(0);
+      .offset(100)
+      .limit(0);
     const aggregate = await query.aggregate((a) => ({ count: a.count(), sum: a.sum("rank" as never) }));
     expect(aggregate).toEqual({ count: expected.length, sum: 7 });
     const groups = await query
@@ -584,7 +584,7 @@ function oracleWrite(db: IDBDatabase, where: IdbFilterExpr | undefined, patch?: 
   });
 }
 
-type WriteOperation = "updateAll" | "updateCount" | "deleteAll" | "deleteCount" | "update";
+type WriteOperation = "updateAll" | "updateAndCount" | "deleteAll" | "deleteAndCount" | "update";
 
 async function compareWrite(
   db: IDBDatabase,
@@ -603,13 +603,13 @@ async function compareWrite(
           .where(all())
           .updateAll(patch as never)
           .toArray()
-      : operation === "updateCount"
-        ? await base.where(all()).updateCount(patch as never)
+      : operation === "updateAndCount"
+        ? await base.where(all()).updateAndCount(patch as never)
         : operation === "deleteAll"
           ? await base.where(all()).deleteAll().toArray()
-          : operation === "deleteCount"
-            ? await base.where(all()).deleteCount()
-            : await base.where(all()).update(patch as never);
+          : operation === "deleteAndCount"
+            ? await base.where(all()).deleteAndCount()
+            : await base.where(all()).updateFirst(patch as never);
   const actualStore = await oracle(db, {});
   await seed(db, rows);
   const expected = await oracleWrite(
@@ -653,7 +653,7 @@ it("matches full-scan write results, counts and contents for planned ranges and 
           andExpr([f("rank", "gt", rank), f("rank", "lt", rank)]),
         ];
         for (const where of filters) {
-          for (const operation of ["updateAll", "updateCount", "deleteAll", "deleteCount"] as const)
+          for (const operation of ["updateAll", "updateAndCount", "deleteAll", "deleteAndCount"] as const)
             await compareWrite(db, driver, rows, where, operation, { rank: rank + 1, category: "b", label: "moved" });
         }
         // Single-row lookup is unique so its selected row is deterministic.
@@ -664,7 +664,7 @@ it("matches full-scan write results, counts and contents for planned ranges and 
   });
 });
 
-it.each(["updateAll", "updateCount"] as const)(
+it.each(["updateAll", "updateAndCount"] as const)(
   "%s rejects primary-key changes without persisting a partial write",
   async (operation) => {
     await withDatabase(async (db, driver) => {
@@ -675,7 +675,7 @@ it.each(["updateAll", "updateCount"] as const)(
         // Exercise untyped callers too: primary keys are excluded from the typed patch API.
         const patch = { id: "new", label: "changed" } as never;
         const bulk = query.where(all());
-        const result = operation === "updateAll" ? bulk.updateAll(patch).toArray() : bulk.updateCount(patch);
+        const result = operation === "updateAll" ? bulk.updateAll(patch).toArray() : bulk.updateAndCount(patch);
         await expect(result).rejects.toMatchObject({ code: "PRIMARY_KEY_CHANGE_UNSUPPORTED" });
         expect(await oracle(db, {})).toEqual(rows);
       }
@@ -701,13 +701,13 @@ it("updates each row once when keys move into a later range or out of the walked
       { id: "i3", category: "c", rank: 1, label: "z" },
     ];
     const where = andExpr([f("category", "eq", "b"), f("rank", "in", [1, 2])]);
-    for (const operation of ["updateAll", "updateCount"] as const)
+    for (const operation of ["updateAll", "updateAndCount"] as const)
       await compareWrite(db, driver, compoundRows, where, operation, { rank: 2 }, compoundContract);
     // A single-row write limits matches globally, rather than once per range.
     await seed(db, rows);
     const updated = await accessor(driver)
       .where(() => f("category", "in", ["a", "b"]))
-      .update({ label: "one" } as never);
+      .updateFirst({ label: "one" } as never);
     expect(updated).not.toBeNull();
     expect((await oracle(db, {})).filter((row) => row["label"] === "one")).toHaveLength(1);
   });

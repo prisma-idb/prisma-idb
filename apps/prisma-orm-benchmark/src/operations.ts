@@ -178,7 +178,7 @@ export const operationDefinitions: readonly Definition[] = [
     SHORT
   ),
   read("find-order-by-indexed-take", "findMany, orderBy indexed field, take 10", (c) =>
-    c.orm.items.orderBy({ score: "asc" }).take(10).all().toArray()
+    c.orm.items.orderBy({ score: "asc" }).limit(10).all().toArray()
   ),
   read("count-eq-indexed", "count, eq on indexed field", (c) => c.orm.items.where({ category: "c3" }).count(), FAST),
   read("count-lt-indexed", "count, lt on indexed field (1%)", (c, n) =>

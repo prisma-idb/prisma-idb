@@ -26,14 +26,14 @@ await db.orm.note.create({ id: "n2" }); // stores tags: []
 Use an update callback to change an element. `push` accepts one element:
 
 ```ts
-await db.orm.note.where({ id: "n1" }).update((u) => [u.tags.push("review")]);
-await db.orm.note.where({ id: "n1" }).update((u) => [u.tags.addToSet("review")]);
-await db.orm.note.where({ id: "n1" }).update((u) => [u.tags.pull("draft")]);
-await db.orm.note.where({ id: "n1" }).update((u) => [u.tags.pop(-1)]);
-await db.orm.note.where({ id: "n1" }).update((u) => [u.tags.set([])]);
+await db.orm.note.where({ id: "n1" }).updateFirst((u) => [u.tags.push("review")]);
+await db.orm.note.where({ id: "n1" }).updateFirst((u) => [u.tags.addToSet("review")]);
+await db.orm.note.where({ id: "n1" }).updateFirst((u) => [u.tags.pull("draft")]);
+await db.orm.note.where({ id: "n1" }).updateFirst((u) => [u.tags.pop(-1)]);
+await db.orm.note.where({ id: "n1" }).updateFirst((u) => [u.tags.set([])]);
 ```
 
-Use a plain patch to replace the entire array: `.update({ tags: ["published"] })`. The same operations work in `updateAll`, `updateCount`, and the update arm of `upsert`. Specify at most one operation per field in a callback.
+Use a plain patch to replace the entire array: `.updateFirst({ tags: ["published"] })`. The same operations work in `updateAll`, `updateAndCount`, and the update arm of `upsert`. Specify at most one operation per field in a callback.
 
 Compare a complete list with `eq`. Array order matters:
 

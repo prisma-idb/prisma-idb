@@ -167,13 +167,13 @@ describe("PSL @onCreate and @onUpdate generators", () => {
     expect(empty["code"]).toBeNull();
   });
 
-  it("advances @onUpdate(now()) on update()", async () => {
+  it("advances @onUpdate(now()) on updateFirst()", async () => {
     client = await openClient(contract);
     const events = client.orm["event"]!;
     const old = new Date("2020-01-01T00:00:00.000Z");
     await events.create({ name: "first", touchedAt: old });
 
-    const updated = (await events.where({ id: 1 }).update({ name: "renamed" })) as Record<string, unknown>;
+    const updated = (await events.where({ id: 1 }).updateFirst({ name: "renamed" })) as Record<string, unknown>;
 
     expect((updated["touchedAt"] as Date).getTime()).toBeGreaterThan(old.getTime());
   });
@@ -229,7 +229,7 @@ describe("@onUpdate(...) generators across several rows", () => {
     const posts = await seed();
     const before = new Set((await posts.all().toArray()).map((row) => (row as Record<string, unknown>)["token"]));
 
-    await client!.orm["author"]!.where({ id: "a1" }).update({
+    await client!.orm["author"]!.where({ id: "a1" }).updateFirst({
       posts: (rel: { disconnect(): unknown }) => rel.disconnect(),
     } as never);
 
@@ -299,7 +299,7 @@ describe("@onUpdate(...) generators on fields other rows depend on", () => {
   }
 
   const disconnectPosts = () =>
-    client!.orm["author"]!.where({ id: "a1" }).update({
+    client!.orm["author"]!.where({ id: "a1" }).updateFirst({
       posts: (rel: { disconnect(): unknown }) => rel.disconnect(),
     } as never);
 
@@ -369,7 +369,7 @@ describe("@onUpdate(...) generators on fields other rows depend on", () => {
     await client.orm["note"]!.create({ id: "n1", authorId: "a1", tenantId: "t1", stamp });
 
     await expect(
-      client.orm["author"]!.where({ id: "a1" }).update({
+      client.orm["author"]!.where({ id: "a1" }).updateFirst({
         notes: (rel: { disconnect(): unknown }) => rel.disconnect(),
       } as never)
     ).rejects.toThrow(/FK violation on relation 'batch'/);
@@ -418,13 +418,13 @@ describe("TypeScript-authored execution defaults", () => {
       }
     });
 
-    it("advances onUpdate: gen.now() on update() but leaves now() alone", async () => {
+    it("advances onUpdate: gen.now() on updateFirst() but leaves now() alone", async () => {
       client = await openClient(contract);
       const events = client.orm["event"]!;
       const old = new Date("2020-01-01T00:00:00.000Z");
       await events.create({ name: "first", createdAt: old, touchedAt: old });
 
-      const updated = (await events.where({ id: 1 }).update({ name: "renamed" })) as Record<string, unknown>;
+      const updated = (await events.where({ id: 1 }).updateFirst({ name: "renamed" })) as Record<string, unknown>;
 
       expect(updated["createdAt"]).toEqual(old);
       expect((updated["touchedAt"] as Date).getTime()).toBeGreaterThan(old.getTime());

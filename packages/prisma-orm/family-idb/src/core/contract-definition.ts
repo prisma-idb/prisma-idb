@@ -90,7 +90,7 @@ export interface IdbFieldNode {
    * It does not fill the field on `create()`; `executionDefault` does that.
    */
   readonly literalDefault?: string | number | boolean;
-  /** The generators that fill the field on `create()` and `update()`. */
+  /** The generators that fill the field on `create()` and updates. */
   readonly executionDefault?: IdbExecutionDefaultNode;
 }
 

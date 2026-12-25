@@ -138,7 +138,7 @@ describe.each([false, true])("Decimal key identity (compound primary key: %s)", 
       await items.create({ id: "1", group: "a", amount: "10" });
       await items.create({ id: "2", group: "a", amount: "20" });
       await expect(items.create({ id: "3", group: "a", amount: "1e1" })).rejects.toMatchObject({ code: "ADD_FAILED" });
-      await expect(items.where({ id: "2.0" }).update({ amount: "10.00" })).rejects.toMatchObject({
+      await expect(items.where({ id: "2.0" }).updateFirst({ amount: "10.00" })).rejects.toMatchObject({
         code: "PUT_FAILED",
       });
       await expect(items.where(all()).updateAll({ amount: "30" }).toArray()).rejects.toMatchObject({
@@ -160,7 +160,7 @@ describe.each([false, true])("Decimal key identity (compound primary key: %s)", 
   it("updates, upserts and deletes by numeric identity while retaining an equal primary-key patch", async () => {
     const { items } = await setup(compound);
     await items.create({ id: "10", group: "a", amount: "20" });
-    expect(await items.where({ id: "10.00" }).update({ id: "1e1", note: "updated" })).toMatchObject({
+    expect(await items.where({ id: "10.00" }).updateFirst({ id: "1e1", note: "updated" })).toMatchObject({
       id: "10",
       note: "updated",
     });
@@ -196,9 +196,9 @@ describe.each([false, true])("Decimal key identity (compound primary key: %s)", 
     const { items, buckets } = await setup(compound);
     await items.create({ id: "1", group: "a", amount: "10" });
     await items.create({ id: "2", group: "a", amount: "20" });
-    await expect(items.where({ id: "2.0" }).update({ id: "1.00" })).rejects.toMatchObject({ code: "PUT_FAILED" });
+    await expect(items.where({ id: "2.0" }).updateFirst({ id: "1.00" })).rejects.toMatchObject({ code: "PUT_FAILED" });
     await expect(
-      items.where({ id: "2.00" }).update({
+      items.where({ id: "2.00" }).updateFirst({
         amount: "1e1",
         bucket: (rel: { create(data: unknown): unknown }) => rel.create({ id: "bucket" }),
       } as never)

@@ -79,7 +79,7 @@ function space<T extends Contract>(contract: T, migrations: MigrationPackage[]):
 interface UserAccessor {
   create(data: Record<string, unknown>): Promise<unknown>;
   findUnique(key: string): Promise<unknown>;
-  where(filter: Record<string, unknown>): { update(data: Record<string, unknown>): Promise<unknown> };
+  where(filter: Record<string, unknown>): { updateFirst(data: Record<string, unknown>): Promise<unknown> };
 }
 const usersOf = (orm: unknown) => (orm as { users: UserAccessor }).users;
 
@@ -91,7 +91,7 @@ describe("migrated outbox push", () => {
     const options = { factory, dbName, extensions: [idbSyncExtension] };
     const old = await createAutoMigratingSyncIdbClient({ ...options, contractSpace: space(oldContract, [baseline]) });
     await old.withoutTracking((orm) => usersOf(orm).create({ id: scopeKey, legacyName: "Before" }));
-    await usersOf(old.orm).where({ id: scopeKey }).update({ legacyName: "Unsent edit" });
+    await usersOf(old.orm).where({ id: scopeKey }).updateFirst({ legacyName: "Unsent edit" });
     await old.close();
 
     // The SQL fixture represents the server after its matching legacyName → name migration.

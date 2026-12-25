@@ -54,7 +54,7 @@
         },
         {
           label: "Update",
-          query: `orm.users.where({ id: "u1" }).update({ name: "Alice Updated", score: 200 })`,
+          query: `orm.users.where({ id: "u1" }).updateFirst({ name: "Alice Updated", score: 200 })`,
         },
         { label: "Update All", query: `orm.users.where(all()).updateAll({ active: false })` },
         { label: "Delete", query: `orm.users.delete("u1")` },
@@ -84,7 +84,7 @@
         },
         {
           label: "Update Views",
-          query: `orm.posts.where({ id: "p1" }).update({ views: 100 })`,
+          query: `orm.posts.where({ id: "p1" }).updateFirst({ views: 100 })`,
         },
         { label: "Delete", query: `orm.posts.delete("p1")` },
       ],

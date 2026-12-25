@@ -46,7 +46,7 @@ This is a correctness requirement, not a performance trade-off. IndexedDB has no
 
 ### Memory and latency
 
-- **Memory.** All matching rows are in memory at once. On a store with 100,000 records, `all()` is expensive. IndexedDB is meant for moderately sized client-side data. For large stores, page through results with `skip()` and `take()`.
+- **Memory.** All matching rows are in memory at once. On a store with 100,000 records, `all()` is expensive. IndexedDB is meant for moderately sized client-side data. For large stores, page through results with `offset()` and `limit()`.
 - **Latency.** The caller gets the first row only after the last one has been read. For local storage the scan is fast, so this is acceptable.
 
 ### Sorting and pagination
@@ -64,11 +64,11 @@ For IndexedDB, all rows are already in memory before `onRow` is first called. As
 - **Aborting doesn't stop the scan.** The remaining rows have already been read. They just haven't been handed to the caller yet.
 - **Observing still works.** Logging, metrics and cache population behave correctly. They just see rows from a finished scan.
 
-To limit how many rows are read, use `take()` on the query, not an early exit in `onRow`:
+To limit how many rows are read, use `limit()` on the query, not an early exit in `onRow`:
 
 ```ts
 // Limits the scan itself: the cursor stops after 100 rows.
-const rows = await db.users.take(100).all().toArray();
+const rows = await db.users.limit(100).all().toArray();
 ```
 
 The framework's `RuntimeMiddleware` type says `onRow` fires "per row as the driver yields". Our implementation meets that: it fires once per row, in order. It just doesn't stream. Middleware written for backpressure won't work on IndexedDB and should say so. The `IdbMiddleware` type in `runtime-idb/src/idb-middleware.ts` documents this limitation.

@@ -235,7 +235,7 @@ const SCENARIOS: readonly Scenario[] = [
   { name: "findMany: compound index prefix", run: (o) => o["items"].where({ orgId: "o1" }).all().toArray() },
   {
     name: "findMany: orderBy indexed field, take 10",
-    run: (o) => o["items"].orderBy({ score: "asc" }).take(10).all().toArray(),
+    run: (o) => o["items"].orderBy({ score: "asc" }).limit(10).all().toArray(),
   },
   {
     name: "findMany: indexed in with orderBy and take 2",
@@ -243,7 +243,7 @@ const SCENARIOS: readonly Scenario[] = [
       o["items"]
         .where(() => fieldFilter("category", "in", ["c1", "c2"]))
         .orderBy({ category: "desc" })
-        .take(2)
+        .limit(2)
         .all()
         .toArray(),
   },
@@ -254,7 +254,7 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "findMany: compound suffix page with residual filter",
     run: (o) =>
-      o["items"].where({ orgId: "o1", status: "closed" }).orderBy({ rank: "desc" }).skip(1).take(2).all().toArray(),
+      o["items"].where({ orgId: "o1", status: "closed" }).orderBy({ rank: "desc" }).offset(1).limit(2).all().toArray(),
   },
   {
     name: "findFirst: descending Date history suffix",
@@ -320,7 +320,7 @@ const SCENARIOS: readonly Scenario[] = [
   },
   {
     name: "update: eq on indexed field",
-    run: (o) => o["items"].where({ category: "c3" }).update({ status: "archived" }),
+    run: (o) => o["items"].where({ category: "c3" }).updateFirst({ status: "archived" }),
   },
   {
     name: "upsert: primary-key existing-row lookup",

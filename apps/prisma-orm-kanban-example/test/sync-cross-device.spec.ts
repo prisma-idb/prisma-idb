@@ -36,7 +36,7 @@ test("a board created on one device appears on another after sync", async ({ dev
 
 /**
  * Regression test for the bug that motivated this suite: board rename,
- * todo edit, and toggle-complete all go through `.where({ id }).update(...)`
+ * todo edit, and toggle-complete all go through `.where({ id }).updateFirst(...)`
  * with no scalar FK field in the patch — the plan-level path in
  * sync-executor.ts that used to write the outbox payload as `{ patch, where:
  * <raw filter tree> }` instead of `{ patch, key }`. The server had no way to

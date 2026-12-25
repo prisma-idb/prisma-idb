@@ -418,7 +418,7 @@ export class SyncInterceptorExecutor implements IdbQueryExecutorWithTransaction 
     if (ast.kind !== "create" && ast.kind !== "delete") {
       throw new Error(
         `SyncInterceptorExecutor: a "${ast.kind}" plan on the synced model ${modelName} can't be synced, ` +
-          "so it was not written. Use the ORM's own update(), updateAll() or deleteAll() methods, " +
+          "so it was not written. Use the ORM's own updateFirst(), updateAll() or deleteAll() methods, " +
           "or leave the model out of trackedModels."
       );
     }

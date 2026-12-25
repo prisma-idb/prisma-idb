@@ -38,7 +38,7 @@ type Field = { gt(v: number): unknown; lt(v: number): unknown; eq(v: number): un
 type ReadQuery = {
   all(): { toArray(): Promise<Row[]> };
   orderBy(order: Record<string, "asc" | "desc">): ReadQuery;
-  take(count: number): ReadQuery;
+  limit(count: number): ReadQuery;
 };
 type Readings = {
   create(row: Row): Promise<unknown>;
@@ -149,7 +149,7 @@ it.each([
           )
         )
         .orderBy({ indexed: order })
-        .take(1)
+        .limit(1)
         .all()
         .toArray();
 
@@ -217,7 +217,9 @@ it("accepts ±Infinity as a list element and refuses NaN there", async () => {
 
 it("accepts ±Infinity in an update and refuses NaN there", async () => {
   const update = (id: string, patch: Partial<Row>) =>
-    (readings as unknown as { where(f: object): { update(p: object): Promise<unknown> } }).where({ id }).update(patch);
+    (readings as unknown as { where(f: object): { updateFirst(p: object): Promise<unknown> } })
+      .where({ id })
+      .updateFirst(patch);
   await update("one", { indexed: Infinity, plain: -Infinity });
   expect(await readings.findUnique("one")).toEqual({ id: "one", indexed: Infinity, plain: -Infinity });
   await expect(update("one", { plain: NaN })).rejects.toThrow(IdbRecordValidationError);

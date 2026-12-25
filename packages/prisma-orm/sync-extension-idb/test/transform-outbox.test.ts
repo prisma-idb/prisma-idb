@@ -86,7 +86,7 @@ async function seed(factory: IDBFactory) {
   await rawUsers.create({ id: "update", name: "Before", enabled: true, obsolete: "old" });
   await rawUsers.create({ id: "delete", name: "Delete", enabled: true, obsolete: "old" });
   await users.create({ id: "create", name: "Create", enabled: true, obsolete: "old" });
-  await users.where({ id: "update" }).update({ name: "Edited", enabled: false, obsolete: "old" });
+  await users.where({ id: "update" }).updateFirst({ name: "Edited", enabled: false, obsolete: "old" });
   await users.delete("delete");
   const events = await scanAll(client, "_idb_sync_outbox");
   await client.close();

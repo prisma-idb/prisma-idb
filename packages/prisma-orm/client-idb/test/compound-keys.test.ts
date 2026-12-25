@@ -154,9 +154,9 @@ describe("compound primary key — CRUD", () => {
     expect(await getAllRows(db, "memberships")).toHaveLength(0);
   });
 
-  it("update() (via where()) patches a row without disturbing its compound key", async () => {
+  it("updateFirst() (via where()) patches a row without disturbing its compound key", async () => {
     const orm = idbOrm({ contract: membershipContract, executor });
-    const updated = await orm["memberships"]!.where({ userId: "u1" } as never).update({ role: "owner" } as never);
+    const updated = await orm["memberships"]!.where({ userId: "u1" } as never).updateFirst({ role: "owner" } as never);
     expect(updated).toMatchObject({ orgId: "org1", userId: "u1", role: "owner" });
   });
 
@@ -506,7 +506,7 @@ describe("cascade cycle-guard with a compound-keyed self-referential model", () 
     const orm = idbOrm({ contract: selfReferentialCompoundContract, executor });
     await orm["nodes"]!.create({ treeId: "t1", nodeId: "x", parentNodeId: null, name: "X" } as never);
     await orm["nodes"]!.create({ treeId: "t1", nodeId: "y", parentNodeId: "x", name: "Y" } as never);
-    await orm["nodes"]!.where({ treeId: "t1", nodeId: "x" } as never).update({ parentNodeId: "y" } as never);
+    await orm["nodes"]!.where({ treeId: "t1", nodeId: "x" } as never).updateFirst({ parentNodeId: "y" } as never);
 
     await orm["nodes"]!.delete(["t1", "x"] as never);
 
