@@ -2402,44 +2402,49 @@ describe("restrict — shared-primary-key 1:1 (child's own PK is the FK)", () =>
 // A child row with a null foreign-key field references no parent (SQL's
 // MATCH SIMPLE), so a parent whose referenced field is null has no children,
 // however many unrelated children carry null foreign keys.
-describe("restrict — null in the parent's referenced fields", () => {
-  const contract = defineContract({
-    family: idbFamilyPack,
-    target: idbTargetPack,
-    models: {
-      Org: {
-        store: "orgs",
-        key: "id",
-        fields: { id: "String", orgId: "String?", handle: "String?" },
-        indexes: { byOrgHandle: { keyPath: ["orgId", "handle"], unique: true } },
-        relations: {
-          members: {
-            to: "Member",
-            cardinality: "1:N",
-            on: { local: ["orgId", "handle"], target: ["memberOrgId", "memberHandle"] },
+describe("referential actions — null in the parent's referenced fields", () => {
+  type Action = "restrict" | "cascade" | "setNull" | "setDefault";
+  function contractFor(action: Action) {
+    return defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Org: {
+          store: "orgs",
+          key: "id",
+          fields: { id: "String", orgId: "String?", handle: "String?" },
+          indexes: { byOrgHandle: { keyPath: ["orgId", "handle"], unique: true } },
+          relations: {
+            members: {
+              to: "Member",
+              cardinality: "1:N",
+              on: { local: ["orgId", "handle"], target: ["memberOrgId", "memberHandle"] },
+            },
+          },
+        },
+        Member: {
+          store: "members",
+          key: "id",
+          fields: { id: "String", memberOrgId: "String?", memberHandle: "String?" },
+          // SetDefault would point a member at the "full" org.
+          fieldDefaults: { memberOrgId: "A", memberHandle: "h" },
+          relations: {
+            org: {
+              to: "Org",
+              cardinality: "N:1",
+              on: { local: ["memberOrgId", "memberHandle"], target: ["orgId", "handle"] },
+              onDelete: action,
+              onUpdate: action,
+              index: false,
+            },
           },
         },
       },
-      Member: {
-        store: "members",
-        key: "id",
-        fields: { id: "String", memberOrgId: "String?", memberHandle: "String?" },
-        relations: {
-          org: {
-            to: "Org",
-            cardinality: "N:1",
-            on: { local: ["memberOrgId", "memberHandle"], target: ["orgId", "handle"] },
-            onDelete: "restrict",
-            onUpdate: "restrict",
-            index: false,
-          },
-        },
-      },
-    },
-  });
+    });
+  }
 
-  async function seed() {
-    const { db, orm } = await setup(contract, {
+  async function seed(action: Action = "restrict") {
+    const { db, orm } = await setup(contractFor(action), {
       orgs: { keyPath: "id", unique: { byOrgHandle: ["orgId", "handle"] } },
       members: "id",
     });
@@ -2452,6 +2457,40 @@ describe("restrict — null in the parent's referenced fields", () => {
     await orm["members"]!.create({ id: "m-empty", memberOrgId: null, memberHandle: null });
     return { db, orm, members: await getAllRows(db, "members") };
   }
+
+  // SetNull on the fully null parent is left out: rewriting nulls with nulls leaves the rows as they were.
+  it.each(
+    (["cascade", "setNull", "setDefault"] as const).flatMap((action) =>
+      (["partial", "empty"] as const)
+        .filter((parent) => action !== "setNull" || parent !== "empty")
+        .flatMap((parent) => (["delete", "update"] as const).map((operation) => [action, operation, parent] as const))
+    )
+  )("%s on %s of the %s parent leaves rows with null foreign keys alone", async (action, operation, parent) => {
+    const { db, orm, members } = await seed(action);
+    try {
+      if (operation === "delete") {
+        await orm["orgs"]!.delete(parent);
+      } else {
+        await orm["orgs"]!.where({ id: parent }).updateFirst({ handle: "h2" });
+      }
+      expect(await getAllRows(db, "members")).toEqual(members);
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([false, true])("disconnect: ignores a partly null parent key (with criteria: %s)", async (withFilter) => {
+    const { db, orm, members } = await seed();
+    try {
+      await orm["orgs"]!.where({ id: "partial" }).updateFirst({
+        members: (rel: { disconnect(criteria?: { id: string }[]): unknown }) =>
+          withFilter ? rel.disconnect([{ id: "m-partial" }]) : rel.disconnect(),
+      });
+      expect(await getAllRows(db, "members")).toEqual(members);
+    } finally {
+      db.close();
+    }
+  });
 
   it("delete: removes a parent with a partly null tuple and leaves the children alone", async () => {
     const { db, orm, members } = await seed();
