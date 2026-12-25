@@ -7,6 +7,7 @@ import type {
   FieldTypesFromDomain,
   NamespaceId,
   ProfileHashBase,
+  RelationKeys,
   StorageHashBase,
 } from "@prisma-idb/target-idb/contract-types";
 import type { CodecTypes as IdbCodecTypes, IdbContractWithTypeMaps, IdbTypeMaps } from "@prisma-idb/target-idb/pack";

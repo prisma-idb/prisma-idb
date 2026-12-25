@@ -20,7 +20,7 @@ async function project(): Promise<string> {
     join(cwd, "package.json"),
     JSON.stringify({
       type: "module",
-      devDependencies: { "@prisma/orm-postgres": "8.0.0-rc.18", "@prisma-idb/target-idb": "workspace:*" },
+      devDependencies: { "@prisma/orm-postgres": "^8.0.1", "@prisma-idb/target-idb": "workspace:*" },
     })
   );
   await writeFile(
@@ -120,6 +120,43 @@ void wrongKey;
         getNewLine: () => "\n",
       })
     ).toBe("");
+  }, 60_000);
+
+  // `skipLibCheck` hides errors inside `contract.d.ts`, where an unresolved name silently becomes `any`.
+  it("emits declarations that name only types they import", async () => {
+    const cwd = await project();
+    await writeFile(
+      join(cwd, "schema.prisma"),
+      `
+model User {
+  id String @id
+  posts Post[]
+}
+model Post {
+  id String @id
+  author User @relation(fields: [authorId], references: [id])
+  authorId String
+}
+`
+    );
+    await emit(cwd);
+    await emit(cwd, "prisma.config.postgres.ts");
+    const declarations = ["browser", "server"].map((name) => join(cwd, `generated/${name}.d.ts`));
+    const program = ts.createProgram(declarations, {
+      noEmit: true,
+      strict: true,
+      module: ts.ModuleKind.Preserve,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+      types: [],
+      lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.esnext.disposable.d.ts"],
+    });
+    for (const path of declarations) {
+      const source = program.getSourceFile(path)!;
+      expect(source.text).toContain("[RelationKeys]");
+      const errors = program.getSemanticDiagnostics(source).map(({ messageText }) => messageText);
+      expect(errors, path).toEqual([]);
+    }
   }, 60_000);
 
   it("emits a typed contract with decoded line breaks in store and index names", async () => {
