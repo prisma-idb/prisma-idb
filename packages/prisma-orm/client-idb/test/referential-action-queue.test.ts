@@ -998,3 +998,439 @@ describe("setDefault checks", () => {
     expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorCode: "used" }]);
   });
 });
+
+// ── setDefault onto a unique value a deleted row holds ────────────────────────
+
+/** Node.prevId is unique, resets to "root", and references Node.id. */
+const linkedListContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    Node: {
+      store: "nodes",
+      key: "id",
+      fields: { id: "String", prevId: "String?", tag: "String?" },
+      fieldDefaults: { prevId: "root" },
+      indexes: { byPrev: { keyPath: "prevId", unique: true } },
+      relations: {
+        prev: { to: "Node", cardinality: "N:1", on: { local: ["prevId"], target: ["id"] }, onDelete: "setDefault" },
+        next: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["prevId"] } },
+      },
+    },
+  },
+});
+
+/**
+ * Post.owner cascades, and the unique Post.assigneeId resets to "system".
+ * Comment.post cascades.
+ */
+const assigneeContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    User: {
+      store: "users",
+      key: "id",
+      fields: { id: "String" },
+      relations: {
+        owned: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
+        assigned: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["assigneeId"] } },
+      },
+    },
+    Post: {
+      store: "posts",
+      key: "id",
+      fields: { id: "String", ownerId: "String", assigneeId: "String" },
+      fieldDefaults: { assigneeId: "system" },
+      indexes: { byAssignee: { keyPath: "assigneeId", unique: true } },
+      relations: {
+        owner: { to: "User", cardinality: "N:1", on: { local: ["ownerId"], target: ["id"] }, onDelete: "cascade" },
+        assignee: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["assigneeId"], target: ["id"] },
+          onDelete: "setDefault",
+        },
+        comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
+      },
+    },
+    Comment: {
+      store: "comments",
+      key: "id",
+      fields: { id: "String", postId: "String" },
+      relations: {
+        post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] }, onDelete: "cascade" },
+      },
+    },
+  },
+});
+
+describe("setDefault onto a unique value a deleted row holds", () => {
+  it("removes a matched row early to free the value for another matched row's child", async () => {
+    // Postgres removes a and b at once, so c can take a's "root".
+    const env = await setup(linkedListContract);
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "root", prevId: null, tag: null });
+    await env.orm["nodes"]!.create({ id: "a", prevId: "root", tag: "drop" });
+    await env.orm["nodes"]!.create({ id: "b", prevId: null, tag: "drop" });
+    await env.orm["nodes"]!.create({ id: "c", prevId: "b", tag: null });
+    env.executor.writes.length = 0;
+
+    await env.orm["nodes"]!.where({ tag: "drop" }).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "c", prevId: "root", tag: null },
+      { id: "root", prevId: null, tag: null },
+    ]);
+    expect(env.executor.writes).toEqual(["nodes:delete:a", "nodes:update:c", "nodes:delete:b"]);
+  });
+
+  it("still rejects two children that take the same freed value, and rolls back", async () => {
+    // c takes "root" once a is removed, then y conflicts with c. Postgres
+    // rejects the second update with a unique violation.
+    const env = await setup(linkedListContract);
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "root", prevId: null, tag: null });
+    await env.orm["nodes"]!.create({ id: "a", prevId: "root", tag: "drop" });
+    await env.orm["nodes"]!.create({ id: "b", prevId: null, tag: "drop" });
+    await env.orm["nodes"]!.create({ id: "c", prevId: "b", tag: null });
+    await env.orm["nodes"]!.create({ id: "x", prevId: null, tag: "drop" });
+    await env.orm["nodes"]!.create({ id: "y", prevId: "x", tag: null });
+    const before = await getAllRows(env.db, "nodes");
+    env.executor.writes.length = 0;
+
+    await expect(env.orm["nodes"]!.where({ tag: "drop" }).deleteAll().toArray()).rejects.toThrow(/ConstraintError/);
+    expect(await getAllRows(env.db, "nodes")).toEqual(before);
+    // c took the freed value; y's update is the one that failed.
+    expect(env.executor.writes).toEqual(["nodes:delete:a", "nodes:update:c", "nodes:update:y"]);
+  });
+
+  it("removes the deleted row itself first when its child takes its value", async () => {
+    // Removing a from root → a → b links b to root, the value a held.
+    const env = await setup(linkedListContract);
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "root", prevId: null, tag: null });
+    await env.orm["nodes"]!.create({ id: "a", prevId: "root", tag: null });
+    await env.orm["nodes"]!.create({ id: "b", prevId: "a", tag: null });
+    env.executor.writes.length = 0;
+
+    await env.orm["nodes"]!.delete("a");
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "b", prevId: "root", tag: null },
+      { id: "root", prevId: null, tag: null },
+    ]);
+    expect(env.executor.writes).toEqual(["nodes:delete:a", "nodes:update:b"]);
+  });
+
+  it("matches a Decimal value the deleted row spells differently", async () => {
+    // a holds prevRef "1.00", which equals the default 1 as a number, so b
+    // can take it only once a is gone.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Node: {
+          store: "nodes",
+          key: "id",
+          fields: { id: "String", ref: "Decimal", prevRef: "Decimal?" },
+          fieldDefaults: { prevRef: "1" },
+          indexes: { byRef: { keyPath: "ref", unique: true }, byPrev: { keyPath: "prevRef", unique: true } },
+          relations: {
+            prev: {
+              to: "Node",
+              cardinality: "N:1",
+              on: { local: ["prevRef"], target: ["ref"] },
+              onDelete: "setDefault",
+            },
+            next: { to: "Node", cardinality: "1:N", on: { local: ["ref"], target: ["prevRef"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "root", ref: "1", prevRef: null });
+    await env.orm["nodes"]!.create({ id: "a", ref: "2", prevRef: "1.00" });
+    await env.orm["nodes"]!.create({ id: "b", ref: "3", prevRef: "2" });
+
+    await env.orm["nodes"]!.delete("a");
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([
+      { id: "b", ref: "3", prevRef: "1" },
+      { id: "root", ref: "1", prevRef: null },
+    ]);
+  });
+
+  it("refuses to remove a row early while a setNull action still has to change a row that references it", async () => {
+    // Postgres accepts this delete. The client can't tell yet whether a later
+    // action deletes the note, whose delete must reach the outbox before a's.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Node: {
+          store: "nodes",
+          key: "id",
+          fields: { id: "String", prevId: "String?" },
+          fieldDefaults: { prevId: "root" },
+          indexes: { byPrev: { keyPath: "prevId", unique: true } },
+          relations: {
+            prev: { to: "Node", cardinality: "N:1", on: { local: ["prevId"], target: ["id"] }, onDelete: "setDefault" },
+            next: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["prevId"] } },
+            notes: { to: "Note", cardinality: "1:N", on: { local: ["id"], target: ["nodeId"] } },
+          },
+        },
+        Note: {
+          store: "notes",
+          key: "id",
+          fields: { id: "String", nodeId: "String?" },
+          relations: {
+            node: { to: "Node", cardinality: "N:1", on: { local: ["nodeId"], target: ["id"] }, onDelete: "setNull" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "root", prevId: null });
+    await env.orm["nodes"]!.create({ id: "a", prevId: "root" });
+    await env.orm["nodes"]!.create({ id: "b", prevId: "a" });
+    await env.orm["notes"]!.create({ id: "n", nodeId: "a" });
+    const before = await getAllRows(env.db, "nodes");
+
+    await expect(env.orm["nodes"]!.delete("a")).rejects.toThrow(
+      "Cannot set Node 'b' to its default on relation 'next': Node 'a', which this delete also removes, " +
+        "still holds that value in unique index 'byPrev', and rows still reference it through actions that haven't run. " +
+        "Change or delete the rows that reference Node 'a' first, then retry."
+    );
+    expect(await getAllRows(env.db, "nodes")).toEqual(before);
+    expect(await getAllRows(env.db, "notes")).toEqual([{ id: "n", nodeId: "a" }]);
+  });
+
+  it("names the deleted row below the holder that still has references to resolve", async () => {
+    // Deleting u cascades to p1 and then to v. p1's cascade reaches c1 before
+    // v resets p2 to "system", which p1 holds. c1's own cascade to r1 hasn't
+    // run, so p1 can't leave its store yet.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", managerId: "String?" },
+          relations: {
+            owned: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
+            assigned: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["assigneeId"] } },
+            reports: { to: "User", cardinality: "1:N", on: { local: ["id"], target: ["managerId"] } },
+            manager: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["managerId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", ownerId: "String", assigneeId: "String" },
+          fieldDefaults: { assigneeId: "system" },
+          indexes: { byAssignee: { keyPath: "assigneeId", unique: true } },
+          relations: {
+            owner: { to: "User", cardinality: "N:1", on: { local: ["ownerId"], target: ["id"] }, onDelete: "cascade" },
+            assignee: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["assigneeId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+            comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
+          },
+        },
+        Comment: {
+          store: "comments",
+          key: "id",
+          fields: { id: "String", postId: "String" },
+          relations: {
+            post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] }, onDelete: "cascade" },
+            replies: { to: "Reply", cardinality: "1:N", on: { local: ["id"], target: ["commentId"] } },
+          },
+        },
+        Reply: {
+          store: "replies",
+          key: "id",
+          fields: { id: "String", commentId: "String" },
+          relations: {
+            comment: {
+              to: "Comment",
+              cardinality: "N:1",
+              on: { local: ["commentId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system", managerId: null });
+    await env.orm["users"]!.create({ id: "u", managerId: null });
+    await env.orm["users"]!.create({ id: "v", managerId: "u" });
+    await env.orm["users"]!.create({ id: "other", managerId: null });
+    await env.orm["posts"]!.create({ id: "p1", ownerId: "u", assigneeId: "system" });
+    await env.orm["posts"]!.create({ id: "p2", ownerId: "other", assigneeId: "v" });
+    await env.orm["comments"]!.create({ id: "c1", postId: "p1" });
+    await env.orm["replies"]!.create({ id: "r1", commentId: "c1" });
+
+    await expect(env.orm["users"]!.delete("u")).rejects.toThrow(
+      "Cannot set Post 'p2' to its default on relation 'assigned': Post 'p1', which this delete also removes, " +
+        "still holds that value in unique index 'byAssignee', and Comment 'c1', which it removes with it, " +
+        "is still referenced through actions that haven't run. Change or delete the rows that reference Comment 'c1' first, then retry."
+    );
+    expect(await getAllRows(env.db, "users")).toHaveLength(4);
+    expect(await getAllRows(env.db, "replies")).toHaveLength(1);
+  });
+
+  it("removes a cascaded row early when no row references it", async () => {
+    // The owner cascade reaches p1, which holds "system". The assignee reset
+    // then gives p2 that value. Postgres has already removed p1.
+    const env = await setup(assigneeContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["users"]!.create({ id: "u" });
+    await env.orm["users"]!.create({ id: "other" });
+    await env.orm["posts"]!.create({ id: "p1", ownerId: "u", assigneeId: "system" });
+    await env.orm["posts"]!.create({ id: "p2", ownerId: "other", assigneeId: "u" });
+    env.executor.writes.length = 0;
+
+    await env.orm["users"]!.delete("u");
+
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p2", ownerId: "other", assigneeId: "system" }]);
+    expect(env.executor.writes).toEqual(["posts:delete:p1", "posts:update:p2", "users:delete:u"]);
+  });
+
+  it("removes the deleted rows below a holder with it, once each and children first", async () => {
+    // Deleting u cascades to v, then to x. p1 and p3 hold (system, slot), and
+    // u holds mentorId "system". Each must leave its store before p2, p4 and
+    // w take those values, after the deleted rows that reference it. p3 is
+    // found only after p1 has left. Postgres accepts this delete.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", managerId: "String?", mentorId: "String?" },
+          fieldDefaults: { mentorId: "system" },
+          indexes: { byMentor: { keyPath: "mentorId", unique: true } },
+          relations: {
+            owned: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["ownerId"] } },
+            assigned: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["assigneeId"] } },
+            reports: { to: "User", cardinality: "1:N", on: { local: ["id"], target: ["managerId"] } },
+            mentees: { to: "User", cardinality: "1:N", on: { local: ["id"], target: ["mentorId"] } },
+            manager: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["managerId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+            mentor: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["mentorId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", ownerId: "String", assigneeId: "String", slot: "Int" },
+          fieldDefaults: { assigneeId: "system" },
+          indexes: { byAssigneeSlot: { keyPath: ["assigneeId", "slot"], unique: true } },
+          relations: {
+            owner: { to: "User", cardinality: "N:1", on: { local: ["ownerId"], target: ["id"] }, onDelete: "cascade" },
+            assignee: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["assigneeId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+            comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
+          },
+        },
+        Comment: {
+          store: "comments",
+          key: "id",
+          fields: { id: "String", postId: "String" },
+          relations: {
+            post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] }, onDelete: "cascade" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system", managerId: null, mentorId: null });
+    await env.orm["users"]!.create({ id: "other", managerId: null, mentorId: null });
+    await env.orm["users"]!.create({ id: "u", managerId: null, mentorId: "system" });
+    await env.orm["users"]!.create({ id: "v", managerId: "u", mentorId: null });
+    await env.orm["users"]!.create({ id: "x", managerId: "v", mentorId: null });
+    await env.orm["users"]!.create({ id: "w", managerId: null, mentorId: "x" });
+    await env.orm["posts"]!.create({ id: "p1", ownerId: "u", assigneeId: "system", slot: 1 });
+    await env.orm["posts"]!.create({ id: "p2", ownerId: "other", assigneeId: "v", slot: 1 });
+    await env.orm["posts"]!.create({ id: "p3", ownerId: "x", assigneeId: "system", slot: 2 });
+    await env.orm["posts"]!.create({ id: "p4", ownerId: "other", assigneeId: "x", slot: 2 });
+    await env.orm["comments"]!.create({ id: "c1", postId: "p1" });
+    env.executor.writes.length = 0;
+
+    await env.orm["users"]!.delete("u");
+
+    expect(await getAllRows(env.db, "users")).toEqual([
+      { id: "other", managerId: null, mentorId: null },
+      { id: "system", managerId: null, mentorId: null },
+      { id: "w", managerId: null, mentorId: "system" },
+    ]);
+    expect(await getAllRows(env.db, "posts")).toEqual([
+      { id: "p2", ownerId: "other", assigneeId: "system", slot: 1 },
+      { id: "p4", ownerId: "other", assigneeId: "system", slot: 2 },
+    ]);
+    expect(await getAllRows(env.db, "comments")).toEqual([]);
+    expect(env.executor.writes).toEqual([
+      "comments:delete:c1",
+      "posts:delete:p1",
+      "posts:update:p2",
+      "posts:delete:p3",
+      "posts:update:p4",
+      "users:delete:x",
+      "users:delete:v",
+      "users:delete:u",
+      "users:update:w",
+    ]);
+  });
+
+  it("refuses when the holder's own cascades haven't run yet", async () => {
+    // p1's comment must leave the outbox before p1, but p1's cascade to it
+    // runs later in the queue. Postgres accepts this delete; the client
+    // refuses it rather than write the deletes out of order.
+    const env = await setup(assigneeContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["users"]!.create({ id: "u" });
+    await env.orm["users"]!.create({ id: "other" });
+    await env.orm["posts"]!.create({ id: "p1", ownerId: "u", assigneeId: "system" });
+    await env.orm["posts"]!.create({ id: "p2", ownerId: "other", assigneeId: "u" });
+    await env.orm["comments"]!.create({ id: "c1", postId: "p1" });
+
+    await expect(env.orm["users"]!.delete("u")).rejects.toThrow(
+      "Cannot set Post 'p2' to its default on relation 'assigned': Post 'p1', which this delete also removes, " +
+        "still holds that value in unique index 'byAssignee', and rows still reference it through actions that haven't run. " +
+        "Change or delete the rows that reference Post 'p1' first, then retry."
+    );
+    expect(await getAllRows(env.db, "posts")).toHaveLength(2);
+    expect(await getAllRows(env.db, "comments")).toHaveLength(1);
+  });
+});
