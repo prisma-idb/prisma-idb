@@ -45,7 +45,7 @@ export type IdbModelStorage = {
 };
 ```
 
-These types live in `target-idb/src/core/idb-contract-types.ts`. As in Prisma, only the relation that holds the foreign key declares actions: `@relation(fields: ..., references: ..., onDelete: ..., onUpdate: ...)` in a Prisma schema, or `onDelete`/`onUpdate` on an `"N:1"` relation in the TypeScript contract builder. PSL rejects actions on a back-relation list, and TypeScript rejects them on a `"1:N"` or `"1:1"` relation.
+These types live in `target-idb/src/core/idb-contract-types.ts`. As in Prisma, only the relation that holds the foreign key declares actions: `@relation(fields: ..., references: ..., onDelete: ..., onUpdate: ...)` in a Prisma schema, or `onDelete`/`onUpdate` on an `"N:1"` relation in the TypeScript contract builder. PSL rejects actions on a back-relation, list or singular, and TypeScript rejects them on a `"1:N"` or `"1:1"` relation.
 
 `foreignKeys` lists every `"N:1"` relation of the model, with or without actions, in declaration order. It is a list rather than a map keyed by relation name because emitting a contract sorts object keys, and Postgres runs foreign-key actions in the order the constraints were created. Upstream's SQL contract keeps its foreign keys in a list for the same reason.
 

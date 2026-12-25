@@ -1000,4 +1000,29 @@ model Profile {
     await expect(db.orm["user"]!.delete("u1")).rejects.toThrow(/child records exist on relation 'Profile.user'/);
     expect(await rows("user")).toHaveLength(1);
   });
+
+  it("enforces a one-to-one whose parent declares a singular backrelation", async () => {
+    const db = await open(
+      contractFromPsl(`
+model User {
+  id      String   @id
+  email   String   @unique
+  profile Profile?
+}
+
+model Profile {
+  id        String @id
+  userEmail String @unique
+  user      User   @relation(fields: [userEmail], references: [email], onUpdate: Cascade)
+}
+`)
+    );
+    await db.orm["user"]!.create({ id: "u1", email: "a@e.com" });
+    await db.orm["profile"]!.create({ id: "pr1", userEmail: "a@e.com" });
+
+    await db.orm["user"]!.where({ id: "u1" }).updateFirst({ email: "b@e.com" });
+    expect(await rows("profile")).toEqual([{ id: "pr1", userEmail: "b@e.com" }]);
+    await expect(db.orm["user"]!.delete("u1")).rejects.toThrow(/child records exist on relation 'profile'/);
+    expect(await rows("profile")).toHaveLength(1);
+  });
 });

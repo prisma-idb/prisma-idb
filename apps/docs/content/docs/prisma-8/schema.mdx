@@ -174,8 +174,11 @@ model Todo {
 - **Cardinality.** One-to-one, many-to-one, and one-to-many relations are supported. A many-to-many relation requires an explicit join model.
 - **Compound foreign keys.** The `fields` and `references` lists pair the field names by position. For example, `@relation(fields: [orgId, userId], references: [orgId, id])`.
 - **Unique references.** `references` must name the parent's `@id` fields, or fields that one `@unique` or `@@unique([...])` covers exactly, in any order, as a Postgres foreign key requires. Otherwise contract emission fails with `IDB_NON_UNIQUE_RELATION_REFERENCE`. A wider `@@unique` doesn't count.
-- **Optional relations.** A relation field with `fields` is optional (`User?`) exactly when one of its foreign-key fields is optional. Otherwise contract emission fails with `IDB_INVALID_RELATION`.
-- **Referential actions.** `onDelete` and `onUpdate` each default to `NoAction`, as in Postgres. Both accept `Cascade`, `SetNull`, `SetDefault`, `Restrict`, and `NoAction`. `NoAction` also passes when another row now holds the values the children reference. `SetNull` needs every foreign-key field to be optional.
+- **Optionality.** On the side that holds the foreign key, declare an optional relation (`user User?`) when any foreign-key field is optional. Declare a required relation (`user User`) when every foreign-key field is required. A mismatch reports `IDB_INVALID_RELATION`.
+- **Singular backrelations.** The other side of a one-to-one is a singular backrelation without `fields`, such as `profile Profile?`. It must be optional, and the foreign key it pairs with must be unique (`userId String @unique`). Otherwise authoring reports `IDB_INVALID_RELATION`.
+- **Relation names.** When two models are joined by more than one relation, name both sides with the same string, as in `@relation("Written", ...)` on the foreign key and `@relation("Written")` on the backrelation. A backrelation without a matching name that fits several foreign keys reports `IDB_AMBIGUOUS_BACKRELATION`.
+- **Actions on a backrelation.** Declare `onDelete` and `onUpdate` on the relation field that has `fields` and `references`. A backrelation that declares them reports `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY`.
+- **Referential actions.** `onDelete` and `onUpdate` each default to `NoAction`, as in Postgres. Both accept `Cascade`, `SetNull`, `SetDefault`, `Restrict`, and `NoAction`. `NoAction` also passes when another row now holds the values the children reference. `SetNull` requires every foreign-key field to be optional, or it reports `IDB_INVALID_RELATION`.
 
 The client enforces foreign keys and referential actions. See [Foreign keys and referential actions](/docs/prisma-8/api/writing#foreign-keys-and-referential-actions) for the write rules.
 
@@ -232,7 +235,7 @@ IDB refuses an attribute it has no use for. Silently dropping it would change wh
 
 | Attribute                                      | What IDB does                                                                                                 |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `@map`                                         | Accepts it, so one schema can serve IndexedDB and SQL.                                                        |
+| `@map`                                         | Accepts it, so one schema can serve IndexedDB and SQL. A backrelation has no column, so it refuses `@map`.    |
 | `@@type` on an enum                            | Ignores it. IDB stores every enum as a string.                                                                |
 | Any other on an enum                           | Fails to compile with `PSL_EXTENSION_UNKNOWN_BLOCK_ATTRIBUTE`.                                                |
 | Any other, such as `@db.VarChar` or `@@schema` | Fails to compile with `PSL_UNSUPPORTED_FIELD_ATTRIBUTE` (field) or `PSL_UNSUPPORTED_MODEL_ATTRIBUTE` (model). |

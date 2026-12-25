@@ -1,0 +1,280 @@
+{
+  "contract": {
+    "domain": {
+      "namespaces": {
+        "unbound": {
+          "models": {
+            "Avatar": {
+              "fields": {
+                "id": {
+                  "nullable": false,
+                  "type": {
+                    "codecId": "idb/string@1",
+                    "kind": "scalar"
+                  }
+                },
+                "userEmail": {
+                  "nullable": false,
+                  "type": {
+                    "codecId": "idb/string@1",
+                    "kind": "scalar"
+                  }
+                }
+              },
+              "relations": {
+                "user": {
+                  "cardinality": "N:1",
+                  "nullable": false,
+                  "on": {
+                    "localFields": [
+                      "userEmail"
+                    ],
+                    "targetFields": [
+                      "email"
+                    ]
+                  },
+                  "to": {
+                    "model": "User",
+                    "namespace": "unbound"
+                  }
+                }
+              },
+              "storage": {
+                "foreignKeys": [
+                  {
+                    "relation": "user"
+                  }
+                ],
+                "keyPath": "id",
+                "storeName": "avatar"
+              }
+            },
+            "Profile": {
+              "fields": {
+                "id": {
+                  "nullable": false,
+                  "type": {
+                    "codecId": "idb/string@1",
+                    "kind": "scalar"
+                  }
+                },
+                "userId": {
+                  "nullable": false,
+                  "type": {
+                    "codecId": "idb/string@1",
+                    "kind": "scalar"
+                  }
+                }
+              },
+              "relations": {
+                "user": {
+                  "cardinality": "N:1",
+                  "nullable": false,
+                  "on": {
+                    "localFields": [
+                      "userId"
+                    ],
+                    "targetFields": [
+                      "id"
+                    ]
+                  },
+                  "to": {
+                    "model": "User",
+                    "namespace": "unbound"
+                  }
+                }
+              },
+              "storage": {
+                "foreignKeys": [
+                  {
+                    "onDelete": "cascade",
+                    "relation": "user"
+                  }
+                ],
+                "keyPath": "id",
+                "storeName": "profile"
+              }
+            },
+            "User": {
+              "fields": {
+                "email": {
+                  "nullable": false,
+                  "type": {
+                    "codecId": "idb/string@1",
+                    "kind": "scalar"
+                  }
+                },
+                "id": {
+                  "nullable": false,
+                  "type": {
+                    "codecId": "idb/string@1",
+                    "kind": "scalar"
+                  }
+                }
+              },
+              "relations": {
+                "avatar": {
+                  "cardinality": "1:1",
+                  "nullable": true,
+                  "on": {
+                    "localFields": [
+                      "email"
+                    ],
+                    "targetFields": [
+                      "userEmail"
+                    ]
+                  },
+                  "to": {
+                    "model": "Avatar",
+                    "namespace": "unbound"
+                  }
+                },
+                "profile": {
+                  "cardinality": "1:1",
+                  "nullable": true,
+                  "on": {
+                    "localFields": [
+                      "id"
+                    ],
+                    "targetFields": [
+                      "userId"
+                    ]
+                  },
+                  "to": {
+                    "model": "Profile",
+                    "namespace": "unbound"
+                  }
+                }
+              },
+              "storage": {
+                "keyPath": "id",
+                "storeName": "user"
+              }
+            }
+          }
+        }
+      }
+    },
+    "extensions": {},
+    "meta": {},
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
+    "roots": {
+      "avatar": {
+        "model": "Avatar",
+        "namespace": "unbound"
+      },
+      "profile": {
+        "model": "Profile",
+        "namespace": "unbound"
+      },
+      "user": {
+        "model": "User",
+        "namespace": "unbound"
+      }
+    },
+    "storage": {
+      "namespaces": {
+        "unbound": {
+          "entries": {},
+          "id": "unbound"
+        }
+      },
+      "storageHash": "bd82bf8e6919b3b1659ca6260af1ca4783dcfb36af3dba5e3f5a417ebaac0786",
+      "stores": {
+        "avatar": {
+          "indexes": {
+            "userEmail": {
+              "keyPath": "userEmail",
+              "unique": true
+            }
+          },
+          "keyPath": "id",
+          "record": {
+            "fields": {
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "userEmail": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "model": "Avatar"
+          }
+        },
+        "profile": {
+          "indexes": {
+            "userId": {
+              "keyPath": "userId",
+              "unique": true
+            }
+          },
+          "keyPath": "id",
+          "record": {
+            "fields": {
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "model": "Profile"
+          }
+        },
+        "user": {
+          "indexes": {
+            "email_unique": {
+              "keyPath": "email",
+              "unique": true
+            }
+          },
+          "keyPath": "id",
+          "record": {
+            "fields": {
+              "email": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "model": "User"
+          }
+        }
+      }
+    },
+    "target": "idb",
+    "targetFamily": "idb"
+  },
+  "error": null,
+  "hashes": {
+    "executionHash": null,
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "bd82bf8e6919b3b1659ca6260af1ca4783dcfb36af3dba5e3f5a417ebaac0786"
+  }
+}

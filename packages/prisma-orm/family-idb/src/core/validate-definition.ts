@@ -509,7 +509,7 @@ function relationHasExclusion(
 
 /** Find a backrelation's declared owning side by its join coordinates. */
 function excludedInverse(model: IdbModelNode, relation: IdbRelationNode, definition: IdbContractDefinition): boolean {
-  if (relation.cardinality !== "1:N") return false;
+  if (relation.cardinality === "N:1") return false;
   const target = definition.models.find((node) => node.modelName === relation.to);
   return (
     target?.relations.some(
@@ -787,7 +787,7 @@ function validateBackrelations(model: IdbModelNode, definition: IdbContractDefin
     if (!relation.unresolvedBackrelation && !excludedInverse(model, relation, definition)) continue;
     report(
       "IDB_UNRESOLVED_BACKRELATION",
-      `Backrelation field "${model.modelName}.${relation.name}" (list of ${relation.to}) has no matching @relation in "${relation.to}" pointing to "${model.modelName}". Add @relation(fields: [...], references: [...]) to the FK field in "${relation.to}".`,
+      `Backrelation field "${model.modelName}.${relation.name}" (${relation.cardinality === "1:N" ? "list of " : ""}${relation.to}) has no matching @relation in "${relation.to}" pointing to "${model.modelName}". Add @relation(fields: [...], references: [...]) to the FK field in "${relation.to}".`,
       ["models", model.modelName, "fields", relation.name]
     );
   }

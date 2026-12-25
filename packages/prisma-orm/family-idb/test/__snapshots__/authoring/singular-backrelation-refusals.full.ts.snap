@@ -1,0 +1,5 @@
+{
+  "contract": null,
+  "error": "IDB_INVALID_RELATION: Relation \"User.profile\" is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a \"Profile\" row exists. Make the relation optional. If \"User\" holds the foreign key, make this relation the side that holds it: cardinality \"N:1\" in TypeScript, or @relation(fields: [...], references: [...]) in PSL.\nIDB_INVALID_RELATION: Relation \"User.avatar\" is one-to-one, but the foreign key on \"Avatar\" (\"userId\") isn't unique, so several \"Avatar\" rows could point at one \"User\". Add a unique index on the foreign-key fields, or make the relation a list.",
+  "hashes": null
+}
