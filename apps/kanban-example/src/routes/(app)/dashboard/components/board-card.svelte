@@ -12,7 +12,8 @@
   let { board }: { board: Prisma.BoardGetPayload<{ include: { todos: true } }> } = $props();
 </script>
 
-<Card.Root class="mb-2">
+<!-- The card draws its border as an outer ring. The 1px margin keeps the scroll area from clipping it. -->
+<Card.Root class="m-px mb-2">
   <Card.Header>
     <Card.Title>{board.name}</Card.Title>
     <Card.Action>
