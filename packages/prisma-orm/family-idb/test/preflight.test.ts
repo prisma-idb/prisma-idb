@@ -276,7 +276,7 @@ describe("runPreflight", () => {
   });
 
   it.each([
-    { name: "missing index", ops: [], message: 'Index "byEmail" defined in contract is missing' },
+    { name: "missing index", ops: [], message: 'Index "byEmail" defined in the contract is missing from the database' },
     {
       name: "edited index keyPath",
       ops: [{ keyPath: "name", unique: true }],
