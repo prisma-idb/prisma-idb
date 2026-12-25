@@ -165,7 +165,7 @@ function verifyIndex(
   const indexPath = `${storePath}.indexes.${indexName}`;
 
   if (actualIndex === undefined) {
-    const msg = `Index "${indexName}" defined in contract is missing from manifest schema`;
+    const msg = `Index "${indexName}" defined in the contract is missing from the database`;
     issues.push({
       kind: "missing_column",
       table: storeName,
@@ -247,7 +247,7 @@ function verifyIndex(
     children.push(passNode("field", "multiEntry", `${indexPath}.multiEntry`));
   }
 
-  // Extra indexes in manifest not in contract
+  // Extra indexes in the database that the contract doesn't have
   // (handled at store level — see verifyStore)
 
   const hasFail = children.some((c) => c.status === "fail");
@@ -283,7 +283,7 @@ function verifyStore(
   const storePath = `storage.stores.${storeName}`;
 
   if (actualStore === undefined) {
-    const msg = `Object store "${storeName}" defined in contract is missing from manifest schema`;
+    const msg = `Object store "${storeName}" defined in the contract is missing from the database`;
     issues.push({ kind: "missing_table", table: storeName, message: msg, path: [storeName] });
     return failNode("collection", storeName, storePath, "missing_table", msg, contractStore, undefined);
   }
@@ -334,7 +334,7 @@ function verifyStore(
   // Extra indexes in the supplied schema (only relevant in strict mode)
   for (const indexName of Object.keys(actualIndexes)) {
     if (!Object.hasOwn(contractIndexes, indexName)) {
-      const msg = `Index "${indexName}" exists in manifest but is not in contract`;
+      const msg = `Index "${indexName}" exists in the database but not in the contract`;
       if (strict) {
         issues.push({
           kind: "extra_index",
@@ -405,15 +405,16 @@ function verifyStore(
 /**
  * Pure, synchronous schema verification for IndexedDB.
  *
- * Compares the stores and indexes defined in the contract against the manifest
- * schema (which represents the actual IndexedDB database). Returns a
+ * Compares the stores and indexes defined in the contract against the
+ * schema read from an IndexedDB database. Preflight reads it from the database
+ * it builds by replaying the migrations. Returns a
  * {@link VerifyDatabaseSchemaResult} that callers can inspect for issues.
  *
  * Does not perform any I/O — all inputs must already be available.
  *
  * @param contract   - Validated IDB contract (what we expect the schema to be).
- * @param schema     - Schema IR from the manifest (what the schema actually is).
- * @param strict     - When `true`, extra stores/indexes in the manifest are failures.
+ * @param schema     - Schema IR read from the database (what the schema actually is).
+ * @param strict     - When `true`, extra stores/indexes in the database are failures.
  * @param options    - Optional context paths for metadata / error reporting.
  */
 export function verifyIdbSchema(
@@ -450,7 +451,7 @@ export function verifyIdbSchema(
   // Extra stores in the supplied schema (only in strict mode as failures, otherwise warnings).
   for (const [storeName, actualStore] of Object.entries(actualStores)) {
     if (!Object.hasOwn(contractStores, storeName)) {
-      const msg = `Object store "${storeName}" exists in manifest but is not in contract`;
+      const msg = `Object store "${storeName}" exists in the database but not in the contract`;
       if (strict) {
         issues.push({ kind: "extra_table", table: storeName, message: msg, path: [storeName] });
         storeNodes.push(

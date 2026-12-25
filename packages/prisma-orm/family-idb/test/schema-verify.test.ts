@@ -95,7 +95,7 @@ describe("verifyIdbSchema — pass cases", () => {
 // ── Missing store ─────────────────────────────────────────────────────────────
 
 describe("verifyIdbSchema — missing_table", () => {
-  it("fails when contract store is missing from manifest", () => {
+  it("fails when contract store is missing from the database", () => {
     const contract = makeContract({ users: { keyPath: "id" } });
     const schema = makeSchema({});
     const result = verifyIdbSchema(contract, schema, false);
@@ -171,7 +171,7 @@ describe("verifyIdbSchema — primary_key_mismatch", () => {
 
     // A bare string keyPath and a 1-element array keyPath are semantically
     // equivalent for field extraction, but this is still a real mismatch
-    // worth flagging: the manifest schema disagrees with the contract about
+    // worth flagging: the database schema disagrees with the contract about
     // whether the store was created with keyPath: "id" vs keyPath: ["id"].
     expect(result.ok).toBe(false);
   });
@@ -193,7 +193,7 @@ describe("verifyIdbSchema — type_mismatch (autoIncrement)", () => {
 // ── Index issues ──────────────────────────────────────────────────────────────
 
 describe("verifyIdbSchema — index issues", () => {
-  it("fails when contract index is missing from manifest", () => {
+  it("fails when contract index is missing from the database", () => {
     const contract = makeContract({
       users: { keyPath: "id", indexes: { byEmail: { keyPath: "email", unique: true } } },
     });
@@ -231,7 +231,7 @@ describe("verifyIdbSchema — index issues", () => {
     expect(indexIssue.path).toEqual(["users", "byEmail"]);
   });
 
-  it("warns on extra manifest index in lenient mode", () => {
+  it("warns on an extra database index in lenient mode", () => {
     const contract = makeContract({
       users: { keyPath: "id" },
     });
@@ -247,14 +247,14 @@ describe("verifyIdbSchema — index issues", () => {
           status: "warn",
           code: "extra_index",
           name: "byEmail",
-          message: 'Index "byEmail" exists in manifest but is not in contract',
+          message: 'Index "byEmail" exists in the database but not in the contract',
         }),
       ])
     );
     expect(result.schema.root.status).toBe("warn");
   });
 
-  it("fails on extra manifest index in strict mode", () => {
+  it("fails on an extra database index in strict mode", () => {
     const contract = makeContract({
       users: { keyPath: "id" },
     });

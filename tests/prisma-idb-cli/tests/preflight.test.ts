@@ -83,7 +83,7 @@ describe("prisma-idb migration preflight", () => {
 
     expect(exitCode).toBe(2);
     expect(stderr).toContain("IDB-CLI.PREFLIGHT_FAILED");
-    expect(stderr).toContain('Object store "posts" defined in contract is missing');
+    expect(stderr).toContain('Object store "posts" defined in the contract is missing from the database');
   });
 
   it("exits 2 and names the cause when two migrations start from the same schema", async () => {
