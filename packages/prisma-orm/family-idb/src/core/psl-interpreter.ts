@@ -148,6 +148,16 @@ function interpretEnums(
     if (block.keyword !== "enum") continue;
 
     sourceMap.set(["enums", block.name], block.span);
+    for (const attribute of block.attributes) {
+      // `@@type` picks the SQL storage type. IDB stores every enum as a string, so it has nothing to read there.
+      if (attribute.name === "type") continue;
+      diagnostics.push({
+        code: "PSL_EXTENSION_UNKNOWN_BLOCK_ATTRIBUTE",
+        message: `Unknown attribute "@@${attribute.name}" in "enum" block "${block.name}"`,
+        sourceId,
+        span: attribute.span,
+      });
+    }
     const members: Array<{ readonly name: string; readonly value: string }> = [];
 
     for (const entry of block.entries) {

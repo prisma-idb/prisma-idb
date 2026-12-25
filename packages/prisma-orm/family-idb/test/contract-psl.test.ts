@@ -209,6 +209,43 @@ describe("interpretPslDocumentToIdbContract", () => {
       expect(result.ok).toBe(false);
     });
 
+    it.each(["map", "schema", "madeUp"])("refuses @@%s on an enum", (name) => {
+      const result = interpret(`
+        enum Role {
+          USER
+          @@${name}("x")
+        }
+        model User {
+          id   String @id
+          role Role
+        }
+      `);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "PSL_EXTENSION_UNKNOWN_BLOCK_ATTRIBUTE",
+          message: `Unknown attribute "@@${name}" in "enum" block "Role"`,
+        }),
+      ]);
+    });
+
+    it("accepts @@type on an enum and still stores strings", () => {
+      const result = interpret(`
+        enum Role {
+          USER
+          @@type("pg/text@1")
+        }
+        model User {
+          id   String @id
+          role Role
+        }
+      `);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.domain.namespaces[NS]!.enum?.["Role"]?.codecId).toBe("idb/string@1");
+    });
+
     it("rejects an enum default that is not a declared member", () => {
       const result = interpret(`
         enum Role { USER ADMIN }
