@@ -1012,6 +1012,13 @@ describe("IdbStoreAccessor — updateAll / updateCount", () => {
     expect(() => users.where(filter as never)).toThrow('the value for field "email" is undefined');
   });
 
+  it.each([[undefined], [null], [false], [""], [[]]])("where() refuses %j instead of matching every row", (filter) => {
+    const users = makeClient()["users"]!;
+    expect(() => users.where({ name: "Alice" } as never).where(filter as never)).toThrow(
+      /Cannot filter User: expected an object of field values/
+    );
+  });
+
   it("where() refuses a callback that returns no condition", () => {
     const users = makeClient()["users"]!;
     expect(() => users.where((() => undefined) as never)).toThrow("must return a filter expression");

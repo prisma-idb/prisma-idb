@@ -4,6 +4,7 @@ import {
   notExpr,
   nullCheckExpr,
   orExpr,
+  shorthandToFilterExpr,
   type IdbFieldFilter,
   type IdbFilterExpr,
 } from "@prisma-idb/adapter-idb/runtime";
@@ -22,7 +23,7 @@ export class IdbUndefinedFilterValueError extends Error {
     readonly field: string
   ) {
     super(
-      `Cannot filter ${modelName}: the value for field "${field}" is undefined. If the filter is optional, call where() only when the value is set. To match rows that have no value, pass null.`
+      `Cannot filter ${modelName}: the value for field "${field}" is undefined. If the filter is optional, leave the whole filter out when the value is not set. To match rows that have no value, pass null.`
     );
     this.name = "IdbUndefinedFilterValueError";
   }
@@ -57,6 +58,20 @@ export function assertValidFilter(contract: IdbContract, modelName: string, expr
     }
   };
   visit(expr);
+}
+
+/**
+ * Convert a filter object to an expression, or to `undefined` when it has no fields. Throws on anything that is not a
+ * filter object: `false` or a list would otherwise count as a filter with no fields and match every row.
+ */
+export function filterFromObject(contract: IdbContract, modelName: string, filter: unknown): IdbFilterExpr | undefined {
+  if (typeof filter !== "object" || filter === null || Array.isArray(filter)) {
+    const received = filter === null ? "null" : Array.isArray(filter) ? "an array" : typeof filter;
+    throw new TypeError(`Cannot filter ${modelName}: expected an object of field values, got ${received}`);
+  }
+  const expr = shorthandToFilterExpr(filter as Record<string, unknown>);
+  assertValidFilter(contract, modelName, expr);
+  return expr;
 }
 
 /** Whether a comparison has no value, or a list that is missing one. `includes` also finds the holes of a sparse list. */

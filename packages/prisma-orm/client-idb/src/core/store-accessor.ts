@@ -13,8 +13,7 @@ import type {
   IdbFindUniqueAst,
   IdbQueryAst,
 } from "@prisma-idb/adapter-idb/runtime";
-import { shorthandToFilterExpr } from "@prisma-idb/adapter-idb/runtime";
-import { assertValidFilter, snapshotFilterExpr } from "./filter-fields";
+import { assertValidFilter, filterFromObject, snapshotFilterExpr } from "./filter-fields";
 import {
   type CreateInput,
   type DefaultModelRow,
@@ -506,12 +505,12 @@ export class IdbStoreAccessorImpl<
     const expr =
       typeof filter === "function"
         ? snapshotFilterExpr(filter(createModelAccessor<TContract, ModelName>()))
-        : shorthandToFilterExpr(filter as Record<string, unknown>);
+        : filterFromObject(this.#contract, this.#modelName, filter);
     // An empty shorthand object lifts to `undefined` — keep the existing
     // filter list untouched so chained `.where({})` calls don't produce noisy
     // AND nodes.
     if (expr === undefined) return this.#clone<true>({});
-    assertValidFilter(this.#contract, this.#modelName, expr);
+    if (typeof filter === "function") assertValidFilter(this.#contract, this.#modelName, expr);
     return this.#clone<true>({ filters: [...this.#state.filters, expr] });
   }
 
@@ -860,10 +859,9 @@ export class IdbStoreAccessorImpl<
     where: WhereFilter<TContract, ModelName>;
   }): Promise<DefaultModelRow<TContract, ModelName>> {
     const where = snapshotLookup(args.where as Record<string, unknown>);
+    const whereExpr = filterFromObject(this.#contract, this.#modelName, where);
     assertUniqueLookup(buildCatalog(this.#contract, this.#storeName, this.#modelName), where);
     const keyPath = getKeyPath(this.#contract, this.#modelName);
-    const whereExpr = shorthandToFilterExpr(where);
-    assertValidFilter(this.#contract, this.#modelName, whereExpr);
     const meta = this.#planMeta(this.#newGroupingKey());
     const createRecord = snapshotJsonFields(this.#contract, this.#modelName, args.create as Record<string, unknown>);
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, args.update);

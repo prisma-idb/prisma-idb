@@ -29,8 +29,8 @@ import type { PlanMeta } from "@prisma/orm-framework/contract/types";
 import type { ContractReferenceRelation } from "@prisma/orm-framework/contract/types";
 import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 import type { IdbAtomicPlan, IdbPlanBody, IdbRowFilter } from "@prisma-idb/driver-idb/runtime";
-import { andExpr, fieldFilter, shorthandToFilterExpr } from "@prisma-idb/adapter-idb/runtime";
-import { assertValidFilter } from "./filter-fields";
+import { andExpr, fieldFilter } from "@prisma-idb/adapter-idb/runtime";
+import { filterFromObject } from "./filter-fields";
 import { hasOrderBy } from "./store-state";
 import type { IdbFilterExpr } from "@prisma-idb/adapter-idb/runtime";
 import type { IdbForeignKeyStorage, IdbReferentialAction } from "@prisma-idb/target-idb/pack";
@@ -379,6 +379,8 @@ function parseMutationInput(
       throw new Error("disconnect() is only supported in update() nested mutations");
     }
     if (relation.cardinality === "M:N") throw new Error("M:N nested mutations are not supported");
+    // An empty list names no row to unlink. Only disconnect() without an argument unlinks every related row.
+    if (mutation.kind === "disconnect" && mutation.criteria?.length === 0) continue;
     relationMutations.push({ relation, mutation: prepareRelationOperation(contract, relation, mutation) });
   }
 
@@ -405,15 +407,14 @@ function prepareRelationOperation(
   const operation = `${kind}() nested mutation for relation "${relation.relationName}"`;
   if (parentOwned) {
     const first = criteria[0];
-    if (first === undefined) throw new Error(`${operation} requires a criterion`);
-    criteria = [first];
+    if (criteria.length === 0) throw new Error(`${operation} requires a criterion`);
+    criteria = [first!];
   }
 
   const filters: IdbFilterExpr[] = [];
   for (const criterion of criteria) {
-    const filter = shorthandToFilterExpr(criterion);
+    const filter = filterFromObject(contract, relation.relatedModelName, criterion);
     if (filter === undefined) throw new Error(`${operation} requires a non-empty criterion`);
-    assertValidFilter(contract, relation.relatedModelName, filter);
     filters.push(filter);
   }
   return { kind, criteria: filters };

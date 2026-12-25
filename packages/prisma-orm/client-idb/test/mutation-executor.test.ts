@@ -318,6 +318,30 @@ describe("ORM nested update", () => {
   });
 
   it.each([
+    ["disconnect([]) unlinks no row", [], undefined],
+    ["disconnect(undefined) is refused", undefined, "disconnect() takes a list of criteria, got undefined"],
+    ["disconnect(null) is refused", null, "disconnect() takes a list of criteria, got null"],
+  ])("%s", async (_, criteria, message) => {
+    await orm_()["users"]!.create({ id: "u1", name: "Alice" } as never);
+    await orm_()["posts"]!.create({ id: "p1", authorId: "u1", title: "Post" } as never);
+    const update = orm_()
+      ["users"]!.where({ id: "u1" })
+      .update({ name: "Changed", posts: (rel: RelMutator) => rel.disconnect(criteria as never) } as never);
+    if (message === undefined) await expect(update).resolves.toMatchObject({ name: "Changed" });
+    else await expect(update).rejects.toThrow(message);
+    expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
+  });
+
+  it("disconnect([]) keeps the foreign key when this row holds it", async () => {
+    await orm_()["users"]!.create({ id: "u1", name: "Alice" } as never);
+    await orm_()["posts"]!.create({ id: "p1", authorId: "u1", title: "Post" } as never);
+    await orm_()
+      ["posts"]!.where({ id: "p1" })
+      .update({ author: (rel: RelMutator) => rel.disconnect([]) } as never);
+    expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
+  });
+
+  it.each([
     ["orderBy()", (q: FilteredPosts) => q.orderBy({ id: "desc" } as never), "an order"],
     ["skip()", (q: FilteredPosts) => q.skip(1), "an offset"],
     ["take()", (q: FilteredPosts) => q.take(1), "a limit"],

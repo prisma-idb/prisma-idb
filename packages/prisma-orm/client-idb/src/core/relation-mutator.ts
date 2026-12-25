@@ -43,8 +43,15 @@ export function createRelationMutator<TContract extends IdbContract, ModelName e
       return { kind: "connect", criteria: values };
     },
 
-    disconnect(criteria?: readonly Record<string, unknown>[]): RelationMutationDisconnect {
-      if (!criteria) return { kind: "disconnect" };
+    /** Only a call without an argument unlinks every related row, so an unset list can't do it by accident. */
+    disconnect(...args: [criteria?: readonly Record<string, unknown>[]]): RelationMutationDisconnect {
+      if (args.length === 0) return { kind: "disconnect" };
+      const criteria: unknown = args[0];
+      if (!Array.isArray(criteria)) {
+        throw new TypeError(
+          `disconnect() takes a list of criteria, got ${criteria === null ? "null" : typeof criteria}. Call disconnect() without an argument to unlink every related row.`
+        );
+      }
       return { kind: "disconnect", criteria: [...criteria] };
     },
   };
