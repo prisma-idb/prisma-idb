@@ -63,7 +63,7 @@ Writes that don't touch any foreign key take the ordinary write path, with no ex
 
 ### 3. Run referential actions on deletes and updates
 
-When a record is deleted, the client finds every relation whose children point at it and applies that relation's `onDelete`:
+When a record is deleted, the client finds every `"N:1"` relation whose children point at it and applies that relation's `onDelete`. The parent doesn't need to declare the inverse relation, since Postgres enforces the foreign key either way:
 
 | Action               | What happens to the children                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------- |
