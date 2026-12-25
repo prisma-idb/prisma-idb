@@ -846,9 +846,8 @@ function sameJoinPairs(
  * relations are declared. The edges follow the same order: child tables by
  * name, then each child's foreign keys in declaration order.
  *
- * A parent-side relation with no matching foreign key, such as a one-to-many
- * declared only on the parent, has no constraint in Postgres, so it runs
- * last, with the default actions.
+ * Authoring refuses a parent-side relation that no foreign key pairs with, so
+ * every enforced relation has an edge here.
  */
 function getChildEnforcementEdges(contract: IdbContract, modelName: string): ChildEnforcementEdge[] {
   let perContract = childEdgesCache.get(contract);
@@ -859,11 +858,7 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
   const cached = perContract.get(modelName);
   if (cached) return cached;
 
-  // Any parent-side relation can name a foreign key's edge. Only the ones that
-  // hold no foreign key themselves get a default edge when nothing matches.
   const parentSide = getRelationDefinitions(contract, modelName).filter((def) => def.cardinality !== "N:1");
-  const declared = parentSide.filter((def) => isChildEnforcementRelation(contract, modelName, def));
-  const matched = new Set<RelationDefinition>();
   const edges: ChildEnforcementEdge[] = [];
   const childModels = Object.keys(domainModelsAtDefaultNamespace(contract.domain))
     .map((name) => ({ name, table: sqlTableName(contract, name) }))
@@ -871,14 +866,11 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
   for (const { name: childModelName } of childModels) {
     for (const { def: fk, storage } of getForeignKeysInOrder(contract, childModelName)) {
       if (fk.relatedModelName !== modelName) continue;
-      // More than one parent-side relation can describe the same join.
-      const inverses = parentSide.filter(
+      const named = parentSide.find(
         (def) =>
           def.relatedModelName === childModelName &&
           sameJoinPairs(def.localFields, def.targetFields, fk.targetFields, fk.localFields)
       );
-      for (const inverse of inverses) matched.add(inverse);
-      const named = inverses[0];
       edges.push({
         relationName: named?.relationName ?? `${childModelName}.${fk.relationName}`,
         relatedModelName: childModelName,
@@ -891,26 +883,9 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
       });
     }
   }
-  for (const def of declared) {
-    if (!matched.has(def)) edges.push({ ...def, onDelete: "noAction", onUpdate: "noAction" });
-  }
 
   perContract.set(modelName, edges);
   return edges;
-}
-
-/** Identify parent-side relations that need child checks when this model changes. */
-function isChildEnforcementRelation(contract: IdbContract, modelName: string, def: RelationDefinition): boolean {
-  if (def.cardinality === "1:N") return true;
-  if (def.cardinality === "1:1") {
-    // Shared-PK 1:1: the non-owning side is the one whose *own* primary key
-    // IS the FK (localFields === the model's own keyPath, field-for-field,
-    // in order — a compound key must match the whole ordered field list, not
-    // just its first member).
-    const keyPath = getKeyPath(contract, modelName);
-    return sameFields(def.localFields, keyPathFields(keyPath));
-  }
-  return false;
 }
 
 // ── Existence lookups ─────────────────────────────────────────────────────────

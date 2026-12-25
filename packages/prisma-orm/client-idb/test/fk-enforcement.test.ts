@@ -131,13 +131,16 @@ const restrictContract = defineContract({
       fields: { id: "String", name: "String" },
       relations: {
         posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
-        // no onDelete → defaults to restrict
       },
     },
     Post: {
       store: "posts",
       key: "id",
       fields: { id: "String", authorId: "String", title: "String" },
+      relations: {
+        // no onDelete → defaults to restrict
+        user: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] }, index: false },
+      },
     },
   },
 });
@@ -1013,7 +1016,6 @@ const cascadeRestrictInteractionContract = defineContract({
           onDelete: "cascade",
           index: false,
         },
-        // no onDelete → defaults to restrict
         comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
       },
     },
@@ -1021,6 +1023,10 @@ const cascadeRestrictInteractionContract = defineContract({
       store: "comments",
       key: "id",
       fields: { id: "String", postId: "String", text: "String" },
+      relations: {
+        // no onDelete → defaults to restrict
+        post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] }, index: false },
+      },
     },
   },
 });
@@ -1551,7 +1557,14 @@ describe("onUpdate — noAction", () => {
           indexes: { bySlug: { keyPath: "slug", unique: true } },
           relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["slug"], target: ["authorSlug"] } } },
         },
-        Post: { store: "posts", key: "id", fields: { id: "String", authorSlug: "String", title: "String" } },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorSlug: "String", title: "String" },
+          relations: {
+            user: { to: "User", cardinality: "N:1", on: { local: ["authorSlug"], target: ["slug"] }, index: false },
+          },
+        },
       },
     });
     const orm = idbOrm({ contract: undeclared, executor });
@@ -2369,6 +2382,7 @@ describe("restrict — shared-primary-key 1:1 (child's own PK is the FK)", () =>
         store: "profiles",
         key: "userId",
         fields: { userId: "String", bio: "String" },
+        relations: { user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } } },
       },
     },
   });

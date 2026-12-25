@@ -1,0 +1,5 @@
+{
+  "contract": null,
+  "error": "IDB_UNRESOLVED_BACKRELATION: Backrelation field \"User.profile\" (Profile) has no matching foreign key in \"Profile\" pointing to \"User\". Declare the foreign key on one side, with cardinality \"N:1\" in TypeScript or @relation(fields: [...], references: [...]) in PSL: on \"Profile\", pointing to \"User\", or on \"User\" in place of this field.",
+  "hashes": null
+}

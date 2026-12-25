@@ -63,7 +63,7 @@ Writes that don't touch any foreign key take the ordinary write path, with no ex
 
 ### 3. Run referential actions on deletes and updates
 
-When a record is deleted, the client finds every `"N:1"` relation whose children point at it and applies that relation's `onDelete`. The parent doesn't need to declare the inverse relation, since Postgres enforces the foreign key either way:
+When a record is deleted, the client finds every `"N:1"` relation whose children point at it and applies that relation's `onDelete`. The parent doesn't need to declare the inverse relation, since Postgres enforces the foreign key either way. A parent-side relation with no `"N:1"` relation to pair with has no foreign key, so contract validation refuses it. The actions are:
 
 | Action               | What happens to the children                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------- |
@@ -80,7 +80,7 @@ The same happens on `updateFirst()`, including a nested update, using `onUpdate`
 Whether a write succeeds can depend on the order of its actions. A `restrict` check that runs before a cascade removes the child it checks rejects the write, and one that runs after passes. The client runs the actions in the order Postgres runs them for one statement:
 
 - **The statement writes first.** A delete marks every row it matches as deleted, and an update writes every row it changes. Then each row's actions are queued.
-- **Actions run in constraint order.** Postgres runs a row's foreign-key actions in the order the constraints were created. Prisma 8 creates tables in name order and a table's foreign keys in declaration order. So the actions run by child table name, then by the order of the child's foreign keys in `storage.foreignKeys`. A parent-side relation with no matching foreign key runs last.
+- **Actions run in constraint order.** Postgres runs a row's foreign-key actions in the order the constraints were created. Prisma 8 creates tables in name order and a table's foreign keys in declaration order. So the actions run by child table name, then by the order of the child's foreign keys in `storage.foreignKeys`.
 - **Rows a cascade reaches are queued at the end.** Postgres writes them at once but runs their own actions after the events already queued.
 - **Checks skip deleted rows.** A child that the statement deletes doesn't block the delete, and a row a cascade reaches twice is visited once, so cycles end.
 - **Child foreign keys are checked when the check reaches the front of the queue.** A `setNull` or `setDefault` write, and an update's `cascade`, queues a check of the child's changed foreign keys, like the child's own foreign-key trigger in Postgres. The check reads the child's latest values and skips a child the statement has deleted by then.

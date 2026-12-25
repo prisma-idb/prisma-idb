@@ -46,6 +46,18 @@ async function openOrm(indexed: boolean, values: (string | null)[], withGroups: 
               byCategoryPrice: { keyPath: ["category", "price"], unique: false },
             }
           : {},
+        ...(withGroups
+          ? {
+              relations: {
+                group: {
+                  to: "Group",
+                  cardinality: "N:1" as const,
+                  on: { local: ["category"], target: ["id"] },
+                  index: false,
+                },
+              },
+            }
+          : {}),
       },
     },
   });

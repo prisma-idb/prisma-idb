@@ -118,6 +118,59 @@ export const authoringScenarios: AuthoringScenario[] = [
     },
   },
   {
+    name: "one-to-one without a foreign-key side",
+    psl: `
+      model User {
+        id      String   @id
+        profile Profile?
+      }
+      model Profile {
+        id     String @id
+        userId String @unique
+      }
+    `,
+    ts: {
+      models: {
+        User: {
+          store: "user",
+          key: "id",
+          fields: { id: "String" },
+          relations: { profile: { to: "Profile", cardinality: "1:1", on: { local: ["id"], target: ["userId"] } } },
+        },
+        Profile: {
+          store: "profile",
+          key: "id",
+          fields: { id: "String", userId: "String" },
+          indexes: { userId: { keyPath: "userId", unique: true } },
+        },
+      },
+    },
+  },
+  {
+    name: "one-to-many without a foreign-key side",
+    psl: `
+      model User {
+        id    String @id
+        posts Post[]
+      }
+      model Post {
+        id       String @id
+        authorId String
+      }
+    `,
+    ts: {
+      models: {
+        User: {
+          store: "user",
+          key: "id",
+          fields: { id: "String" },
+          relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } } },
+        },
+        Post: { store: "post", key: "id", fields: { id: "String", authorId: "String" } },
+      },
+    },
+  },
+  {
     name: "two models share a store name",
     psl: `
       model Todo {
