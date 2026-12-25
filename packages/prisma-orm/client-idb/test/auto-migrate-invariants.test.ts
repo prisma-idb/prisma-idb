@@ -305,6 +305,42 @@ describe("auto-migrate invariants", () => {
     }
   });
 
+  it.each([
+    {
+      rule: "the earliest migration",
+      required: [],
+      migrations: [
+        step1,
+        variant(step2, "0002_later", { providedInvariants: ["later"], createdAt: "2026-01-04T00:00:00.000Z" }),
+        variant(step2, "0002_earlier", { providedInvariants: ["earlier"], createdAt: "2026-01-03T00:00:00.000Z" }),
+        variant(step3, step3.dirName, { providedInvariants: ["x"] }),
+      ],
+      recorded: ["earlier", "x"],
+    },
+    {
+      rule: "a migration that provides a missing invariant before an earlier one that doesn't",
+      required: ["x"],
+      migrations: [
+        step1,
+        variant(step2, "0002_earlier", { providedInvariants: ["earlier"], createdAt: "2026-01-03T00:00:00.000Z" }),
+        variant(step2, "0002_covering", {
+          providedInvariants: ["covering", "x"],
+          createdAt: "2026-01-04T00:00:00.000Z",
+        }),
+        variant(step3, step3.dirName, { providedInvariants: ["x"] }),
+      ],
+      recorded: ["covering", "x"],
+    },
+  ])("takes $rule when two paths have the same length", async ({ required, migrations, recorded }) => {
+    // Every device must pick the same path, so the order of the bundle can't matter.
+    for (const bundle of [migrations, [...migrations].reverse()]) {
+      const dbName = `auto-migrate-invariants-${++dbCounter}`;
+      const client = await createAutoMigratingIdbClient({ contractSpace: longSpace(bundle, required), dbName });
+      await client.close();
+      expect(await readMarker(dbName)).toMatchObject({ storageHash: v3.storage.storageHash, invariants: recorded });
+    }
+  });
+
   it("refuses a missing invariant for a space whose marker is behind the head, and leaves the database alone", async () => {
     const dbName = `auto-migrate-invariants-${++dbCounter}`;
     await seedDatabase(dbName, baseline.ops, v1.storage.storageHash, []);

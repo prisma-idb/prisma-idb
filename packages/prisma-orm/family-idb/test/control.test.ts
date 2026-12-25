@@ -1,8 +1,8 @@
 /**
  * Tests for `createIdbFamilyInstance`.
  *
- * The CLI-side methods (`verify`, `sign`, `readMarker`, `readAllMarkers`,
- * `introspect`) refuse with structured envelopes — IndexedDB is a
+ * The CLI-side methods (`verify`, `sign`, `readSignature`,
+ * `readAllSignatures`, `introspect`) refuse with structured envelopes — IndexedDB is a
  * browser API, so the Node-side CLI has no live database to read or
  * write. The active surface is `deserializeContract` and `verifySchema`,
  * both pure.

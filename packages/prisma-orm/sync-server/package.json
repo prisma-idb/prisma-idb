@@ -1,7 +1,7 @@
 {
   "name": "@prisma-idb/sync-server",
   "version": "0.9.2",
-  "description": "Prisma 8 IDB \u2014 sync ownership DAG (server-side push authorization + pull scoping, ADR 014)",
+  "description": "Prisma 8 IDB — sync ownership DAG (server-side push authorization + pull scoping, ADR 014)",
   "license": "MIT",
   "files": ["dist"],
   "keywords": ["prisma", "prisma-8", "indexeddb", "offline-first", "idb", "sync", "authorization"],
