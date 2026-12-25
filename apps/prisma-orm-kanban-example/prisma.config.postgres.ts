@@ -5,13 +5,9 @@ import { definePrismaConfig } from "@prisma/cli-engine";
 import { defineConfig } from "@prisma-idb/sync-server/postgres";
 
 /**
- * The kanban app's real server — SQL family, Postgres target. The
- * sync-server `defineConfig` (`@prisma-idb/sync-server/postgres`)
- * wires `@prisma/orm-postgres`'s family/target/adapter/driver descriptors
- * and the sync-schema transform for you — the wiring `@prisma/orm-postgres/config`'s
- * own `defineConfig` can't do, since its `contract` option only accepts a
- * schema path and builds its own internal `prismaContract()` call.
- * rc.5, unified `prisma.config.ts` naming, `@prisma/cli-engine` envelope.
+ * The kanban app's real server: SQL family, Postgres target. `defineConfig`
+ * from `@prisma-idb/sync-server/postgres` is Prisma's own Postgres config,
+ * reading the shared schema with the sync models added.
  *
  * One schema, not two: `src/lib/prisma/schema.prisma` is the only
  * hand-authored source for User/Board/Todo/AuditLog — the same file
