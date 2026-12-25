@@ -121,8 +121,8 @@ export interface IdbRelationNode {
   readonly onUpdate?: IdbReferentialAction;
   /**
    * `false` stops the builder from indexing this relation's foreign-key fields.
-   * Absent means it indexes them. A `1:N` relation is never indexed, because
-   * its `localFields` are not foreign keys.
+   * Absent means it indexes them. Only an `N:1` relation is indexed: the
+   * `localFields` of a `1:N` or `1:1` relation are not foreign keys.
    */
   readonly index?: boolean;
 }

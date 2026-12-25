@@ -1,0 +1,44 @@
+{
+  "contract": null,
+  "diagnostics": {
+    "interpretation": [
+      {
+        "code": "IDB_INVALID_RELATION",
+        "message": "Relation \"Post.author\" is required, but a foreign-key field it joins on is optional. Make the relation optional, or make every foreign-key field required.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 73,
+            "line": 10,
+            "offset": 255
+          },
+          "start": {
+            "column": 9,
+            "line": 10,
+            "offset": 191
+          }
+        }
+      },
+      {
+        "code": "IDB_INVALID_RELATION",
+        "message": "Relation \"Comment.author\" declares onDelete: SetNull, but its foreign key has a required field, which can't be set to null. Make the foreign-key fields optional, or choose another action.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 91,
+            "line": 15,
+            "offset": 428
+          },
+          "start": {
+            "column": 9,
+            "line": 15,
+            "offset": 346
+          }
+        }
+      }
+    ],
+    "parse": [],
+    "symbols": []
+  },
+  "hashes": null
+}

@@ -17,7 +17,8 @@ export function foreignKeyIndexes(model: IdbModelNode): IdbIndexNode[] {
   const taken = new Map(model.indexes.map((node) => [node.name, node]));
   const added: IdbIndexNode[] = [];
   for (const relation of model.relations) {
-    if (relation.cardinality === "1:N" || relation.index === false) continue;
+    // Only an `N:1` relation holds a foreign key. A `1:N` or `1:1` relation reads through the other model's index.
+    if (relation.cardinality !== "N:1" || relation.index === false) continue;
     for (const field of relation.localFields) {
       if (excluded.has(field)) continue;
       const existing = taken.get(field);

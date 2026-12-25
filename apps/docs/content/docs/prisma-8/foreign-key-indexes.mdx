@@ -10,7 +10,7 @@ Use this guide when upgrading an existing TypeScript-authored contract to the fo
 
 ## 1. Choose whether to add indexes
 
-Keep the default to add an index for each foreign-key field of a to-one relation. IndexedDB relation reads use these indexes. A compound foreign key adds separate indexes for its fields.
+Keep the default to add an index for each foreign-key field of an `"N:1"` relation. IndexedDB relation reads use these indexes. A compound foreign key adds separate indexes for its fields.
 
 To keep a relation unindexed, add `index: false` to that relation in your `defineContract` input. For example, this property belongs in the `Todo` model's `relations` map:
 
