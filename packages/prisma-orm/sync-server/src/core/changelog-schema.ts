@@ -1,4 +1,5 @@
 import { stripIdbExcludeAttributes } from "@prisma-idb/family-idb/contract-psl";
+import { parse, SyntaxNode, TypeAnnotationAst } from "@prisma/orm-framework/psl-parser/syntax";
 
 /**
  * Server-only changelog schema appended to the shared PSL source.
@@ -35,14 +36,36 @@ export function injectChangelogModelSql(schema: string): string {
 }
 
 /**
+ * Writes each plain `Decimal` type as `Decimal(as: string)`, so the server reads and writes decimals
+ * as text, the form the IndexedDB client stores and sync sends. A plain `Decimal` on PostgreSQL is a
+ * `BigNumber`, which JSON has no exact form for. The database column is `numeric` either way.
+ */
+export function readDecimalsAsText(schema: string): string {
+  const { document } = parse(schema, "schema.prisma");
+  let result = "";
+  let cursor = 0;
+  for (const element of document.syntax.descendants()) {
+    if (!(element instanceof SyntaxNode)) continue;
+    const annotation = TypeAnnotationAst.cast(element);
+    const name = annotation?.name();
+    if (!name || annotation?.isConstructor() || name.path().join(".") !== "Decimal") continue;
+    const end = name.syntax.offset + schema.slice(name.syntax.offset).indexOf("Decimal") + "Decimal".length;
+    result += `${schema.slice(cursor, end)}(as: string)`;
+    cursor = end;
+  }
+  return result + schema.slice(cursor);
+}
+
+/**
  * The composed step a SQL-family config needs to turn a schema authored
  * for `family-idb` (browser client) into the real server schema: strip
  * `@idb.exclude`/`@@idb.exclude` (meaningless to a real server, and the
  * SQL parser hard-errors on the unrecognized `idb` namespace otherwise —
- * see `stripIdbExcludeAttributes`), then append `Changelog`. See
+ * see `stripIdbExcludeAttributes`), read decimals as text (see
+ * `readDecimalsAsText`), then append `Changelog`. See
  * `sqlContractWithSync` for the version that also feeds this straight into
  * the SQL family's own parser, in memory.
  */
 export function prepareSqlSchemaWithSync(schema: string): string {
-  return injectChangelogModelSql(stripIdbExcludeAttributes(schema));
+  return injectChangelogModelSql(readDecimalsAsText(stripIdbExcludeAttributes(schema)));
 }

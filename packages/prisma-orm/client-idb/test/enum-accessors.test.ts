@@ -25,7 +25,7 @@ const { document, sources } = parse(
 `,
   "schema.prisma"
 );
-const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
 const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
 if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
 const contract = result.value;
@@ -35,7 +35,7 @@ describe("client enum accessors", () => {
   it("exposes every PSL enum with mapped values and upstream membership helpers", async () => {
     const db = createIdbClient({ contract, dbName: `enum-accessors-${++dbCounter}` });
     try {
-      const enums = db.enums["__unbound__"]!;
+      const enums = db.enums["unbound"]!;
       const role = enums["Role"]!;
       const status = enums["Status"]!;
       expect({
@@ -61,8 +61,8 @@ describe("client enum accessors", () => {
       domain: {
         ...contract.domain,
         namespaces: {
-          __unbound__: {
-            ...contract.domain.namespaces["__unbound__"]!,
+          unbound: {
+            ...contract.domain.namespaces["unbound"]!,
             enum: {
               Role: {
                 codecId: "idb/string@1",
@@ -83,8 +83,8 @@ describe("client enum accessors", () => {
         enums: createIdbEnums(typed),
       });
       expectTypeOf(managed.enums).toEqualTypeOf<typeof db.enums>();
-      expectTypeOf(managed.enums.__unbound__.Role.members.ADMIN).toEqualTypeOf<"ADMIN">();
-      const Role = db.enums.__unbound__.Role;
+      expectTypeOf(managed.enums.unbound.Role.members.ADMIN).toEqualTypeOf<"ADMIN">();
+      const Role = db.enums.unbound.Role;
       const literal: typeof Role.Value = "USER";
       expectTypeOf(Role.members.ADMIN).toEqualTypeOf<"ADMIN">();
       expectTypeOf(literal).toExtend<"USER" | "ADMIN">();
@@ -104,7 +104,7 @@ describe("client enum accessors", () => {
       dbName: `enum-accessors-${++dbCounter}`,
     });
     try {
-      const enums = db.enums["__unbound__"]!;
+      const enums = db.enums["unbound"]!;
       await db.orm["member"]!.create({
         id: "m1",
         role: enums["Role"]!.members["ADMIN"],
@@ -122,13 +122,13 @@ describe("client enum accessors", () => {
       domain: {
         ...contract.domain,
         namespaces: {
-          __unbound__: { ...contract.domain.namespaces["__unbound__"]!, enum: {} },
+          unbound: { ...contract.domain.namespaces["unbound"]!, enum: {} },
         },
       },
     };
     const db = createIdbClient({ contract: withoutEnums, dbName: `enum-accessors-${++dbCounter}` });
     try {
-      expect(db.enums).toEqual({ __unbound__: {} });
+      expect(db.enums).toEqual({ unbound: {} });
     } finally {
       await db.close();
     }

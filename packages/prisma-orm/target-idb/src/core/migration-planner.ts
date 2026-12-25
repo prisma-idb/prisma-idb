@@ -415,7 +415,7 @@ function planStoreRecordTransform(
     // The runner rejects transforms that touch an existing primary key.
     if (keyPathFields(store.keyPath).some((key) => key === name || key.startsWith(`${name}.`))) {
       conflicts.push({
-        kind: "keyFieldTransform",
+        kind: "MIGRATION.CHANGE_CANNOT_BE_PLANNED",
         summary: `Cannot migrate incompatible key field "${name}" in store "${storeName}".`,
         why:
           `transformRecords cannot change key field "${name}". ` +
@@ -458,7 +458,7 @@ function diffRecordShapes(
     const storeStatements = statements.get(storeName);
     if (oldRecord.model !== newRecord.model && storeStatements?.renameModel?.from !== oldRecord.model) {
       conflicts.push({
-        kind: "modelRenameRequired",
+        kind: "MIGRATION.CHANGE_CANNOT_BE_PLANNED",
         summary: `The model for store "${storeName}" changed from "${oldRecord.model}" to "${newRecord.model}".`,
         why: `Plan again with --rename ${oldRecord.model}:${newRecord.model} to preserve queued sync edits.`,
       });
@@ -510,7 +510,7 @@ export class IdbMigrationPlanner implements MigrationPlanner<"idb", "idb"> {
         kind: "failure",
         conflicts: [
           {
-            kind: "invalidContract",
+            kind: "MIGRATION.CHANGE_CANNOT_BE_PLANNED",
             summary:
               "Could not extract IDB schema from contract. " +
               "Expected contract.storage.stores to be a record of IdbStoreDefinition.",

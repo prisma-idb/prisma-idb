@@ -1,25 +1,25 @@
 {
-  "schemaVersion": "1",
+  "formatVersion": 1,
   "targetFamily": "idb",
   "target": "idb",
-  "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+  "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
   "roots": {
     "board": {
       "model": "Board",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "todo": {
       "model": "Todo",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "user": {
       "model": "User",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     }
   },
   "domain": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "models": {
           "Board": {
             "fields": {
@@ -61,7 +61,7 @@
                 },
                 "to": {
                   "model": "Todo",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               },
               "user": {
@@ -73,7 +73,7 @@
                 },
                 "to": {
                   "model": "User",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -143,7 +143,7 @@
                 },
                 "to": {
                   "model": "Board",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -226,12 +226,15 @@
                 },
                 "to": {
                   "model": "Board",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
             "storage": {
-              "fieldDefaults": {},
+              "fieldDefaults": {
+                "emailVerified": false,
+                "isAnonymous": false
+              },
               "keyPath": "id",
               "storeName": "user"
             }
@@ -242,12 +245,12 @@
   },
   "storage": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "entries": {},
-        "id": "__unbound__"
+        "id": "unbound"
       }
     },
-    "storageHash": "7498e3634f22784f51916bb783fe23a341bd9031bce60cb8201fc37b97e39624",
+    "storageHash": "242248b8cc2a56769e8df1145c9c758404cb6c6edcc1e2e24c35bf8ce96fdbd9",
     "stores": {
       "board": {
         "indexes": {
@@ -418,9 +421,20 @@
     }
   },
   "execution": {
-    "executionHash": "34d252ca4f406082d776d201d66ced321c881c5b2921b84290f66f1799b35e6f",
+    "executionHash": "3575e1eb9e9a9d52c8ebade5b5400181ab22ff5b24b8294f100c45916e4668b4",
     "mutations": {
       "defaults": [
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "user",
+            "field": "createdAt",
+            "namespace": "unbound"
+          }
+        },
         {
           "onCreate": {
             "id": "literal",
@@ -432,18 +446,7 @@
           "ref": {
             "entry": "user",
             "field": "emailVerified",
-            "namespace": "__unbound__"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "timestampNow",
-            "kind": "generator"
-          },
-          "ref": {
-            "entry": "user",
-            "field": "createdAt",
-            "namespace": "__unbound__"
+            "namespace": "unbound"
           }
         },
         {
@@ -457,19 +460,13 @@
           "ref": {
             "entry": "user",
             "field": "isAnonymous",
-            "namespace": "__unbound__"
+            "namespace": "unbound"
           }
         }
       ]
     }
   },
-  "capabilities": {
-    "idb": {
-      "compoundKeys": true,
-      "ddlOnlyInUpgrade": true,
-      "transactionalDDL": true
-    }
-  },
+  "requiredCapabilities": [],
   "extensions": {},
   "meta": {},
   "_generated": {

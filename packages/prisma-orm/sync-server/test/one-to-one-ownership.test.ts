@@ -35,7 +35,7 @@ function contract(withForeignKey: boolean, targetNamespace: string | null = "pub
     domain: { namespaces: Record<string, { models: Record<string, { storage: Record<string, unknown> }> }> };
     storage: { namespaces: Record<string, unknown> };
   };
-  const models = built.domain.namespaces["__unbound__"]!.models;
+  const models = built.domain.namespaces["unbound"]!.models;
   models["User"]!.storage = { ...models["User"]!.storage, namespaceId: "public", table: "user", fields: {} };
   models["Profile"]!.storage = {
     ...models["Profile"]!.storage,
@@ -90,7 +90,7 @@ describe("a one-to-one foreign key", () => {
       storage: { namespaceId: "public", table },
       relations,
     });
-    shared.domain.namespaces["__unbound__"]!.models = {
+    shared.domain.namespaces["unbound"]!.models = {
       A: model("A", { b: relation("B") }),
       B: model("B", { a: relation("A"), c: relation("C") }),
       C: model("C", { b: relation("B") }),
@@ -150,7 +150,7 @@ function contractJoiningOn(cardinality: "1:1" | "N:1", targetField: "id" | "emai
     domain: { namespaces: Record<string, { models: Record<string, { storage: Record<string, unknown> }> }> };
     storage: { namespaces: Record<string, unknown> };
   };
-  const models = built.domain.namespaces["__unbound__"]!.models;
+  const models = built.domain.namespaces["unbound"]!.models;
   models["User"]!.storage = { ...models["User"]!.storage, namespaceId: "public", table: "user", fields: {} };
   models["Profile"]!.storage = {
     ...models["Profile"]!.storage,

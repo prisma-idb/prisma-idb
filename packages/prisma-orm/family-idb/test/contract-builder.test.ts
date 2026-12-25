@@ -1,4 +1,4 @@
-import { UNBOUND_DOMAIN_NAMESPACE_ID, domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID, domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 import type { MockInstance } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IndexDef, ModelDef, RelationDef } from "../src/core/contract-builder";
@@ -37,7 +37,7 @@ describe("defineContract — enums", () => {
       },
     });
 
-    const ns = contract.domain.namespaces[UNBOUND_DOMAIN_NAMESPACE_ID]!;
+    const ns = contract.domain.namespaces[UNBOUND_NAMESPACE_ID]!;
     expect(ns.enum?.["Role"]).toEqual({
       codecId: "idb/string@1",
       members: [
@@ -51,7 +51,7 @@ describe("defineContract — enums", () => {
       valueSet: {
         plane: "domain",
         entityKind: "enum",
-        namespaceId: UNBOUND_DOMAIN_NAMESPACE_ID,
+        namespaceId: UNBOUND_NAMESPACE_ID,
         entityName: "Role",
       },
     });
@@ -360,7 +360,7 @@ describe("defineContract — enums in the client projection", () => {
     },
   } as const;
   const enumNames = (c: ReturnType<typeof defineContract>) =>
-    Object.keys(c.domain.namespaces[UNBOUND_DOMAIN_NAMESPACE_ID]?.enum ?? {}).sort();
+    Object.keys(c.domain.namespaces[UNBOUND_NAMESPACE_ID]?.enum ?? {}).sort();
 
   it("keeps every enum in the full projection", () => {
     expect(enumNames(defineContract(input))).toEqual(["Audit", "Role", "Secret"]);
@@ -1396,7 +1396,7 @@ describe("defineContract — literal defaults range and form", () => {
     const contract = define("Int", value);
     expect(contract.execution?.mutations.defaults).toEqual([
       {
-        ref: { namespace: "__unbound__", entry: "rows", field: "v" },
+        ref: { namespace: "unbound", entry: "rows", field: "v" },
         onCreate: { kind: "generator", id: "literal", params: { value } },
       },
     ]);
@@ -1409,7 +1409,7 @@ describe("defineContract — literal defaults range and form", () => {
     const contract = define("Decimal", value);
     expect(contract.execution?.mutations.defaults).toEqual([
       {
-        ref: { namespace: "__unbound__", entry: "rows", field: "v" },
+        ref: { namespace: "unbound", entry: "rows", field: "v" },
         onCreate: { kind: "generator", id: "literal", params: { value: stored } },
       },
     ]);
@@ -1624,7 +1624,7 @@ describe("defineContract — execution defaults", () => {
     });
   }
 
-  const ref = { namespace: "__unbound__", entry: "rows" } as const;
+  const ref = { namespace: "unbound", entry: "rows" } as const;
 
   it("lowers now() and gen calls to their generators and emits an executionHash", () => {
     const contract = rowContract({ s: { onCreate: gen.uuid(7) }, t: now() });

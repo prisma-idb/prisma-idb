@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "models": {
             "Profile": {
               "fields": {
@@ -41,7 +35,7 @@
                   },
                   "to": {
                     "model": "User",
-                    "namespace": "__unbound__"
+                    "namespace": "unbound"
                   }
                 }
               },
@@ -79,25 +73,26 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "profile": {
         "model": "Profile",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       },
       "user": {
         "model": "User",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "1b12839ddda23b79981c9de14f13b439b88286bcb9e71aeb4b97f90f169e33a8",
+      "storageHash": "64439a3c80f99e9ed747029e9f7152ed8a0bc776a3d27079ead81b9b2d9735ff",
       "stores": {
         "profile": {
           "indexes": {
@@ -150,7 +145,7 @@
   "error": null,
   "hashes": {
     "executionHash": null,
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "1b12839ddda23b79981c9de14f13b439b88286bcb9e71aeb4b97f90f169e33a8"
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "64439a3c80f99e9ed747029e9f7152ed8a0bc776a3d27079ead81b9b2d9735ff"
   }
 }

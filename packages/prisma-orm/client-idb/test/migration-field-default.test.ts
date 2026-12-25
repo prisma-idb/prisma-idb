@@ -1,3 +1,4 @@
+import { normalizeIdbStorage } from "@prisma-idb/target-idb/migration";
 import { computeStorageHash } from "@prisma/orm-framework/contract/hashing";
 import type { ContractField } from "@prisma/orm-framework/contract/types";
 import { validateRecord } from "@prisma-idb/target-idb/runtime";
@@ -12,7 +13,7 @@ import { buildContractSpaceFixture } from "./_contract-space-fixture";
 
 function contract(schema: string) {
   const { document, sources } = parse(schema, "test.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   const result = interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
   if (!result.ok) throw new Error(JSON.stringify(result));
   return result.value;
@@ -217,7 +218,7 @@ it("reads nullable embedded additions as null after an operation-free migration"
       domain,
       storage: {
         ...storage,
-        storageHash: computeStorageHash({ target: base.target, targetFamily: base.targetFamily, storage }),
+        storageHash: computeStorageHash({ storage, normalizeStorage: normalizeIdbStorage }),
       },
     };
   };

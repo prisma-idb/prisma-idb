@@ -18,7 +18,7 @@ import {
 afterEach(() => vi.useRealTimers());
 
 const updatedAtDefault: ExecutionMutationDefault = {
-  ref: { namespace: "__unbound__", entry: "post", field: "updatedAt" },
+  ref: { namespace: "unbound", entry: "post", field: "updatedAt" },
   onCreate: { kind: "generator", id: "timestampNow" },
   onUpdate: { kind: "generator", id: "timestampNow" },
 };
@@ -78,27 +78,27 @@ describe("applyCreateDefaults", () => {
 });
 
 const publishedDefault: ExecutionMutationDefault = {
-  ref: { namespace: "__unbound__", entry: "post", field: "published" },
+  ref: { namespace: "unbound", entry: "post", field: "published" },
   onCreate: { kind: "generator", id: "literal", params: { value: false } },
 };
 
 const featuredDefault: ExecutionMutationDefault = {
-  ref: { namespace: "__unbound__", entry: "post", field: "featured" },
+  ref: { namespace: "unbound", entry: "post", field: "featured" },
   onCreate: { kind: "generator", id: "literal", params: { value: true } },
 };
 
 const idUuidV4Default: ExecutionMutationDefault = {
-  ref: { namespace: "__unbound__", entry: "post", field: "id" },
+  ref: { namespace: "unbound", entry: "post", field: "id" },
   onCreate: { kind: "generator", id: "uuidv4" },
 };
 
 const idUuidV7Default: ExecutionMutationDefault = {
-  ref: { namespace: "__unbound__", entry: "post", field: "id" },
+  ref: { namespace: "unbound", entry: "post", field: "id" },
   onCreate: { kind: "generator", id: "uuidv7" },
 };
 
 const idCuid2Default: ExecutionMutationDefault = {
-  ref: { namespace: "__unbound__", entry: "post", field: "id" },
+  ref: { namespace: "unbound", entry: "post", field: "id" },
   onCreate: { kind: "generator", id: "cuid2" },
 };
 
@@ -195,7 +195,7 @@ describe("applyUpdateDefaults", () => {
 describe("fields named like inherited members", () => {
   // Without an own-property check, `data.toString` reads Object.prototype's function and the default is skipped.
   const at = (field: string, value: NonNullable<ExecutionMutationDefault["onCreate"]>): ExecutionMutationDefault => ({
-    ref: { namespace: "__unbound__", entry: "post", field },
+    ref: { namespace: "unbound", entry: "post", field },
     onCreate: value,
     onUpdate: { kind: "generator", id: "uuidv4" },
   });

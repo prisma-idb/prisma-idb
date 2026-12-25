@@ -59,6 +59,8 @@ export type {
   DropIndexOp,
 } from "../core/migration-factories";
 
+export { normalizeIdbStorage } from "../core/normalize-storage";
+export { printMigrationMetadata } from "../core/migration-artifacts";
 export { transformRecord } from "../core/transform-records";
 export type { RecordTransformMode } from "../core/transform-records";
 

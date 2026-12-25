@@ -41,11 +41,12 @@
   "dependencies": {
     "@prisma-idb/family-idb": "workspace:*",
     "@prisma-idb/target-idb": "workspace:*",
-    "@prisma/orm-family-sql": "8.0.0-rc.24",
-    "@prisma/orm-framework": "8.0.0-rc.24",
-    "@prisma/orm-postgres": "8.0.0-rc.24"
+    "@prisma/orm-family-sql": "^8.0.1",
+    "@prisma/orm-framework": "^8.0.1",
+    "@prisma/orm-postgres": "^8.0.1"
   },
   "devDependencies": {
+    "@prisma/orm-target-postgres": "^8.0.1",
     "@types/node": "^24.13.3",
     "tsdown": "^0.23.7",
     "typescript": "^6.0.3",

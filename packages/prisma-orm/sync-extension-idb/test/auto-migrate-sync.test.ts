@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
+import { openAndUpgrade, type IdbDdlOp } from "@prisma-idb/target-idb/runtime";
 import { idbSyncExtension } from "../src/exports/control";
 import { createAutoMigratingSyncIdbClient } from "../src/exports/client";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
@@ -35,7 +36,7 @@ describe("createAutoMigratingSyncIdbClient", () => {
     });
     try {
       expect(db.enums).toBe(db.rawClient.enums);
-      const Role = db.enums["__unbound__"]!["Role"]!;
+      const Role = db.enums["unbound"]!["Role"]!;
       expect(Role.values).toEqual(["USER", "ADMIN"]);
       expect(Role.has("ADMIN")).toBe(true);
       expect(Role.has("OWNER")).toBe(false);
@@ -142,6 +143,52 @@ describe("createAutoMigratingSyncIdbClient", () => {
 
     expect(await db.verifyMarker()).toBe(true);
     await db.close();
+  });
+
+  it("opens a database whose sync stores were created before Prisma 8.0.1 and keeps its queued edits", async () => {
+    const name = dbName();
+    const app = buildContractSpaceFixture(contract);
+    const [baseline] = idbSyncExtension.contractSpace.migrations;
+    // The sync contract's hash in databases already in browsers. It must stay a starting point of the migrations.
+    const installedHash = "609932199fd5710d371fa966650a1806c1f587c912ff9d8c40f7b2efd84eed70";
+    await openAndUpgrade({
+      factory: indexedDB,
+      dbName: name,
+      targetVersion: 1,
+      ops: [...baseline!.ops, ...app.migrations[0]!.ops] as unknown as readonly IdbDdlOp[],
+      markers: [
+        { space: "idb-sync", storageHash: installedHash },
+        { space: "app", storageHash: app.headRef.hash },
+      ],
+    });
+    const event = { id: "queued", entityType: "User", operation: "create", synced: false, createdAt: new Date(0) };
+    const outbox = async (mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        return await new Promise<unknown>((resolve, reject) => {
+          const tx = db.transaction("_idb_sync_outbox", mode);
+          const request = run(tx.objectStore("_idb_sync_outbox"));
+          tx.oncomplete = () => resolve(request.result);
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    };
+    await outbox("readwrite", (store) => store.put(event));
+
+    const client = await createAutoMigratingSyncIdbClient({
+      contractSpace: app,
+      dbName: name,
+      extensions: [idbSyncExtension],
+    });
+    await client.close();
+
+    expect(await outbox("readonly", (store) => store.getAll())).toEqual([event]);
   });
 
   it("a second call against the same DB name doesn't re-run migrations (already at head)", async () => {

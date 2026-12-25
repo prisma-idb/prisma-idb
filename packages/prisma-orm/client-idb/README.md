@@ -33,13 +33,13 @@ The `internal` subpath supports companion packages such as `sync-extension-idb` 
 Clients expose Prisma 8's runtime enum accessors by namespace and enum name:
 
 ```ts
-const Role = db.enums.__unbound__.Role;
+const Role = db.enums.unbound.Role;
 const role: typeof Role.Value = Role.members.ADMIN;
 const roles = Role.values;
 const valid = Role.has(input);
 ```
 
-`__unbound__` is the default PSL domain namespace. `members` maps names to application values, including mapped strings. Accessors also provide `names`, `hasName`, `nameOf`, and `ordinalOf`; `Value` is type-only. Existing field types and string literals remain compatible. Auto-migrating clients expose the same accessors. Managed handles expose `managedDb.enums` synchronously with the same type and values, without opening IndexedDB. This also works during server rendering. When wrapping a custom factory with `createManagedIdbClient`, pass `enums: createIdbEnums(contract)` in its options, using `createIdbEnums` from the `internal` subpath and the factory's contract.
+`unbound` is the default PSL domain namespace. `members` maps names to application values, including mapped strings. Accessors also provide `names`, `hasName`, `nameOf`, and `ordinalOf`; `Value` is type-only. Existing field types and string literals remain compatible. Auto-migrating clients expose the same accessors. Managed handles expose `managedDb.enums` synchronously with the same type and values, without opening IndexedDB. This also works during server rendering. When wrapping a custom factory with `createManagedIdbClient`, pass `enums: createIdbEnums(contract)` in its options, using `createIdbEnums` from the `internal` subpath and the factory's contract.
 
 ## Delete by primary key
 

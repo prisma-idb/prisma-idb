@@ -20,7 +20,7 @@ async function project(): Promise<string> {
     join(cwd, "package.json"),
     JSON.stringify({
       type: "module",
-      devDependencies: { "@prisma/orm-postgres": "8.0.0-rc.18", "@prisma-idb/target-idb": "workspace:*" },
+      devDependencies: { "@prisma/orm-postgres": "^8.0.1", "@prisma-idb/target-idb": "workspace:*" },
     })
   );
   await writeFile(
@@ -80,7 +80,7 @@ describe("typed contract emission", () => {
     await emit(cwd, "prisma.config.postgres.ts");
     const browserJson = JSON.parse(await readFile(join(cwd, "generated/browser.json"), "utf8"));
     const serverJson = JSON.parse(await readFile(join(cwd, "generated/server.json"), "utf8"));
-    expect(browserJson.domain.namespaces.__unbound__.models.User.fields).not.toHaveProperty("secret");
+    expect(browserJson.domain.namespaces.unbound.models.User.fields).not.toHaveProperty("secret");
     expect(serverJson.domain.namespaces.public.models.User.fields).toHaveProperty("secret");
     for (const name of ["browser", "server"]) {
       const runtime = await import(pathToFileURL(join(cwd, `generated/${name}.runtime.ts`)).href);
@@ -95,7 +95,7 @@ import clientContract, { type Contract as ClientContract } from "./generated/bro
 import serverContract from "./generated/server.runtime";
 import { createSqlSync } from "@prisma-idb/sync-server-sql";
 const client: ClientContract = clientContract;
-const key: "id" = client.domain.namespaces.__unbound__.models.User.storage.keyPath;
+const key: "id" = client.domain.namespaces.unbound.models.User.storage.keyPath;
 // @ts-expect-error The generated contract must retain its schema-specific keys.
 const wrongKey: "missing" = key;
 createSqlSync({ contract: serverContract, clientContract: client, rootModel: "User", db: {}, scopeKey: "user" });
@@ -122,6 +122,43 @@ void wrongKey;
     ).toBe("");
   }, 60_000);
 
+  // `skipLibCheck` hides errors inside `contract.d.ts`, where an unresolved name silently becomes `any`.
+  it("emits declarations that name only types they import", async () => {
+    const cwd = await project();
+    await writeFile(
+      join(cwd, "schema.prisma"),
+      `
+model User {
+  id String @id
+  posts Post[]
+}
+model Post {
+  id String @id
+  author User @relation(fields: [authorId], references: [id])
+  authorId String
+}
+`
+    );
+    await emit(cwd);
+    await emit(cwd, "prisma.config.postgres.ts");
+    const declarations = ["browser", "server"].map((name) => join(cwd, `generated/${name}.d.ts`));
+    const program = ts.createProgram(declarations, {
+      noEmit: true,
+      strict: true,
+      module: ts.ModuleKind.Preserve,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+      types: [],
+      lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.esnext.disposable.d.ts"],
+    });
+    for (const path of declarations) {
+      const source = program.getSourceFile(path)!;
+      expect(source.text).toContain("[RelationKeys]");
+      const errors = program.getSemanticDiagnostics(source).map(({ messageText }) => messageText);
+      expect(errors, path).toEqual([]);
+    }
+  }, 60_000);
+
   it("emits a typed contract with decoded line breaks in store and index names", async () => {
     const cwd = await project();
     await writeFile(
@@ -137,7 +174,7 @@ void wrongKey;
 
     await emit(cwd);
     const contract = JSON.parse(await readFile(join(cwd, "generated/browser.json"), "utf8"));
-    expect(contract.domain.namespaces.__unbound__.models.User.storage.storeName).toBe("a\nb");
+    expect(contract.domain.namespaces.unbound.models.User.storage.storeName).toBe("a\nb");
     expect(Object.keys(contract.storage.stores["a\nb"].indexes)).toEqual(["by\nName", "unique\rName"]);
 
     const consumer = join(cwd, "consumer.ts");
@@ -147,7 +184,7 @@ void wrongKey;
 import type { Contract } from "./generated/browser";
 type Assert<T extends true> = T;
 type Equal<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-type StoreName = Contract["domain"]["namespaces"]["__unbound__"]["models"]["User"]["storage"]["storeName"];
+type StoreName = Contract["domain"]["namespaces"]["unbound"]["models"]["User"]["storage"]["storeName"];
 type MappedName = Assert<Equal<StoreName, "a\nb">>;
 type Indexes = Contract["storage"]["stores"]["a\nb"]["indexes"];
 type IndexNames = Assert<Equal<keyof Indexes, "by\nName" | "unique\rName">>;
@@ -321,6 +358,23 @@ type IndexNames = Assert<Equal<keyof Indexes, "by\nName" | "unique\rName">>;
     expect(await artifacts(cwd, "custom/contract")).toHaveLength(3);
     const runtime = await import(pathToFileURL(join(cwd, "custom/contract.runtime.ts")).href);
     expect(runtime.default.targetFamily).toBe("sql");
+  });
+
+  it("refuses a SQL config without a types module instead of writing IndexedDB types", async () => {
+    const cwd = await project();
+    await writeFile(
+      join(cwd, "prisma.config.postgres.ts"),
+      `
+import { definePrismaConfig } from "@prisma/cli-engine";
+import { defineConfig } from "@prisma-idb/sync-server/postgres";
+const { contract, ...orm } = defineConfig({ schema: "schema.prisma", output: "generated/server.json" });
+const { typesModule, ...withoutTypesModule } = contract;
+export default definePrismaConfig({ orm: { ...orm, contract: withoutTypesModule } });
+`
+    );
+    const result = await cli(["contract", "emit", "--config", "prisma.config.postgres.ts"], { cwd });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("CONTRACT_TYPES_MODULE_MISSING");
   });
 
   it("requires a configured contract even when the output directory is overridden", async () => {

@@ -10,7 +10,7 @@ import { interpretPslDocumentToIdbContract } from "../src/core/psl-interpreter";
 /** Parses `schema` and binds it, with or without the parsed sources. */
 function bind(schema: string, { withSources = true } = {}) {
   const { document, sources } = parse(schema, "bind.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   const diagnostics: ContractSourceDiagnostic[] = [];
   const binder = createIdbAttributeBinder({
     table: symbolTable,
@@ -178,7 +178,7 @@ describe("interpretPslDocumentToIdbContract with malformed attributes", () => {
   it("returns the binder's diagnostics instead of a contract", () => {
     const schema = "model Post {\n  id String @id\n  @@map(oops)\n}";
     const { document, sources } = parse(schema, "bad.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
 
     const result = interpretPslDocumentToIdbContract(symbolTable, "bad.prisma", { sources });
 
@@ -192,7 +192,7 @@ describe("interpretPslDocumentToIdbContract with malformed attributes", () => {
   it("validates @@idb.exclude arguments in the client projection too", () => {
     const schema = "model Post {\n  id String @id\n  @@idb.exclude(1)\n}\nmodel User {\n  id String @id\n}";
     const { document, sources } = parse(schema, "bad.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
 
     const result = interpretPslDocumentToIdbContract(symbolTable, "bad.prisma", { sources, projection: "client" });
 
@@ -207,7 +207,7 @@ describe("interpretPslDocumentToIdbContract with malformed attributes", () => {
       const schema =
         "model Post {\n  id String @id\n  @@idb.exclude\n  @@idb.exclude(1)\n}\nmodel User {\n  id String @id\n}";
       const { document, sources } = parse(schema, "bad.prisma");
-      const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+      const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
 
       const result = interpretPslDocumentToIdbContract(symbolTable, "bad.prisma", { sources, projection });
 
@@ -221,7 +221,7 @@ describe("interpretPslDocumentToIdbContract with malformed attributes", () => {
 /** Interprets a complete schema and returns the result. */
 function interpret(schema: string, projection?: ContractProjection) {
   const { document, sources } = parse(schema, "schema.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   return interpretPslDocumentToIdbContract(symbolTable, "schema.prisma", {
     sources,
     ...(projection !== undefined ? { projection } : {}),
@@ -291,7 +291,7 @@ describe("excluded scalar attribute binding", () => {
 
       expect(client.ok).toBe(true);
       if (!client.ok) return;
-      const model = client.value.domain.namespaces["__unbound__"]!.models["Post"];
+      const model = client.value.domain.namespaces["unbound"]!.models["Post"];
       expect(model).toHaveProperty("fields.id");
       expect(model).not.toHaveProperty("fields.secret");
       expect(client.value.execution?.mutations.defaults ?? []).toEqual([]);

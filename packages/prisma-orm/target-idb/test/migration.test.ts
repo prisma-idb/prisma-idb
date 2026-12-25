@@ -31,7 +31,6 @@ import { IdbMigrationRunner } from "../src/core/migration-runner";
 import type { IdbDdlOp } from "../src/core/migration-factories";
 import type { IdbSchemaDiffInput } from "../src/core/schema-diff";
 import type { MigrationOperationPolicy } from "@prisma/orm-framework/components/control";
-import { keepInternalSpecifiers } from "@prisma/orm-framework/components/emission";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -365,7 +364,7 @@ describe("IdbMigrationPlanner", () => {
       spaceId: "app",
     });
     if (result.kind !== "success") throw new Error("expected success");
-    const src = result.plan.renderTypeScript(keepInternalSpecifiers);
+    const src = result.plan.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(src).toContain("export default class M extends Migration");
     expect(src).toContain("override describe()");
     expect(src).toContain("override get operations()");
@@ -423,7 +422,7 @@ describe("IdbMigrationPlanner", () => {
       spaceId: "app",
     });
     if (result.kind !== "success") throw new Error("expected success");
-    const src = result.plan.renderTypeScript(keepInternalSpecifiers);
+    const src = result.plan.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(src).toMatchInlineSnapshot(`
       "#!/usr/bin/env -S npx tsx
       import { Migration, MigrationCLI, createIndexOp, createMarkerStoreOp, createObjectStoreOp } from "@prisma-idb/target-idb/migration";
@@ -458,7 +457,7 @@ describe("IdbMigrationPlanner", () => {
       "app"
     );
     expect(plan.operations).toHaveLength(0);
-    const src = plan.renderTypeScript(keepInternalSpecifiers);
+    const src = plan.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(src).toContain("export default class M extends Migration");
     expect(src).toContain("No record or schema operations are needed");
     expect(src).toContain("MigrationCLI.run(import.meta.url, M)");
@@ -469,7 +468,7 @@ describe("IdbMigrationPlanner", () => {
       { packageDir: "/tmp", fromHash: "sha256:prev", toHash: "sha256:next", snapshotsImportPath: "../../snapshots" },
       "app"
     );
-    const src = plan.renderTypeScript(keepInternalSpecifiers);
+    const src = plan.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(src).toContain('from: "sha256:prev"');
     expect(src).toContain('to: "sha256:next"');
   });

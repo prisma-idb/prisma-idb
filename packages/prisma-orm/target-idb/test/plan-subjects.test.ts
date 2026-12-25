@@ -2,7 +2,6 @@ import { IDBFactory } from "fake-indexeddb";
 import { asNamespaceId } from "@prisma/orm-framework/contract/types";
 import type { Contract } from "@prisma/orm-framework/contract/types";
 import { planOriginOf } from "@prisma/orm-framework/components/control";
-import { keepInternalSpecifiers } from "@prisma/orm-framework/components/emission";
 import type { ResolvedMigrationStatement } from "@prisma/orm-framework/components/control";
 import { describe, expect, it } from "vitest";
 import { openAndUpgrade } from "../src/core/apply-ddl-op";
@@ -12,7 +11,7 @@ import { IdbMigrationPlanner } from "../src/core/migration-planner";
 
 const string: IdbRecordField = { type: { kind: "scalar", codecId: "idb/string@1" }, nullable: false };
 const int: IdbRecordField = { type: { kind: "scalar", codecId: "idb/int32@1" }, nullable: false };
-const namespaceId = asNamespaceId("__unbound__");
+const namespaceId = asNamespaceId("unbound");
 
 /** A contract with one `users` store whose record holds `fields` next to `id`. */
 function contract(
@@ -135,7 +134,7 @@ describe("plan statements", () => {
     expect(result.plan.operations[0]).not.toHaveProperty("fields");
     expect(result.appliedStatements).toEqual([{ statement: rename, operationIndexes: [0] }]);
     expect(result.dataLoss).toEqual([]);
-    expect(result.plan.renderTypeScript(keepInternalSpecifiers)).toContain(
+    expect(result.plan.renderTypeScript("@prisma-idb/target-idb/migration")).toContain(
       'transformRecordsOp("users", { renameFields: {"handle":"nickname"} })'
     );
   });
@@ -229,7 +228,7 @@ describe("plan statements", () => {
       kind: "failure",
       conflicts: [
         {
-          kind: "statementRefused",
+          kind: "MIGRATION.STATEMENT_REFUSED",
           refusedStatement: repeated,
           summary: expect.stringContaining(`the ${side} field already appears in a rename`),
         },
@@ -266,7 +265,7 @@ describe("plan statements", () => {
       }),
     ]);
     expect(result.appliedStatements).toEqual([{ statement: rename, operationIndexes: [0] }]);
-    expect(result.plan.renderTypeScript(keepInternalSpecifiers)).toContain(
+    expect(result.plan.renderTypeScript("@prisma-idb/target-idb/migration")).toContain(
       'transformRecordsOp("todos", { renameModel: {"from":"Todo","to":"Task"} })'
     );
   });
@@ -303,7 +302,7 @@ describe("plan statements", () => {
       kind: "failure",
       conflicts: [
         expect.objectContaining({
-          kind: "statementRefused",
+          kind: "MIGRATION.STATEMENT_REFUSED",
           refusedStatement: rename,
           why: expect.stringContaining('@@map("todos")'),
         }),
@@ -437,7 +436,7 @@ describe("plan statements", () => {
       kind: "failure",
       conflicts: [
         expect.objectContaining({
-          kind: "statementRefused",
+          kind: "MIGRATION.STATEMENT_REFUSED",
           refusedStatement: statement,
           summary: expect.stringContaining(summary),
         }),
@@ -493,7 +492,7 @@ describe("plan statements", () => {
       kind: "failure",
       conflicts: [
         expect.objectContaining({
-          kind: "statementRefused",
+          kind: "MIGRATION.STATEMENT_REFUSED",
           refusedStatement: statement,
           summary: expect.stringContaining(summary),
         }),

@@ -1,4 +1,3 @@
-import type { ContractMarkerRecord } from "@prisma/orm-framework/contract/types";
 import { transformRecord } from "./transform-records";
 import type { IdbKeyPath } from "./idb-contract-types";
 import {
@@ -132,9 +131,8 @@ export function applyOneDdlOp(
 
 /**
  * Marker write input. The `space` field is the contract-space identifier
- * (`"app"` for the app space; extensions pass their own space id). Other fields mirror
- * {@link ContractMarkerRecord} exactly so the in-DB record has full parity
- * with the framework's canonical marker shape.
+ * (`"app"` for the app space; extensions pass their own space id). Fields left out
+ * are stored with the empty values {@link IdbMarkerRecord} allows.
  */
 export interface MarkerWriteInput {
   readonly space: string;
@@ -150,13 +148,23 @@ export interface MarkerWriteInput {
 /**
  * In-DB marker record shape stored in `_prisma_next_marker`.
  *
- * Identical to {@link ContractMarkerRecord} plus the keying `space` field;
- * `updatedAt` is a `Date` (not an ISO string) because IndexedDB serialises
- * Dates natively via structured-clone.
+ * Installed databases already hold records of this shape, so it stays as it is
+ * when Prisma's own signature record changes. `updatedAt` is a `Date` (not an
+ * ISO string) because IndexedDB serialises Dates natively via structured-clone.
  */
-export type IdbMarkerRecord = ContractMarkerRecord & { readonly space: string };
+export interface IdbMarkerRecord {
+  readonly space: string;
+  readonly storageHash: string;
+  readonly profileHash: string;
+  readonly contractJson: unknown | null;
+  readonly canonicalVersion: number | null;
+  readonly updatedAt: Date;
+  readonly appTag: string | null;
+  readonly meta: Record<string, unknown>;
+  readonly invariants: readonly string[];
+}
 
-/** Builds the complete framework marker shape with a native IndexedDB timestamp. */
+/** Builds the complete marker record with a native IndexedDB timestamp. */
 function toMarkerRecord(input: MarkerWriteInput): IdbMarkerRecord {
   return {
     space: input.space,

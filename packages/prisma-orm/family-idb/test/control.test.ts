@@ -1,8 +1,8 @@
 /**
  * Tests for `createIdbFamilyInstance`.
  *
- * The CLI-side methods (`verify`, `sign`, `readMarker`, `readAllMarkers`,
- * `introspect`) refuse with structured envelopes — IndexedDB is a
+ * The CLI-side methods (`verify`, `sign`, `readSignature`,
+ * `readAllSignatures`, `introspect`) refuse with structured envelopes — IndexedDB is a
  * browser API, so the Node-side CLI has no live database to read or
  * write. The active surface is `deserializeContract` and `verifySchema`,
  * both pure.
@@ -99,7 +99,8 @@ describe("createIdbFamilyInstance", () => {
   it("reports no live schema or markers when the CLI cannot reach a browser database", async () => {
     const schema = await instance.introspect({ driver });
     expect(schema.stores).toEqual({});
-    expect(await instance.readMarker({ driver, space: "app" })).toBeNull();
-    expect(await instance.readAllMarkers({ driver })).toEqual(new Map());
+    expect(await instance.readSignature({ driver, space: "app" })).toBeNull();
+    expect(await instance.readAllSignatures({ driver })).toEqual(new Map());
+    expect(await instance.readDatabaseConfig({ driver })).toEqual({ policies: undefined });
   });
 });

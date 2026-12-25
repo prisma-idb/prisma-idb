@@ -4,17 +4,20 @@ import { contractSpaceFromJson } from "@prisma/orm-toolchain/migration-tools/spa
 import contractJson from "../contract.json" with { type: "json" };
 import baselineMeta from "../../migrations/20261024T1019_baseline/migration.json" with { type: "json" };
 import baselineOps from "../../migrations/20261024T1019_baseline/ops.json" with { type: "json" };
+import prisma801Meta from "../../migrations/20261223T1252_prisma_8_0_1/migration.json" with { type: "json" };
+import prisma801Ops from "../../migrations/20261223T1252_prisma_8_0_1/ops.json" with { type: "json" };
 import headRef from "../../migrations/refs/head.json" with { type: "json" };
 
 export const SYNC_SPACE_ID = "idb-sync" as const;
 
 const syncContractSpace = contractSpaceFromJson({
+  spaceId: SYNC_SPACE_ID,
   contractJson,
-  migrations: [{ dirName: "20261024T1019_baseline", metadata: baselineMeta, ops: baselineOps }],
-  headRef: {
-    hash: headRef.hash,
-    invariants: headRef.invariants as readonly string[],
-  },
+  migrations: [
+    { dirName: "20261024T1019_baseline", metadata: baselineMeta, ops: baselineOps },
+    { dirName: "20261223T1252_prisma_8_0_1", metadata: prisma801Meta, ops: prisma801Ops },
+  ],
+  headRef,
 });
 
 export const idbSyncExtension = {

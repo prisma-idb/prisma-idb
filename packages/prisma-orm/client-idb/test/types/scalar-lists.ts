@@ -25,7 +25,7 @@ type Base = Omit<IdbContract, "domain" | "roots" | "execution"> & {
   readonly roots: { readonly samples: { readonly namespace: NamespaceId; readonly model: "Sample" } };
   readonly domain: {
     readonly namespaces: {
-      readonly __unbound__: {
+      readonly unbound: {
         readonly models: {
           readonly Sample: {
             readonly fields: {
@@ -48,7 +48,7 @@ type Base = Omit<IdbContract, "domain" | "roots" | "execution"> & {
     readonly mutations: {
       readonly defaults: readonly [
         {
-          readonly ref: { readonly namespace: "__unbound__"; readonly entry: "samples"; readonly field: "roles" };
+          readonly ref: { readonly namespace: "unbound"; readonly entry: "samples"; readonly field: "roles" };
           readonly onCreate: { readonly kind: "generator"; readonly id: "literal" };
         },
       ];
@@ -57,11 +57,7 @@ type Base = Omit<IdbContract, "domain" | "roots" | "execution"> & {
 };
 type Contract = IdbContractWithTypeMaps<
   Base,
-  IdbTypeMaps<
-    Record<string, never>,
-    { readonly __unbound__: { Sample: Row } },
-    { readonly __unbound__: { Sample: Row } }
-  >
+  IdbTypeMaps<Record<string, never>, { readonly unbound: { Sample: Row } }, { readonly unbound: { Sample: Row } }>
 >;
 declare const db: IdbClient<Contract>;
 declare const row: Row;

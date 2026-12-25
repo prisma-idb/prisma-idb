@@ -1,3 +1,4 @@
+import { normalizeIdbStorage } from "@prisma-idb/target-idb/migration";
 import { computeStorageHash } from "@prisma/orm-framework/contract/hashing";
 import type {
   ContractField,
@@ -31,7 +32,7 @@ function contract(
 
 function psl(schema: string) {
   const { document, sources } = parse(schema, "test.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   const result = interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
   if (!result.ok) throw new Error(JSON.stringify(result));
   return result.value;
@@ -138,8 +139,7 @@ describe("IDB storage record shape", () => {
       });
     const hash = (record: ReturnType<typeof shape>) =>
       computeStorageHash({
-        target: "idb",
-        targetFamily: "idb",
+        normalizeStorage: normalizeIdbStorage,
         storage: { stores: { users: { keyPath: "id", record } }, namespaces: {} },
       });
     const original = shape("idb/string@1");

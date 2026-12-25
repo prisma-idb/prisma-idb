@@ -32,7 +32,7 @@ type ServerContract = Omit<SyncServerContract, "domain"> & {
 type ClientContract = Omit<SyncServerContract, "domain"> & {
   readonly domain: Omit<Domain, "namespaces"> & {
     readonly namespaces: {
-      readonly __unbound__: Omit<Namespace, "models"> & {
+      readonly unbound: Omit<Namespace, "models"> & {
         readonly models: {
           readonly User: TypedModel<"id" | "name">;
           readonly Board: TypedModel<"id" | "ownerId">;

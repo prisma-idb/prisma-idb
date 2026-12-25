@@ -34,8 +34,8 @@ import {
   type IdbDdlOp,
 } from "../src/core/migration-factories";
 
-vi.mock("@prisma/orm-toolchain/migration-tools/migration", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@prisma/orm-toolchain/migration-tools/migration")>();
+vi.mock("../src/core/migration-artifacts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core/migration-artifacts")>();
   return {
     ...actual,
     isDirectEntrypoint: vi.fn(() => true),
@@ -45,7 +45,7 @@ vi.mock("@prisma/orm-toolchain/migration-tools/migration", async (importOriginal
 // Import after the mock is registered so MigrationCLI sees the mocked
 // `isDirectEntrypoint`.
 const { MigrationCLI } = await import("../src/core/migration-cli");
-const { isDirectEntrypoint } = await import("@prisma/orm-toolchain/migration-tools/migration");
+const { isDirectEntrypoint } = await import("../src/core/migration-artifacts");
 
 class BaselineMigration extends IdbMigration {
   override describe() {

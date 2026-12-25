@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "enum": {
             "Role": {
               "codecId": "idb/string@1",
@@ -46,7 +40,7 @@
                   "valueSet": {
                     "entityKind": "enum",
                     "entityName": "Role",
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "plane": "domain"
                   }
                 },
@@ -82,7 +76,7 @@
       }
     },
     "execution": {
-      "executionHash": "78ce99c750a976823db07489374cd62e493c7664c4b0520c9e21ae062f66ec78",
+      "executionHash": "890deb8ab5d623d20da0e6749f6bc081f4df39e212b293a0ba3761538afa8b27",
       "mutations": {
         "defaults": [
           {
@@ -91,15 +85,14 @@
               "kind": "generator",
               "params": {
                 "value": [
-                  "new",
-                  "unverified"
+                  "USER"
                 ]
               }
             },
             "ref": {
               "entry": "user",
-              "field": "tags",
-              "namespace": "__unbound__"
+              "field": "roles",
+              "namespace": "unbound"
             }
           },
           {
@@ -115,7 +108,7 @@
             "ref": {
               "entry": "user",
               "field": "scores",
-              "namespace": "__unbound__"
+              "namespace": "unbound"
             }
           },
           {
@@ -124,14 +117,15 @@
               "kind": "generator",
               "params": {
                 "value": [
-                  "USER"
+                  "new",
+                  "unverified"
                 ]
               }
             },
             "ref": {
               "entry": "user",
-              "field": "roles",
-              "namespace": "__unbound__"
+              "field": "tags",
+              "namespace": "unbound"
             }
           }
         ]
@@ -139,21 +133,22 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "user": {
         "model": "User",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "bfd803e3cc9806491a7c08aa269ecf627a93adb6df574f5154e52be140758e58",
+      "storageHash": "3a1f841c5519e1b596b50f5b06480ffb7b336bd4318667e078bf0ad4716664a1",
       "stores": {
         "user": {
           "keyPath": "id",
@@ -225,8 +220,8 @@
     "symbols": []
   },
   "hashes": {
-    "executionHash": "78ce99c750a976823db07489374cd62e493c7664c4b0520c9e21ae062f66ec78",
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "bfd803e3cc9806491a7c08aa269ecf627a93adb6df574f5154e52be140758e58"
+    "executionHash": "890deb8ab5d623d20da0e6749f6bc081f4df39e212b293a0ba3761538afa8b27",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "3a1f841c5519e1b596b50f5b06480ffb7b336bd4318667e078bf0ad4716664a1"
   }
 }

@@ -4,6 +4,7 @@
  * Output placement, broken chains and idempotence remain separate regressions.
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import ts from "typescript";
 import { generateContractSpace } from "../src/core/contract-space-codegen";
 
+/** A stand-in contract hash, in the form Prisma requires. */
+const hashOf = (name: string) => createHash("sha256").update(name).digest("hex");
+
 let cwd: string;
 beforeEach(async () => {
   cwd = await mkdtemp(join(tmpdir(), "idb-codegen-test-"));
@@ -23,7 +27,7 @@ beforeEach(async () => {
   await mkdir(join(cwd, "src", "lib", "prisma"), { recursive: true });
   await writeFile(
     join(cwd, "src", "lib", "prisma", "contract.json"),
-    JSON.stringify({ storage: { storageHash: "sha256:contract-x" } }),
+    JSON.stringify({ formatVersion: 1, storage: { storageHash: hashOf("contract-x") } }),
     "utf-8"
   );
 
@@ -78,7 +82,7 @@ async function writePackage(opts: {
   const metadata = {
     from: opts.from,
     to: opts.to,
-    migrationHash: opts.migrationHash ?? `sha256:hash-${opts.dirName}`,
+    migrationHash: opts.migrationHash ?? hashOf(opts.dirName),
     providedInvariants: opts.invariants ?? [],
     createdAt: new Date(2026, 0, 1).toISOString(),
   };
@@ -101,14 +105,14 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
     expect(exitCode).toBe(0);
 
     const output = await importGenerated(defaultPaths(cwd).outPath);
-    expect(output.contractJson.storage.storageHash).toBe("sha256:contract-x");
+    expect(output.contractJson.storage.storageHash).toBe(hashOf("contract-x"));
     expect(output.migrations).toEqual([]);
-    expect(output.headRef).toEqual({ hash: "", invariants: [] });
+    expect(output.headRef).toEqual({ hash: hashOf("contract-x"), invariants: [] });
   });
 
   it("imports migration metadata and operations in chain order and derives the final head", async () => {
-    await writePackage({ dirName: "z_baseline", from: null, to: "sha256:A", invariants: ["inv-1"] });
-    await writePackage({ dirName: "a_addPosts", from: "sha256:A", to: "sha256:B", invariants: ["head-invariant"] });
+    await writePackage({ dirName: "z_baseline", from: null, to: hashOf("A"), invariants: ["inv-1"] });
+    await writePackage({ dirName: "a_addPosts", from: hashOf("A"), to: hashOf("B"), invariants: ["head-invariant"] });
 
     const exitCode = await generateContractSpace(defaultPaths(cwd));
     expect(exitCode).toBe(0);
@@ -125,21 +129,31 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
       {
         dirName: "z_baseline",
         from: null,
-        to: "sha256:A",
+        to: hashOf("A"),
         ops: [{ kind: "createObjectStore", storeName: "z_baseline" }],
       },
       {
         dirName: "a_addPosts",
-        from: "sha256:A",
-        to: "sha256:B",
+        from: hashOf("A"),
+        to: hashOf("B"),
         ops: [{ kind: "createObjectStore", storeName: "a_addPosts" }],
       },
     ]);
-    expect(output.headRef).toEqual({ hash: "sha256:B", invariants: ["head-invariant"] });
+    expect(output.headRef).toEqual({ hash: hashOf("B"), invariants: ["head-invariant"] });
+  });
+
+  it("adds the format version to a package planned before files carried one", async () => {
+    await writePackage({ dirName: "z_baseline", from: null, to: hashOf("A") });
+    const path = join(cwd, "migrations", "app", "z_baseline", "migration.json");
+    const before = JSON.parse(await readFile(path, "utf-8")) as object;
+
+    await generateContractSpace(defaultPaths(cwd));
+
+    expect(JSON.parse(await readFile(path, "utf-8"))).toEqual({ formatVersion: 1, ...before });
   });
 
   it("does not write migrations/refs/ (would collide with framework's space scanner)", async () => {
-    await writePackage({ dirName: "z_baseline", from: null, to: "sha256:A" });
+    await writePackage({ dirName: "z_baseline", from: null, to: hashOf("A") });
 
     await generateContractSpace(defaultPaths(cwd));
 
@@ -148,16 +162,16 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
   });
 
   it("throws on a broken chain", async () => {
-    await writePackage({ dirName: "0001_v1", from: null, to: "sha256:A" });
+    await writePackage({ dirName: "0001_v1", from: null, to: hashOf("A") });
     // Second package's `from` doesn't match first's `to`.
-    await writePackage({ dirName: "0002_v2", from: "sha256:WRONG", to: "sha256:B" });
+    await writePackage({ dirName: "0002_v2", from: hashOf("WRONG"), to: hashOf("B") });
 
     await expect(generateContractSpace(defaultPaths(cwd))).rejects.toThrow(/chain broken/i);
   });
 
   it("throws without writing when a package is unreadable, instead of skipping it", async () => {
-    await writePackage({ dirName: "0001_baseline", from: null, to: "sha256:A" });
-    await writePackage({ dirName: "0002_addPosts", from: "sha256:A", to: "sha256:B" });
+    await writePackage({ dirName: "0001_baseline", from: null, to: hashOf("A") });
+    await writePackage({ dirName: "0002_addPosts", from: hashOf("A"), to: hashOf("B") });
     await writeFile(join(cwd, "migrations", "app", "0002_addPosts", "migration.json"), "{", "utf-8");
 
     await expect(generateContractSpace(defaultPaths(cwd))).rejects.toThrow(
@@ -169,7 +183,7 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
   it.each(["{", '{"operation": "createObjectStore"}'])(
     "refuses malformed operations file %s before emitting",
     async (ops) => {
-      await writePackage({ dirName: "0001_baseline", from: null, to: "sha256:A" });
+      await writePackage({ dirName: "0001_baseline", from: null, to: hashOf("A") });
       await writeFile(join(cwd, "migrations", "app", "0001_baseline", "ops.json"), ops, "utf-8");
 
       await expect(generateContractSpace(defaultPaths(cwd))).rejects.toThrow(
@@ -180,7 +194,7 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
   );
 
   it("is idempotent", async () => {
-    await writePackage({ dirName: "z_baseline", from: null, to: "sha256:A" });
+    await writePackage({ dirName: "z_baseline", from: null, to: hashOf("A") });
 
     await generateContractSpace(defaultPaths(cwd));
     const first = await readFile(join(cwd, "src", "lib", "prisma", "contract-space.generated.ts"), "utf-8");
@@ -193,8 +207,8 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
 
   it("orders migrations by from/to chain, not by directory name", async () => {
     // Regression: a lexicographic sort put `T0337_addcomments` before `T120000_baseline`.
-    await writePackage({ dirName: "20260527T0337_addcomments", from: "sha256:A", to: "sha256:B" });
-    await writePackage({ dirName: "20260527T120000_baseline", from: null, to: "sha256:A" });
+    await writePackage({ dirName: "20260527T0337_addcomments", from: hashOf("A"), to: hashOf("B") });
+    await writePackage({ dirName: "20260527T120000_baseline", from: null, to: hashOf("A") });
 
     expect(await generateContractSpace(defaultPaths(cwd))).toBe(0);
 
@@ -222,17 +236,19 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
     const customOut = join(cwd, "out.ts");
 
     await mkdir(join(customMigDir, "app", "0001"), { recursive: true });
-    await writeFile(customContract, JSON.stringify({ storage: { storageHash: "sha256:X" } }), "utf-8");
+    await writeFile(
+      customContract,
+      JSON.stringify({ formatVersion: 1, storage: { storageHash: hashOf("X") } }),
+      "utf-8"
+    );
     await writeFile(
       join(customMigDir, "app", "0001", "migration.json"),
       JSON.stringify({
         from: null,
-        to: "sha256:X",
-        migrationHash: "sha256:h",
+        to: hashOf("X"),
+        migrationHash: hashOf("h"),
         providedInvariants: [],
-        labels: [],
         createdAt: "2026-01-01T00:00:00.000Z",
-        hints: { used: [], applied: [], plannerVersion: "2.0.0" },
       }),
       "utf-8"
     );
@@ -248,7 +264,7 @@ describe.skipIf(!supportsJsonAttributes)("generateContractSpace", () => {
 
     const output = await importGenerated(customOut);
     expect(output.migrations.map((pkg) => pkg.dirName)).toEqual(["0001"]);
-    expect(output.contractJson.storage.storageHash).toBe("sha256:X");
-    expect(output.headRef.hash).toBe("sha256:X");
+    expect(output.contractJson.storage.storageHash).toBe(hashOf("X"));
+    expect(output.headRef.hash).toBe(hashOf("X"));
   });
 });

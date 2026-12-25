@@ -28,12 +28,13 @@ interface SqlStorage {
  * contract column stores. Returns `undefined` for a type this package does
  * not know, such as a user-defined enum.
  *
- * The Postgres target loads on demand, because it is an optional peer.
+ * The Postgres target loads on demand, because it is an optional peer. Apps on
+ * `@prisma/orm-postgres` already have both packages, which are its peers.
  */
 async function castTypeOf(column: { dataType: string; typeParams?: Record<string, unknown> }) {
-  const { createPostgresBuiltinDataTypeLookup } = await import("@prisma/orm-postgres/target/data-types");
-  const { isSqlDataType, sqlBaseName } = await import("@prisma/orm-postgres/family-contract/data-type");
-  const type = createPostgresBuiltinDataTypeLookup().get(column.dataType);
+  const { postgresDataTypes } = await import("@prisma/orm-target-postgres/target/data-types");
+  const { isSqlDataType, sqlBaseName } = await import("@prisma/orm-family-sql/contract/data-type");
+  const type = postgresDataTypes.find(({ id }) => id === column.dataType);
   return type !== undefined && isSqlDataType(type)
     ? sqlBaseName(type, dataTypeParams(type, column.typeParams))
     : undefined;

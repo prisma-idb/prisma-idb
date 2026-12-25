@@ -1,6 +1,8 @@
 import type { Contract, ContractModel } from "@prisma/orm-framework/contract/types";
+import type { ImportRequirement } from "@prisma/orm-framework/ts-render";
 import type { EmissionSpi } from "@prisma/orm-framework/components/emission";
 import type { IdbModelStorage, IdbStorage } from "@prisma-idb/target-idb/pack";
+import { IDB_TYPES_MODULE } from "./generated-file-modules";
 
 // ── Serialization utilities ──────────────────────────────────────────────────
 // Adapted from Prisma ORM's domain type generation.
@@ -151,15 +153,20 @@ export const idbEmission = {
   },
 
   /**
-   * Returns the `import type` lines prepended to `contract.d.ts` that bring
-   * IDB-family types into scope.
+   * Returns the type imports `contract.d.ts` needs to bring IDB-family types
+   * into scope.
    *
    * Imports {@link IdbContractWithTypeMaps} (the phantom wrapper used by
-   * {@link getContractWrapper}) and {@link IdbTypeMaps} (used by
-   * {@link getTypeMapsExpression}).
+   * {@link getContractWrapper}), {@link IdbTypeMaps} (used by
+   * {@link getTypeMapsExpression}) and `RelationKeys`, the key under which
+   * Prisma lists each model type's relations.
    */
-  getFamilyImports(): string[] {
-    return ["import type { IdbContractWithTypeMaps, IdbTypeMaps } from '@prisma-idb/target-idb/pack';"];
+  getFamilyImports(): ImportRequirement[] {
+    return [
+      { moduleSpecifier: "@prisma-idb/target-idb/pack", symbol: "IdbContractWithTypeMaps", typeOnly: true },
+      { moduleSpecifier: "@prisma-idb/target-idb/pack", symbol: "IdbTypeMaps", typeOnly: true },
+      { moduleSpecifier: IDB_TYPES_MODULE, symbol: "RelationKeys", typeOnly: true },
+    ];
   },
 
   /**

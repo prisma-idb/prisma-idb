@@ -37,7 +37,7 @@ const NULLABLE_FIELDS = { body: null, level: null, blob: null, authorId: null };
 
 function contractFromPsl(schema: string): IdbContract {
   const { document, sources } = parse(schema, "schema.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
   if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
   return result.value as IdbContract;

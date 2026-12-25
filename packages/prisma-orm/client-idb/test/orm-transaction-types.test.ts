@@ -11,7 +11,7 @@ type BaseContract = {
   readonly roots: { readonly users: Root<"User">; readonly posts: Root<"Post"> };
   readonly domain: {
     readonly namespaces: {
-      readonly __unbound__: {
+      readonly unbound: {
         readonly models: {
           readonly [M in "User" | "Post"]: {
             readonly fields: Record<string, never>;
@@ -26,7 +26,7 @@ type BaseContract = {
 type Rows = { User: { readonly id: string; readonly name: string }; Post: { readonly id: string } };
 type TestContract = IdbContractWithTypeMaps<
   Omit<IdbContract, "roots" | "domain"> & BaseContract,
-  IdbTypeMaps<Record<string, never>, { readonly __unbound__: Rows }, { readonly __unbound__: Rows }>
+  IdbTypeMaps<Record<string, never>, { readonly unbound: Rows }, { readonly unbound: Rows }>
 >;
 
 declare const db: IdbClient<TestContract>;

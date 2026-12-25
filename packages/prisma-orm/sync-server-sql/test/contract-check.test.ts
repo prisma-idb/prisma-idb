@@ -1,3 +1,4 @@
+import { normalizeIdbStorage } from "@prisma-idb/target-idb/migration";
 import { describe, expect, it } from "vitest";
 import { computeStorageHash } from "@prisma/orm-framework/contract/hashing";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
@@ -37,7 +38,7 @@ function clientContract(names = ["Ann"]) {
   };
   return {
     ...contract,
-    storage: { ...storage, storageHash: computeStorageHash({ target: "idb", targetFamily: "idb", storage }) },
+    storage: { ...storage, storageHash: computeStorageHash({ storage, normalizeStorage: normalizeIdbStorage }) },
   };
 }
 

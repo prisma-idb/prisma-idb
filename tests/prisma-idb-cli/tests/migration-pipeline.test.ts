@@ -27,21 +27,21 @@ import { cli, getMigrationDirs, importContractSpace, setupTmpProject, writeRawCo
 // (the current contract.json). Preflight recomputes each head snapshot's storage hash from its
 // content, so these hashes must match the fixtures below.
 
-const V1_STORAGE_HASH = "0d984fb7d472d505375d020ad80c5b61e4e7ebfa8f285e3da51170ef3560b936";
-const V2_STORAGE_HASH = "122c98a5111c07549f24a259e93c2db8bcdd68bf1ee5310718c618ddd9fe8a0d";
+const V1_STORAGE_HASH = "0667fb12c90704a26e083a603a8247a4482277ed58dac2c90066cb85d7a59731";
+const V2_STORAGE_HASH = "fd71230c4446e847b4f06422b1fb7ce4c9962eed1405656c81cdf796cbcc680a";
 
 const CONTRACT_V1_NO_POSTS = {
-  schemaVersion: "1",
+  formatVersion: 1,
   targetFamily: "idb",
   target: "idb",
   profileHash: "sha256:e97a15c6c5e8cd6446e4f48dc464af667a10a0a4ecb533c9624bbab58233a14d",
   roots: {
-    random_store: { model: "RandomStore", namespace: "__unbound__" },
-    users: { model: "User", namespace: "__unbound__" },
+    random_store: { model: "RandomStore", namespace: "unbound" },
+    users: { model: "User", namespace: "unbound" },
   },
   domain: {
     namespaces: {
-      __unbound__: {
+      unbound: {
         models: {
           RandomStore: {
             fields: { id: { nullable: false, type: { codecId: "idb/string@1", kind: "scalar" } } },
@@ -66,7 +66,7 @@ const CONTRACT_V1_NO_POSTS = {
     },
   },
   storage: {
-    namespaces: { __unbound__: { id: "__unbound__", entries: {} } },
+    namespaces: { unbound: { id: "unbound", entries: {} } },
     storageHash: V1_STORAGE_HASH,
     stores: {
       random_store: { keyPath: "id" },
@@ -79,7 +79,7 @@ const CONTRACT_V1_NO_POSTS = {
       },
     },
   },
-  capabilities: { idb: { ddlOnlyInUpgrade: true, transactionalDDL: true } },
+  requiredCapabilities: [],
   extensionPacks: {},
   meta: {},
 };
@@ -89,13 +89,13 @@ const CONTRACT_V2_WITH_POSTS = {
   profileHash: "sha256:e97a15c6c5e8cd6446e4f48dc464af667a10a0a4ecb533c9624bbab58233a14d",
   roots: {
     ...CONTRACT_V1_NO_POSTS.roots,
-    posts: { model: "Post", namespace: "__unbound__" },
+    posts: { model: "Post", namespace: "unbound" },
   },
   domain: {
     namespaces: {
-      __unbound__: {
+      unbound: {
         models: {
-          ...CONTRACT_V1_NO_POSTS.domain.namespaces.__unbound__.models,
+          ...CONTRACT_V1_NO_POSTS.domain.namespaces.unbound.models,
           Post: {
             fields: {
               authorId: { nullable: false, type: { codecId: "idb/string@1", kind: "scalar" } },
@@ -114,7 +114,7 @@ const CONTRACT_V2_WITH_POSTS = {
     },
   },
   storage: {
-    namespaces: { __unbound__: { id: "__unbound__", entries: {} } },
+    namespaces: { unbound: { id: "unbound", entries: {} } },
     storageHash: V2_STORAGE_HASH,
     stores: {
       ...CONTRACT_V1_NO_POSTS.storage.stores,

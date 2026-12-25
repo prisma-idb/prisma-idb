@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createControlStack } from "@prisma/orm-framework/components/control";
 import type { ContractSourceContext } from "@prisma/orm-framework/config/config-types";
-import postgresPackRef from "@prisma/orm-postgres/target/pack";
-import { postgresCreateNamespace } from "@prisma/orm-postgres/target/types";
+import postgresPackRef from "@prisma/orm-target-postgres/target/pack";
+import { postgresCreateNamespace } from "@prisma/orm-target-postgres/target/types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { defineConfig } from "../src/exports/postgres";
+import { postgres15, postgresDriver } from "@prisma/orm-postgres/config";
+import { defineConfig, type PostgresSyncConfigOptions } from "../src/exports/postgres";
 import { sqlContractWithSync } from "../src/exports/schema";
 
 const postgresContractOptions = {
@@ -62,10 +63,10 @@ describe("sqlContractWithSync", () => {
   // Postgres control stack, the same context `prisma contract emit` builds.
   describe("load against the Postgres control stack", () => {
     /** Loads the transformed schema through the same Postgres stack as contract emit. */
-    async function loadSchema(schema: string) {
+    async function loadSchema(schema: string, options?: Pick<PostgresSyncConfigOptions, "requiredCapabilities">) {
       const schemaPath = join(dir, "schema.prisma");
       await writeFile(schemaPath, schema, "utf-8");
-      const config = defineConfig({ schema: schemaPath });
+      const config = defineConfig({ schema: schemaPath, ...options });
       const stack = createControlStack(config);
       const context: ContractSourceContext = {
         composedExtensions: stack.extensions.map((e) => e.id),
@@ -77,7 +78,6 @@ describe("sqlContractWithSync", () => {
         controlMutationDefaults: stack.controlMutationDefaults,
         generatorFunctions: stack.generatorFunctions,
         resolvedInputs: [schemaPath],
-        capabilities: stack.capabilities,
       };
       return { schemaPath, result: await config.contract!.source.load(context) };
     }
@@ -124,6 +124,53 @@ model AuditLog {
           },
         },
       });
+    });
+
+    it("reads a plain Decimal as text, and leaves one with arguments and other uses of the word alone", async () => {
+      const { result } = await loadSchema(`model Price {
+  id      String @id
+  amount  Decimal
+  amounts Decimal[]
+  exact   Decimal(precision: 10, scale: 2)
+  label   String @default("Decimal") // Decimal
+}
+`);
+      if (!result.ok) {
+        throw new Error(result.failure.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("\n"));
+      }
+      const text = { type: { codecId: "pg/numeric@1" } };
+      expect(result.value.domain.namespaces["public"]?.models["Price"]?.fields).toMatchObject({
+        amount: text,
+        amounts: text,
+        exact: { type: { codecId: "pg/numeric-bignumber@1" } },
+      });
+    });
+
+    // Leaves out the driver, so it differs from the default.
+    const databaseOnly = [...postgres15];
+    it.each([
+      {
+        source: "PostgreSQL 15 by default",
+        block: "",
+        listed: undefined,
+        expected: [...postgres15, ...postgresDriver],
+      },
+      {
+        source: "the schema's block",
+        block: "capabilities {\n  +postgres15\n}\n",
+        listed: undefined,
+        expected: databaseOnly,
+      },
+      { source: "the config's list", block: "", listed: databaseOnly, expected: databaseOnly },
+    ])("takes the required capabilities from $source", async ({ block, listed, expected }) => {
+      const { result } = await loadSchema(
+        `${block}model User {\n  id String @id\n}\n`,
+        listed && { requiredCapabilities: listed }
+      );
+      if (!result.ok) {
+        throw new Error(result.failure.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("\n"));
+      }
+      expect([...result.value.requiredCapabilities].sort()).toEqual([...new Set<string>(expected)].sort());
     });
 
     it("anchors parse diagnostics to the configured schema path", async () => {

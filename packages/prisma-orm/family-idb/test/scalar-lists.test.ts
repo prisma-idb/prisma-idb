@@ -45,7 +45,7 @@ function psl(spec: string, defaultExpression = "", key = "@id") {
     `enum Role {\n USER\n ADMIN\n}\nmodel Sample {\n id String ${key}\n values ${spec} ${defaultExpression}\n}`,
     "test.prisma"
   );
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   return interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
 }
 
@@ -209,13 +209,13 @@ describe("scalar lists", () => {
   it("reads enum list elements named true and false as members, as a scalar enum default does", () => {
     const schema = `enum Flag {\n true\n false\n}\nmodel Sample {\n id String @id\n flags Flag[] @default([true, false])\n flag Flag @default(true)\n}`;
     const { document, sources } = parse(schema, "test.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.execution?.mutations?.defaults.map((d) => d.onCreate)).toEqual([
-      { kind: "generator", id: "literal", params: { value: ["true", "false"] } },
       { kind: "generator", id: "literal", params: { value: "true" } },
+      { kind: "generator", id: "literal", params: { value: ["true", "false"] } },
     ]);
   });
 
@@ -285,7 +285,7 @@ describe("scalar lists", () => {
     const serializer = idbTargetControl.contractSerializer;
     const emitted = canonicalizeContractToObject(built, {
       serializeContract: serializer.serializeContract,
-      ...(serializer.shouldPreserveEmpty ? { shouldPreserveEmpty: serializer.shouldPreserveEmpty } : {}),
+      normalizeStorage: serializer.normalizeStorage,
     });
     expect(emitted).toMatchObject({
       execution: { mutations: { defaults: [{ onCreate: { params: { value: [] } } }] } },

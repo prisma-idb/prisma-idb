@@ -2,15 +2,28 @@
 // These helpers are fully family-agnostic — they wrap any Contract object
 // in a ContractSourceProvider that the Prisma CLI config loader understands.
 import { pathToFileURL } from "node:url";
-import type { ContractConfig, PrismaNextConfig } from "@prisma/orm-framework/config/config-types";
+import type { ContractConfig, PrismaConfig } from "@prisma/orm-framework/config/config-types";
 import { defineConfig as coreDefineConfig } from "@prisma/orm-framework/config/config-types";
 import type { Contract } from "@prisma/orm-framework/contract/types";
 import { ok } from "@prisma/orm-framework/utils/result";
 import { extname } from "pathe";
+import { IDB_MIGRATION_MODULE, IDB_TYPES_MODULE } from "../core/generated-file-modules";
 
-// Re-export defineConfig so users only need @prisma-idb/family-idb.
-export { type PrismaNextConfig };
-export const defineConfig = coreDefineConfig;
+export { type PrismaConfig };
+
+/**
+ * Prisma's `defineConfig`, with the modules that generated files import from
+ * filled in for IndexedDB. A module the config names itself is kept.
+ */
+export function defineConfig<TFamilyId extends string = string, TTargetId extends string = string>(
+  config: PrismaConfig<TFamilyId, TTargetId>
+): PrismaConfig<TFamilyId, TTargetId> {
+  return coreDefineConfig({
+    ...config,
+    ...(config.contract !== undefined ? { contract: { typesModule: IDB_TYPES_MODULE, ...config.contract } } : {}),
+    migrations: { module: IDB_MIGRATION_MODULE, ...config.migrations },
+  });
+}
 
 function defaultOutputFromContractPath(contractPath: string): string {
   const ext = extname(contractPath);

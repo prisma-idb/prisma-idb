@@ -1,0 +1,595 @@
+{
+  "formatVersion": 1,
+  "targetFamily": "idb",
+  "target": "idb",
+  "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+  "roots": {
+    "posts": {
+      "model": "Post",
+      "namespace": "unbound"
+    },
+    "random_store": {
+      "model": "RandomStore",
+      "namespace": "unbound"
+    },
+    "scalar_list_samples": {
+      "model": "ScalarListSample",
+      "namespace": "unbound"
+    },
+    "tags": {
+      "model": "Tag",
+      "namespace": "unbound"
+    },
+    "users": {
+      "model": "User",
+      "namespace": "unbound"
+    }
+  },
+  "domain": {
+    "namespaces": {
+      "unbound": {
+        "models": {
+          "Post": {
+            "fields": {
+              "authorId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "content": {
+                "nullable": true,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "published": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "title": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "views": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/int32@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "author": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": ["authorId"],
+                  "targetFields": ["id"]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "unbound"
+                }
+              },
+              "tags": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": ["id"],
+                  "targetFields": ["postId"]
+                },
+                "to": {
+                  "model": "Tag",
+                  "namespace": "unbound"
+                }
+              }
+            },
+            "storage": {
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "author"
+                }
+              ],
+              "keyPath": "id",
+              "storeName": "posts"
+            }
+          },
+          "RandomStore": {
+            "fields": {
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "keyPath": "id",
+              "storeName": "random_store"
+            }
+          },
+          "ScalarListSample": {
+            "fields": {
+              "dates": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              },
+              "decimals": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/decimal@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "tags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "keyPath": "id",
+              "storeName": "scalar_list_samples"
+            }
+          },
+          "Tag": {
+            "fields": {
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "postId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "post": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": ["postId"],
+                  "targetFields": ["id"]
+                },
+                "to": {
+                  "model": "Post",
+                  "namespace": "unbound"
+                }
+              }
+            },
+            "storage": {
+              "foreignKeys": [
+                {
+                  "onDelete": "cascade",
+                  "relation": "post"
+                }
+              ],
+              "keyPath": "id",
+              "storeName": "tags"
+            }
+          },
+          "User": {
+            "fields": {
+              "active": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "bio": {
+                "nullable": true,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "email": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "joinedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/date@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "score": {
+                "nullable": false,
+                "type": {
+                  "codecId": "idb/int32@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "posts": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": ["id"],
+                  "targetFields": ["authorId"]
+                },
+                "to": {
+                  "model": "Post",
+                  "namespace": "unbound"
+                }
+              }
+            },
+            "storage": {
+              "keyPath": "id",
+              "storeName": "users"
+            }
+          }
+        }
+      }
+    }
+  },
+  "storage": {
+    "namespaces": {
+      "unbound": {
+        "entries": {},
+        "id": "unbound"
+      }
+    },
+    "storageHash": "b575ccea79bba2b1b0b3bacf4d9898339eda6ad52b871dce005e3c303bb51b68",
+    "stores": {
+      "posts": {
+        "indexes": {
+          "byAuthorId": {
+            "keyPath": "authorId"
+          }
+        },
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "authorId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "content": {
+              "nullable": true,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "createdAt": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "published": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/bool@1",
+                "kind": "scalar"
+              }
+            },
+            "title": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "views": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/int32@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Post"
+        }
+      },
+      "random_store": {
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "RandomStore"
+        }
+      },
+      "scalar_list_samples": {
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "dates": {
+              "many": {
+                "elementNullable": false
+              },
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "decimals": {
+              "many": {
+                "elementNullable": false
+              },
+              "nullable": false,
+              "type": {
+                "codecId": "idb/decimal@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "tags": {
+              "many": {
+                "elementNullable": false
+              },
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "ScalarListSample"
+        }
+      },
+      "tags": {
+        "indexes": {
+          "byPostId": {
+            "keyPath": "postId"
+          }
+        },
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "name": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "postId": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "Tag"
+        }
+      },
+      "users": {
+        "indexes": {
+          "byEmail": {
+            "keyPath": "email",
+            "unique": true
+          },
+          "byScore": {
+            "keyPath": "score"
+          }
+        },
+        "keyPath": "id",
+        "record": {
+          "fields": {
+            "active": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/bool@1",
+                "kind": "scalar"
+              }
+            },
+            "bio": {
+              "nullable": true,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "email": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "id": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "joinedAt": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/date@1",
+                "kind": "scalar"
+              }
+            },
+            "name": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "score": {
+              "nullable": false,
+              "type": {
+                "codecId": "idb/int32@1",
+                "kind": "scalar"
+              }
+            }
+          },
+          "model": "User"
+        }
+      }
+    }
+  },
+  "execution": {
+    "executionHash": "e8c96c6fa7be51feebda8bfe88b5ce9812135fa9303eb69a806095cc9ba111fb",
+    "mutations": {
+      "defaults": [
+        {
+          "onCreate": {
+            "id": "literal",
+            "kind": "generator",
+            "params": {
+              "value": []
+            }
+          },
+          "ref": {
+            "entry": "scalar_list_samples",
+            "field": "dates",
+            "namespace": "unbound"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "literal",
+            "kind": "generator",
+            "params": {
+              "value": []
+            }
+          },
+          "ref": {
+            "entry": "scalar_list_samples",
+            "field": "decimals",
+            "namespace": "unbound"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "literal",
+            "kind": "generator",
+            "params": {
+              "value": []
+            }
+          },
+          "ref": {
+            "entry": "scalar_list_samples",
+            "field": "tags",
+            "namespace": "unbound"
+          }
+        }
+      ]
+    }
+  },
+  "requiredCapabilities": [],
+  "extensions": {},
+  "meta": {},
+  "_generated": {
+    "warning": "⚠️  GENERATED FILE - DO NOT EDIT",
+    "message": "This file is automatically generated by \"prisma contract emit\".",
+    "regenerate": "To regenerate, run: prisma contract emit"
+  }
+}

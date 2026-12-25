@@ -17,9 +17,6 @@ import { idbDataTypeEntries } from "./data-type-entries";
  * `types.codecTypes.import` tells the emitter where to import `CodecTypes`
  * when generating `contract.d.ts`. The named export `CodecTypes` must be
  * re-exported from the `pack` entrypoint of this package.
- *
- * Targets are identifiers/descriptors — they do NOT declare capabilities.
- * Capabilities belong on the adapter descriptor.
  */
 export const idbTargetDescriptorMeta = {
   kind: "target",

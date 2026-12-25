@@ -38,7 +38,7 @@ function isKeyField(store: IdbStoreDefinition, field: string): boolean {
 
 /** A conflict that refuses `statement` for `why`. */
 function refused(statement: ResolvedMigrationStatement, summary: string, why: string): MigrationPlannerConflict {
-  return { kind: "statementRefused", summary, why, refusedStatement: statement };
+  return { kind: "MIGRATION.STATEMENT_REFUSED", summary, why, refusedStatement: statement };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { UNBOUND_DOMAIN_NAMESPACE_ID, type Contract } from "@prisma/orm-framework/contract/types";
+import { UNBOUND_NAMESPACE_ID, type Contract } from "@prisma/orm-framework/contract/types";
 import type { TargetBoundComponentDescriptor } from "@prisma/orm-framework/components/components";
 import type {
   ContractSerializer,
@@ -11,33 +11,23 @@ import type {
 import { idbTargetDescriptorMeta } from "../core/descriptor-meta";
 import { IdbMigrationPlanner, contractToIdbSchema } from "../core/migration-planner";
 import { IdbMigrationRunner } from "../core/migration-runner";
+import { normalizeIdbStorage } from "../core/normalize-storage";
 
 /**
- * IDB contract serializer — identity in both directions.
+ * IDB contract serializer — identity in both directions, apart from the format version it writes.
  *
  * IDB contracts are TypeScript-first (`defineContract`), so they are
  * already plain, JSON-safe objects with no class instances.
  */
 const idbContractSerializer: ContractSerializer<Contract> = {
-  /** Literal generator parameters are data: [] and false must survive default omission. */
-  shouldPreserveEmpty(path) {
-    return (
-      path.length === 6 &&
-      path[0] === "execution" &&
-      path[1] === "mutations" &&
-      path[2] === "defaults" &&
-      (path[3] === "onCreate" || path[3] === "onUpdate") &&
-      path[4] === "params" &&
-      path[5] === "value"
-    );
-  },
   deserializeContract<T extends Contract = Contract>(json: unknown): T {
     return json as T;
   },
   serializeContract(contract: Contract) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return contract as any;
+    return { formatVersion: 1, ...contract } as any;
   },
+  normalizeStorage: normalizeIdbStorage,
 };
 
 const idbMigrationsCapability = {
@@ -59,7 +49,7 @@ const idbControlTargetDescription = {
   ...idbTargetDescriptorMeta,
   contractSerializer: idbContractSerializer,
   /** IDB stores are not namespaced, so every entity lives in the framework's unbound namespace. */
-  defaultNamespaceId: UNBOUND_DOMAIN_NAMESPACE_ID,
+  defaultNamespaceId: UNBOUND_NAMESPACE_ID,
   migrations: idbMigrationsCapability,
   create(): ControlTargetInstance<"idb", "idb"> {
     return { familyId: "idb", targetId: "idb" };

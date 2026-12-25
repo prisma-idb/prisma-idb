@@ -1,8 +1,7 @@
 import type { ContractSourceDiagnostic, ContractSourceDiagnostics } from "@prisma/orm-framework/config/config-types";
+import { readWrittenValueForCodec } from "./read-written-value";
 import type { Contract } from "@prisma/orm-framework/contract/types";
-import { readWrittenValueIntoCodec } from "@prisma/orm-framework/components/authoring";
 import { nodePslSpan } from "@prisma/orm-framework/psl-parser";
-import { idbCodecLookup } from "@prisma-idb/target-idb/runtime";
 import type { ModelSymbol, SymbolTable } from "@prisma/orm-framework/psl-parser";
 import { StringLiteralExprAst } from "@prisma/orm-framework/psl-parser/syntax";
 import type { KeyValuePairAst, PslSources } from "@prisma/orm-framework/psl-parser/syntax";
@@ -25,7 +24,7 @@ import type {
   IdbModelNode,
   IdbRelationNode,
 } from "./contract-definition";
-import { createIdbAttributeBinder, idbDataTypeSupport } from "./psl-binder";
+import { createIdbAttributeBinder } from "./psl-binder";
 import { idbGeneratorFunctionRegistry, idbGeneratorNode } from "./generator-functions";
 import type { IdbAttributeBinder, IdbDefaultValue } from "./psl-binder";
 import { PslDefinitionSourceMap } from "./psl-definition-source-map";
@@ -636,13 +635,7 @@ function interpretModel(
         const read =
           codecId === undefined || field.list
             ? undefined
-            : readWrittenValueIntoCodec({
-                support: idbDataTypeSupport,
-                codecLookup: idbCodecLookup,
-                ref: { codecId },
-                written: form.written,
-                subject: `Field "${model.name}.${field.name}" default`,
-              });
+            : readWrittenValueForCodec(form.written, codecId, `Field "${model.name}.${field.name}" default`);
         if (!read?.ok) {
           diagnostics.push({
             code: read?.failure.code ?? "IDB_INVALID_DEFAULT_VALUE",
@@ -835,7 +828,7 @@ function interpretModel(
  * This is the IDB equivalent of `interpretPslDocumentToSqlContract` from the
  * SQL family. It handles IDB-specific constraints:
  *
- * - No namespace blocks (IDB has a single implicit `__unbound__` namespace)
+ * - No namespace blocks (IDB has a single implicit `unbound` namespace)
  * - Compound primary keys (`@@id([a, b])`) and compound secondary indexes
  *   (`@@index([a, b])`/`@@unique([a, b])`) lower to an array `keyPath`,
  *   matching native `createObjectStore`/`createIndex` sequence support

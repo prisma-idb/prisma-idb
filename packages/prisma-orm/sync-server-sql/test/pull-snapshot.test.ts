@@ -31,7 +31,7 @@ describe("pull snapshot", () => {
       });
       // PostgreSQL has established the snapshot before the transfer commits.
       const moveBoard = async () => {
-        await ormRootFor(db, "Board").select("id").where({ id: "b1" }).update({ ownerId: "u2" });
+        await ormRootFor(db, "Board").select("id").where({ id: "b1" }).updateFirst({ ownerId: "u2" });
       };
 
       const pulled = await adapter.pull(interleaved(db, moveBoard, after), { scopeKey: "u1" });
@@ -55,7 +55,7 @@ describe("rejected-record snapshot", () => {
       Todo: [{ id: "t1", boardId: "b1" }],
     });
     const moveBoard = async () => {
-      await ormRootFor(db, "Board").select("id").where({ id: "b1" }).update({ ownerId: "u2" });
+      await ormRootFor(db, "Board").select("id").where({ id: "b1" }).updateFirst({ ownerId: "u2" });
     };
     const event = { id: "e1", entityType: "Todo", operation: "update" as const, payload: { key: "t1", patch: {} } };
     const rejected = { id: "e1", success: false as const, error: "WRITE_FAILED", retryable: false as const };
@@ -92,7 +92,7 @@ describe("custom pull record snapshot", () => {
       scopeKey: "u1",
     });
     const moveBoard = async () => {
-      await ormRootFor(db, "Board").select("id").where({ id: "b1" }).update({ ownerId: "u1" });
+      await ormRootFor(db, "Board").select("id").where({ id: "b1" }).updateFirst({ ownerId: "u1" });
     };
 
     const record = await adapter.resolvePullRecord(interleaved(db, moveBoard), "Todo", decision!.check, "t1", "update");

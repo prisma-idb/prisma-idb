@@ -6,5 +6,4 @@ export const idbDriverDescriptorMeta = {
   targetId: "idb",
   id: "idb",
   version: "0.0.1",
-  capabilities: {},
 } as const satisfies DriverDescriptor<"idb", "idb">;

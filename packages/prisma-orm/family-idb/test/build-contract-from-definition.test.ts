@@ -35,16 +35,16 @@ function build(definition: Partial<IdbContractDefinition>) {
 }
 
 describe("buildIdbContractFromDefinition", () => {
-  it("assembles stores, roots, domain models and the capability block", () => {
+  it("assembles stores, roots, domain models and no required capabilities", () => {
     const contract = build({ models: [model("User", { fields: [field("id", STRING), field("age", INT)] })] });
 
     expect(contract.target).toBe("idb");
     expect(contract.targetFamily).toBe("idb");
-    expect(contract.roots).toEqual({ user: { namespace: "__unbound__", model: "User" } });
+    expect(contract.roots).toEqual({ user: { namespace: "unbound", model: "User" } });
     expect(Object.keys(contract.storage.stores)).toEqual(["user"]);
     expect(contract.storage.stores["user"]!.keyPath).toBe("id");
-    expect(contract.capabilities).toEqual({ idb: { ddlOnlyInUpgrade: true, transactionalDDL: true } });
-    expect(contract.domain.namespaces["__unbound__"]!.models["User"]!.fields["age"]).toEqual({
+    expect(contract.requiredCapabilities).toEqual([]);
+    expect(contract.domain.namespaces["unbound"]!.models["User"]!.fields["age"]).toEqual({
       nullable: false,
       type: { kind: "scalar", codecId: INT },
     });
@@ -60,7 +60,7 @@ describe("buildIdbContractFromDefinition", () => {
 
   it("preserves __proto__ stores, roots and domain models as own entries", () => {
     const contract = build({ models: [model("Before"), model("__proto__"), model("After")] });
-    const models = contract.domain.namespaces["__unbound__"]!.models;
+    const models = contract.domain.namespaces["unbound"]!.models;
 
     for (const map of [contract.storage.stores, contract.roots, models]) {
       expect(Object.hasOwn(map, "__proto__")).toBe(true);
@@ -70,7 +70,7 @@ describe("buildIdbContractFromDefinition", () => {
     expect(Object.keys(contract.roots)).toEqual(["before", "__proto__", "after"]);
     expect(Object.keys(models)).toEqual(["Before", "__proto__", "After"]);
     expect(contract.storage.stores["__proto__"]!.keyPath).toBe("id");
-    expect(contract.roots["__proto__"]).toEqual({ namespace: "__unbound__", model: "__proto__" });
+    expect(contract.roots["__proto__"]).toEqual({ namespace: "unbound", model: "__proto__" });
     expect(models["__proto__"]!.storage["storeName"]).toBe("__proto__");
   });
 
@@ -94,13 +94,13 @@ describe("buildIdbContractFromDefinition", () => {
         }),
       ],
     });
-    const user = contract.domain.namespaces["__unbound__"]!.models["User"]!;
+    const user = contract.domain.namespaces["unbound"]!.models["User"]!;
 
     expect(Object.hasOwn(user.relations, "__proto__")).toBe(true);
     expect(Object.getPrototypeOf(user.relations)).toBe(Object.prototype);
     expect(Object.keys(user.relations)).toEqual(["plain", "__proto__"]);
     expect(user.relations["__proto__"]).toEqual({
-      to: { namespace: "__unbound__", model: "User" },
+      to: { namespace: "unbound", model: "User" },
       cardinality: "N:1",
       on: { localFields: ["id"], targetFields: ["id"] },
       nullable: false,
@@ -122,7 +122,7 @@ describe("buildIdbContractFromDefinition", () => {
         }),
       ],
     });
-    const defaults = contract.domain.namespaces["__unbound__"]!.models["User"]!.storage["fieldDefaults"] as Record<
+    const defaults = contract.domain.namespaces["unbound"]!.models["User"]!.storage["fieldDefaults"] as Record<
       string,
       unknown
     >;
@@ -190,20 +190,20 @@ describe("buildIdbContractFromDefinition", () => {
       ],
     });
 
-    const namespace = contract.domain.namespaces["__unbound__"]!;
+    const namespace = contract.domain.namespaces["unbound"]!;
     expect(namespace.enum).toEqual({ Role: { codecId: STRING, members: [{ name: "ADMIN", value: "admin" }] } });
     expect(namespace.models["User"]!.fields["roles"]).toEqual({
       nullable: false,
       type: { kind: "scalar", codecId: STRING },
       many: { elementNullable: false },
-      valueSet: { plane: "domain", entityKind: "enum", namespaceId: "__unbound__", entityName: "Role" },
+      valueSet: { plane: "domain", entityKind: "enum", namespaceId: "unbound", entityName: "Role" },
     });
   });
 
   it("omits the enum block when the definition has no enums", () => {
     const contract = build({ models: [model("User")] });
 
-    expect(contract.domain.namespaces["__unbound__"]).not.toHaveProperty("enum");
+    expect(contract.domain.namespaces["unbound"]).not.toHaveProperty("enum");
   });
 
   it("builds relations and keeps referential actions in model storage", () => {
@@ -231,9 +231,9 @@ describe("buildIdbContractFromDefinition", () => {
       ],
     });
 
-    const models = contract.domain.namespaces["__unbound__"]!.models;
+    const models = contract.domain.namespaces["unbound"]!.models;
     expect(models["Author"]!.relations["posts"]).toEqual({
-      to: { namespace: "__unbound__", model: "Post" },
+      to: { namespace: "unbound", model: "Post" },
       cardinality: "1:N",
       on: { localFields: ["id"], targetFields: ["authorId"] },
     });
@@ -247,7 +247,7 @@ describe("buildIdbContractFromDefinition", () => {
       models: [model("User", { fields: [field("id", STRING), field("plan", STRING, { literalDefault: "free" })] })],
     });
 
-    expect(contract.domain.namespaces["__unbound__"]!.models["User"]!.storage["fieldDefaults"]).toEqual({
+    expect(contract.domain.namespaces["unbound"]!.models["User"]!.storage["fieldDefaults"]).toEqual({
       plan: "free",
     });
     expect(contract.execution).toBeUndefined();
@@ -272,15 +272,15 @@ describe("buildIdbContractFromDefinition", () => {
     const contract = buildIdbContractFromDefinition(definition);
 
     expect(contract.execution?.mutations.defaults).toEqual([
-      { ref: { namespace: "__unbound__", entry: "post", field: "id" }, onCreate: { kind: "generator", id: "uuidv4" } },
+      { ref: { namespace: "unbound", entry: "post", field: "id" }, onCreate: { kind: "generator", id: "uuidv4" } },
       {
-        ref: { namespace: "__unbound__", entry: "post", field: "updatedAt" },
-        onCreate: { kind: "generator", id: "timestampNow" },
-        onUpdate: { kind: "generator", id: "timestampNow" },
+        ref: { namespace: "unbound", entry: "post", field: "plan" },
+        onCreate: { kind: "generator", id: "literal", params: { value: "free" } },
       },
       {
-        ref: { namespace: "__unbound__", entry: "post", field: "plan" },
-        onCreate: { kind: "generator", id: "literal", params: { value: "free" } },
+        ref: { namespace: "unbound", entry: "post", field: "updatedAt" },
+        onCreate: { kind: "generator", id: "timestampNow" },
+        onUpdate: { kind: "generator", id: "timestampNow" },
       },
     ]);
     expect(contract.execution?.executionHash).toMatch(HASH);
@@ -314,7 +314,7 @@ describe("buildIdbContractFromDefinition", () => {
       }
     `;
     const { document, sources } = parse(schema, "test.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const fromPsl = interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
     if (!fromPsl.ok) throw new Error(JSON.stringify(fromPsl.failure.diagnostics));
 

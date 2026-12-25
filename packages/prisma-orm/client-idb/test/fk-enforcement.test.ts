@@ -248,7 +248,7 @@ describe("delete — cascade", () => {
     const legacy = structuredClone(cascadeContract) as unknown as typeof cascadeContract & {
       domain: { namespaces: Record<string, { models: Record<string, { storage: Record<string, unknown> }> }> };
     };
-    const post = legacy.domain.namespaces["__unbound__"]!.models["Post"]!;
+    const post = legacy.domain.namespaces["unbound"]!.models["Post"]!;
     delete post.storage["foreignKeys"];
     post.storage["relations"] = { user: { onDelete: "cascade" } };
     const orm = idbOrm({ contract: legacy, executor });
@@ -1977,8 +1977,8 @@ const defaultedFkContract = (() => {
     execution: {
       mutations: {
         defaults: [
-          { ref: { namespace: "__unbound__", entry: "posts", field: "authorId" }, onCreate: literal("system") },
-          { ref: { namespace: "__unbound__", entry: "posts", field: "editorId" }, onUpdate: literal("system") },
+          { ref: { namespace: "unbound", entry: "posts", field: "authorId" }, onCreate: literal("system") },
+          { ref: { namespace: "unbound", entry: "posts", field: "editorId" }, onUpdate: literal("system") },
         ],
       },
     },

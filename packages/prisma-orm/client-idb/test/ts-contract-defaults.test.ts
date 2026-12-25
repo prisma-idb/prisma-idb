@@ -57,7 +57,7 @@ const tsContract = defineContract({
 /** The contract of a PSL schema, as `contract.json` hands it to the client. */
 function pslContractOf(schema: string): IdbContract {
   const { document, sources } = parse(schema, "schema.prisma");
-  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+  const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
   const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
   if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
   return JSON.parse(JSON.stringify(result.value)) as IdbContract;
@@ -107,7 +107,7 @@ describe("PSL tagged date defaults", () => {
       "model Event {\n id Int @id @default(autoincrement())\n startsAt DateTime? @default(date`2024-02-29T00:00:00Z`)\n}",
       "schema.prisma"
     );
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "schema.prisma");
     if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
     client = await openClient(JSON.parse(JSON.stringify(result.value)) as IdbContract);

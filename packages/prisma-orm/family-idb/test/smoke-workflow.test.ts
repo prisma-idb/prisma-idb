@@ -77,7 +77,7 @@ function emitContract(schema: string, sourceId = "schema.prisma"): ContractArtif
   const { symbolTable: table } = buildSymbolTable({
     documents: [document],
     sources,
-    defaultNamespaceId: "__unbound__",
+    defaultNamespaceId: "unbound",
   });
   const result = interpretPslDocumentToIdbContract(table, sourceId);
   if (!result.ok) {

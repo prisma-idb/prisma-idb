@@ -1,7 +1,8 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import type { MigrationMetadata } from "@prisma/orm-toolchain/migration-tools/metadata";
+import type { MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { dirname, join, relative } from "pathe";
 import { chainOrderByMetadata, type ChainablePackage } from "./chain-order";
+import { addMissingFormatVersions, readMigrationMetadata } from "./migration-metadata";
 
 /**
  * Options for {@link generateContractSpace}.
@@ -56,8 +57,14 @@ export async function generateContractSpace(opts: GenerateContractSpaceOptions):
   // a package left out would leave the generated head on an earlier migration.
   const packages = await loadPackages(appDir);
 
+  await addMissingFormatVersions(
+    appDir,
+    packages.map((pkg) => pkg.dirName),
+    out
+  );
+
   // Warn when no packages exist — the output module will have an empty
-  // migrations list and `hash: ""`, which breaks createAutoMigratingIdbClient
+  // migrations list, which breaks createAutoMigratingIdbClient
   // on a fresh database (auto-migration throws: "found no migrations from null").
   // The user should run `prisma-idb migration plan` first.
   if (packages.length === 0) {
@@ -99,7 +106,7 @@ async function loadPackages(appDir: string): Promise<LoadedPackage[]> {
   // baselines may use `T120000`). The truth is in metadata.from/to edges.
   const unordered = new Map<string, LoadedPackage>();
   for (const dirName of dirs) {
-    const metadata = (await readPackageJson(appDir, dirName, "migration.json")) as MigrationMetadata;
+    const metadata = readMigrationMetadata(await readPackageJson(appDir, dirName, "migration.json"));
     const ops = await readPackageJson(appDir, dirName, "ops.json");
     if (!Array.isArray(ops)) {
       throw new Error(`Migration package ${dirName} has an invalid ops.json. Expected an array of operations.`);
@@ -159,8 +166,8 @@ function renderModule(input: RenderInput): string {
   const last = input.packages[input.packages.length - 1];
   const headRefLiteral =
     last === undefined
-      ? '{ hash: "", invariants: [] as const }'
-      : `{ hash: ${identFromDir(last.dirName)}_meta.to, invariants: (${identFromDir(last.dirName)}_meta.providedInvariants ?? []) as readonly string[] }`;
+      ? "{ formatVersion: 1, hash: contractJson.storage.storageHash, invariants: [] }"
+      : `{ formatVersion: 1, hash: ${identFromDir(last.dirName)}_meta.to, invariants: (${identFromDir(last.dirName)}_meta.providedInvariants ?? []) as readonly string[] }`;
 
   const migrationsBody =
     input.packages.length === 0
@@ -180,6 +187,7 @@ function renderModule(input: RenderInput): string {
     ...importLines,
     "",
     "export const contractSpace = contractSpaceFromJson<Contract>({",
+    '  spaceId: "app",',
     "  contractJson,",
     migrationsBody,
     `  headRef: ${headRefLiteral},`,

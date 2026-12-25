@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "models": {
             "Price": {
               "fields": {
@@ -57,7 +51,7 @@
       }
     },
     "execution": {
-      "executionHash": "5c28ee6ca7080f4d36b9df8366903fbdb308273e216ef65755ce44179189737c",
+      "executionHash": "5178e4f653982862d9afca34ba5119b6e5fbb27b43573e3e349047bf6b554c9d",
       "mutations": {
         "defaults": [
           {
@@ -71,21 +65,7 @@
             "ref": {
               "entry": "price",
               "field": "exact",
-              "namespace": "__unbound__"
-            }
-          },
-          {
-            "onCreate": {
-              "id": "literal",
-              "kind": "generator",
-              "params": {
-                "value": "1.5"
-              }
-            },
-            "ref": {
-              "entry": "price",
-              "field": "simple",
-              "namespace": "__unbound__"
+              "namespace": "unbound"
             }
           },
           {
@@ -99,7 +79,21 @@
             "ref": {
               "entry": "price",
               "field": "signed",
-              "namespace": "__unbound__"
+              "namespace": "unbound"
+            }
+          },
+          {
+            "onCreate": {
+              "id": "literal",
+              "kind": "generator",
+              "params": {
+                "value": "1.5"
+              }
+            },
+            "ref": {
+              "entry": "price",
+              "field": "simple",
+              "namespace": "unbound"
             }
           }
         ]
@@ -107,21 +101,22 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "price": {
         "model": "Price",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "9bb53d88bec07866df03dab0097d6fb482f6c98ef8995abe145fa123e16f9ea3",
+      "storageHash": "214047b8c2f415baa0292879edc0cdbae552d83109e45caac95744d4388a4aa2",
       "stores": {
         "price": {
           "keyPath": "id",
@@ -170,8 +165,8 @@
     "symbols": []
   },
   "hashes": {
-    "executionHash": "5c28ee6ca7080f4d36b9df8366903fbdb308273e216ef65755ce44179189737c",
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "9bb53d88bec07866df03dab0097d6fb482f6c98ef8995abe145fa123e16f9ea3"
+    "executionHash": "5178e4f653982862d9afca34ba5119b6e5fbb27b43573e3e349047bf6b554c9d",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "214047b8c2f415baa0292879edc0cdbae552d83109e45caac95744d4388a4aa2"
   }
 }

@@ -50,7 +50,7 @@ describe("createManagedAutoSyncIdbClient", () => {
       extensions: [idbSyncExtension],
     });
 
-    expect(managed.enums["__unbound__"]!["Role"]!.members["ADMIN"]).toBe("ADMIN");
+    expect(managed.enums["unbound"]!["Role"]!.members["ADMIN"]).toBe("ADMIN");
     await managed.close();
     globalThis.indexedDB = browserFactory;
 

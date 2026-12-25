@@ -29,7 +29,7 @@
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@prisma/orm-framework": "8.0.0-rc.24"
+    "@prisma/orm-framework": "^8.0.1"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.5",

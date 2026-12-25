@@ -24,7 +24,7 @@ import {
 const HASH_BASELINE = "sha256:baseline" as const;
 // Storage hash of the snapshot that `writeSnapshot` writes for the stores `users` and `posts`.
 // Preflight recomputes a snapshot's hash from its content, so this must stay in sync with it.
-const HASH_ADDPOSTS = "2aa2aa49d028300e4c6c5d3cc2629b25970314f7fd3617786a1f8cd7acf3f6c4" as const;
+const HASH_ADDPOSTS = "1e6498f43f38fd14c8e7d468fdf500dda5456205336af9348720a1e38b0b9f5d" as const;
 
 async function writeUsersAndPostsSnapshot(cwd: string): Promise<void> {
   const dir = join(cwd, "migrations", "snapshots", HASH_ADDPOSTS);
@@ -32,16 +32,17 @@ async function writeUsersAndPostsSnapshot(cwd: string): Promise<void> {
   await writeFile(
     join(dir, "contract.json"),
     JSON.stringify({
+      formatVersion: 1,
       target: "idb",
       targetFamily: "idb",
       roots: {},
-      domain: { namespaces: { __unbound__: { models: {} } } },
+      domain: { namespaces: { unbound: { models: {} } } },
       storage: {
         storageHash: HASH_ADDPOSTS,
         stores: { users: { keyPath: "id" }, posts: { keyPath: "id" } },
-        namespaces: { __unbound__: { id: "__unbound__", entries: {} } },
+        namespaces: { unbound: { id: "unbound", entries: {} } },
       },
-      capabilities: {},
+      requiredCapabilities: [],
       extensions: {},
       meta: {},
     }),

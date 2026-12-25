@@ -205,7 +205,7 @@ describe("migrationPlan — auto-detection", () => {
 describe("migrationPlan — record field changes", () => {
   function psl(fields: string) {
     const { document, sources } = parse(`model User {\n id String @id\n ${fields}\n @@map("users")\n}`, "test.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
     if (!result.ok) throw new Error(JSON.stringify(result));
     return result.value;
@@ -320,7 +320,7 @@ describe("migrationPlan — record field changes", () => {
 describe("migrationPlan — rename, convert and backfill statements", () => {
   function contract(source: string) {
     const { document, sources } = parse(source, "test.prisma");
-    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "__unbound__" });
+    const { symbolTable } = buildSymbolTable({ documents: [document], sources, defaultNamespaceId: "unbound" });
     const result = interpretPslDocumentToIdbContract(symbolTable, "test.prisma");
     if (!result.ok) throw new Error(JSON.stringify(result));
     return result.value;
@@ -725,6 +725,21 @@ describe("migrationPlan — spaceId (extension-space mode)", () => {
       hash: string;
     };
     expect(headRef.hash).toBe(CONTRACT_V2.storage.storageHash);
+  });
+
+  it("incremental: adds the format version to packages planned before Prisma 8.0.1", async () => {
+    await writeContract(cwd, CONTRACT_V1);
+    expect(await migrationPlan({ ...defaultPaths(cwd), spaceId: "idb-sync" })).toBe(0);
+    const migrationsDir = join(cwd, "migrations");
+    const baseline = (await readdir(migrationsDir)).find((name) => name.endsWith("_baseline"))!;
+    const path = join(migrationsDir, baseline, "migration.json");
+    const { formatVersion, ...stored } = JSON.parse(await readFile(path, "utf-8")) as Record<string, unknown>;
+    expect(formatVersion).toBe(1);
+    await writeFile(path, JSON.stringify(stored), "utf-8");
+
+    await writeContract(cwd, CONTRACT_V2);
+    expect(await migrationPlan({ ...defaultPaths(cwd), name: "add_version_meta", spaceId: "idb-sync" })).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf-8"))).toEqual({ formatVersion: 1, ...stored });
   });
 
   it("app-space and extension-space baselines can coexist under the same migrationsDir", async () => {

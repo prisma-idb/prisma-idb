@@ -1,14 +1,8 @@
 {
   "contract": {
-    "capabilities": {
-      "idb": {
-        "ddlOnlyInUpgrade": true,
-        "transactionalDDL": true
-      }
-    },
     "domain": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "models": {
             "Node": {
               "fields": {
@@ -40,7 +34,7 @@
                   },
                   "to": {
                     "model": "Node",
-                    "namespace": "__unbound__"
+                    "namespace": "unbound"
                   }
                 },
                 "parent": {
@@ -56,7 +50,7 @@
                   },
                   "to": {
                     "model": "Node",
-                    "namespace": "__unbound__"
+                    "namespace": "unbound"
                   }
                 }
               },
@@ -78,21 +72,22 @@
     },
     "extensions": {},
     "meta": {},
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "requiredCapabilities": [],
     "roots": {
       "node": {
         "model": "Node",
-        "namespace": "__unbound__"
+        "namespace": "unbound"
       }
     },
     "storage": {
       "namespaces": {
-        "__unbound__": {
+        "unbound": {
           "entries": {},
-          "id": "__unbound__"
+          "id": "unbound"
         }
       },
-      "storageHash": "148e43cf808f78c673efbb16bf622423364664d7110e6e6c02564289f9c3a2a9",
+      "storageHash": "0671c87f6198d2906c676609b5fcbe15a6018fcee443862a0af27b1449539f7b",
       "stores": {
         "node": {
           "indexes": {
@@ -130,7 +125,7 @@
   "error": null,
   "hashes": {
     "executionHash": null,
-    "profileHash": "40329830af4e39e0774683fbebcdc24dcf983a5da02c5fe6079a2a57579f861c",
-    "storageHash": "148e43cf808f78c673efbb16bf622423364664d7110e6e6c02564289f9c3a2a9"
+    "profileHash": "67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589",
+    "storageHash": "0671c87f6198d2906c676609b5fcbe15a6018fcee443862a0af27b1449539f7b"
   }
 }

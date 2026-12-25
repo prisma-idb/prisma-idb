@@ -107,7 +107,7 @@ function requiredDatabaseUrl(): string {
 const client: PostgresClient<Contract> = postgres<Contract>({ contract: contractJson });
 // A second, independent connection to the same database, used only for
 // `resetTestDb`'s TRUNCATE — deliberately not routed through the ORM
-// client, whose `.delete()`/`.deleteAll()` refuse to run unfiltered.
+// client, whose `.deleteFirst()`/`.deleteAll()` refuse to run unfiltered.
 const resetPool = new pg.Pool({ connectionString: requiredDatabaseUrl() });
 
 let connected: Promise<unknown> | null = null;
