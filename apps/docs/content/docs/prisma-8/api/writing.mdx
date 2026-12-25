@@ -183,7 +183,7 @@ await db.orm.user.where({ id: userId }).update({
 
 Each criterion the mutation uses needs at least one field, and follows the same rules as a [`where()` object](./querying#filtering). The client validates those criteria before looking up the parent row.
 
-When this row holds the foreign key, `connect()` uses the first criterion, and `disconnect()` with or without criteria clears the key.
+When this row holds the foreign key, `connect()` uses the first criterion, and `disconnect()` clears the key, whatever criteria a non-empty list holds.
 
 Only `disconnect()` without an argument detaches every related row. `disconnect([])` detaches none, and `disconnect(undefined)` throws, so a list that turns out empty or unset can't detach them all.
 

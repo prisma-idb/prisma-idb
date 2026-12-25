@@ -62,12 +62,14 @@ export function assertValidFilter(contract: IdbContract, modelName: string, expr
 
 /**
  * Convert a filter object to an expression, or to `undefined` when it has no fields. Throws on anything that is not a
- * filter object: `false` or a list would otherwise count as a filter with no fields and match every row.
+ * filter object: `false`, a list or a promise would otherwise count as a filter with no fields and match every row.
  */
 export function filterFromObject(contract: IdbContract, modelName: string, filter: unknown): IdbFilterExpr | undefined {
-  if (typeof filter !== "object" || filter === null || Array.isArray(filter)) {
-    const received = filter === null ? "null" : Array.isArray(filter) ? "an array" : typeof filter;
-    throw new TypeError(`Cannot filter ${modelName}: expected an object of field values, got ${received}`);
+  // The tag also tells a promise, `Map` or `Date` from a filter object. None of them has fields to read.
+  const tag = Object.prototype.toString.call(filter).slice(8, -1);
+  if (tag !== "Object") {
+    const hint = tag === "Promise" ? ". Await it first" : "";
+    throw new TypeError(`Cannot filter ${modelName}: expected an object of field values, got ${tag}${hint}`);
   }
   const expr = shorthandToFilterExpr(filter as Record<string, unknown>);
   assertValidFilter(contract, modelName, expr);
