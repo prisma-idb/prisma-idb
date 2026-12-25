@@ -1,6 +1,9 @@
 import type { MigrationPackage } from "@prisma/orm-framework/components/control";
 
-/** What {@link findMigrationPath} found. `missing` holds the invariants no path to the head provides. */
+/**
+ * What {@link findMigrationPath} found. `missing` holds the invariants no path to the head provides. It is empty
+ * when paths provide each of them, but no single path provides all.
+ */
 export type MigrationPathOutcome =
   | { readonly kind: "ok"; readonly path: readonly MigrationPackage[] }
   | { readonly kind: "unreachable" }

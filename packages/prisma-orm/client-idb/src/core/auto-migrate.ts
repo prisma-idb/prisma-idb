@@ -470,9 +470,13 @@ async function planSpacePath(input: {
     );
   }
   if (outcome.kind === "unsatisfiable") {
+    const missing =
+      outcome.missing.length > 0
+        ? outcome.missing.join(", ")
+        : `${[...required].sort().join(", ")} together, only on separate paths`;
     throw new Error(
       `Auto-migration for space "${spaceId}" found no migrations to its head ${head.hash} that provide ` +
-        `the required invariant(s) ${outcome.missing.join(", ")}. Add a migration that provides them to the ` +
+        `the required invariant(s) ${missing}. Add a migration that provides them to the ` +
         "contract space, or stop requiring them at the head."
     );
   }

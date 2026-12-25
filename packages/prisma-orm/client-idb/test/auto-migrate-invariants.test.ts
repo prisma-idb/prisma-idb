@@ -172,6 +172,16 @@ describe("auto-migrate invariants", () => {
     }
   });
 
+  it("names the required invariants when each is provided, but only on separate paths", async () => {
+    const paths = ["first", "second"].map((id) => variant(plain, id, { providedInvariants: [id] }));
+    await expect(
+      createAutoMigratingIdbClient({
+        contractSpace: space([baseline, ...paths], ["second", "first"]),
+        dbName: `auto-migrate-invariants-${++dbCounter}`,
+      })
+    ).rejects.toThrow(/provide the required invariant\(s\) first, second together, only on separate paths/);
+  });
+
   it("says so when a database at the head lacks a required invariant that no migration provides", async () => {
     const dbName = `auto-migrate-invariants-${++dbCounter}`;
     const first = await createAutoMigratingIdbClient({ contractSpace: space([baseline, plain], []), dbName });
