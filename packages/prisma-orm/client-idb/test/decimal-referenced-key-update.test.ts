@@ -11,6 +11,7 @@ import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
 import type { IdbStoreAccessor } from "../src/exports/orm";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
+import { all } from "../src/exports/orm";
 
 function contractWith(onUpdate: "restrict" | "cascade") {
   return defineContract({
@@ -81,7 +82,7 @@ describe("referenced Decimal field updated to an equal spelling", () => {
 
   it("restrict does not refuse updateAll to an equal spelling", async () => {
     await withClient("restrict", async (orm) => {
-      await (orm["accounts"] as unknown as UpdateAll).updateAll({ rate: "5.0" }).toArray();
+      await (orm["accounts"]!.where(all()) as unknown as UpdateAll).updateAll({ rate: "5.0" }).toArray();
       expect(await accountRates(orm)).toEqual(["5.0"]);
       expect(await entryRates(orm)).toEqual(["5"]);
     });

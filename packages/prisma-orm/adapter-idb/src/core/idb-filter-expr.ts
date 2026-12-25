@@ -80,18 +80,18 @@ export const nullCheckExpr = (field: string, isNull: boolean): IdbNullCheckExpr 
 
 /**
  * Convert a shorthand equality object (e.g. `{ active: true, email: "x" }`)
- * into the canonical AST form. `undefined` entries are dropped; `null`
- * values become null-checks rather than literal-null equalities (IDB
- * stores absent fields as `undefined`, so a literal-null equality misses).
+ * into the canonical AST form. `null` values become null-checks rather than
+ * literal-null equalities (IDB stores absent fields as `undefined`, so a
+ * literal-null equality misses). An `undefined` value stays in the filter,
+ * because dropping it would match more rows than the caller asked for. The
+ * ORM client refuses such a filter.
  *
- * Returns `undefined` when the input has no usable entries — callers can
- * skip filter installation in that case rather than testing an empty
- * AND node every row.
+ * Returns `undefined` when the input has no entries, so callers can skip
+ * filter installation rather than testing an empty AND node every row.
  */
 export function shorthandToFilterExpr(filters: Record<string, unknown>): IdbFilterExpr | undefined {
   const exprs: IdbFilterExpr[] = [];
   for (const [field, value] of Object.entries(filters)) {
-    if (value === undefined) continue;
     if (value === null) {
       exprs.push(nullCheckExpr(field, true));
       continue;

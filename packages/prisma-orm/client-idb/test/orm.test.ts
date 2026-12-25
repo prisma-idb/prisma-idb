@@ -15,8 +15,17 @@ import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createIDBRuntimeDriver } from "@prisma-idb/driver-idb/runtime";
 import type { IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
-import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import { and, idbOrm, IdbBulkWriteError } from "../src/exports/orm";
+import { fieldFilter, type IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
+import {
+  all,
+  and,
+  idbOrm,
+  IdbBulkWriteError,
+  IdbMissingFilterError,
+  IdbUndefinedFilterValueError,
+  not,
+  or,
+} from "../src/exports/orm";
 import { PrismaClientKnownRequestError } from "@prisma/client-runtime-utils";
 import type {
   IdbQueryExecutor,
@@ -897,23 +906,23 @@ describe("IdbStoreAccessor — update", () => {
   it("updates the row first() returns for the same orderBy() and skip()", async () => {
     const client = makeClient();
     // Key order puts u1 first; the order and offset must pick u2 instead.
-    const byNameDesc = client["users"]!.where({}).orderBy({ name: "desc" });
+    const byNameDesc = client["users"]!.where(all()).orderBy({ name: "desc" });
     expect(await byNameDesc.update({ email: "first@x.com" })).toMatchObject({ id: "u2" });
-    const byNameAsc = client["users"]!.where({}).orderBy({ name: "asc" });
+    const byNameAsc = client["users"]!.where(all()).orderBy({ name: "asc" });
     expect(await byNameAsc.skip(1).update({ email: "second@x.com" })).toMatchObject({ id: "u2" });
     expect(await client["users"]!.findUnique("u1")).toEqual(ALICE);
   });
 
   it("changes nothing after take(0)", async () => {
     const client = makeClient();
-    expect(await client["users"]!.where({}).take(0).update({ name: "X" })).toBeNull();
+    expect(await client["users"]!.where(all()).take(0).update({ name: "X" })).toBeNull();
     expect(await client["users"]!.all().toArray()).toEqual([ALICE, BOB]);
   });
 
   it("updates only the first matching row (take:1 semantics)", async () => {
     const client = makeClient();
-    // Both rows pass the empty filter — only first should be updated
-    await client["users"]!.update({ name: "FIRST" });
+    // The filter matches both rows — only the first should be updated
+    await client["users"]!.where(all()).update({ name: "FIRST" });
     const rows = await client["users"]!.all().toArray();
     const updated = (rows as Record<string, unknown>[]).filter((r) => r["name"] === "FIRST");
     expect(updated).toHaveLength(1);
@@ -954,7 +963,7 @@ describe("IdbStoreAccessor — updateAll / updateCount", () => {
 
   it("updateAll updates multiple matching rows", async () => {
     const client = makeClient();
-    const rows = await client["users"]!.where({}).updateAll({ name: "UPDATED" }).toArray();
+    const rows = await client["users"]!.where(all()).updateAll({ name: "UPDATED" }).toArray();
     expect(rows).toHaveLength(3);
     expect((rows as Record<string, unknown>[]).every((r) => r["name"] === "UPDATED")).toBe(true);
   });
@@ -967,7 +976,7 @@ describe("IdbStoreAccessor — updateAll / updateCount", () => {
 
   it("updateCount returns number of updated rows", async () => {
     const client = makeClient();
-    const n = await client["users"]!.where({}).updateCount({ name: "X" });
+    const n = await client["users"]!.where(all()).updateCount({ name: "X" });
     expect(n).toBe(3);
   });
 
@@ -989,6 +998,24 @@ describe("IdbStoreAccessor — updateAll / updateCount", () => {
     const client = makeClient();
     const n = await client["users"]!.where({ id: "nonexistent" }).updateCount({ name: "X" });
     expect(n).toBe(0);
+  });
+
+  it.each<[string, object]>([
+    ["a filter object", { email: undefined }],
+    ["one field of a filter object", { name: "Alice", email: undefined }],
+    ["a comparison", () => fieldFilter("email", "eq", undefined)],
+    ["a list item", () => or(fieldFilter("name", "eq", "Alice"), fieldFilter("email", "in", ["a@x.com", undefined]))],
+    ["a negated comparison", () => not(fieldFilter("email", "neq", undefined))],
+  ])("where() refuses undefined in %s", (_, filter) => {
+    const users = makeClient()["users"]!;
+    expect(() => users.where(filter as never)).toThrow(IdbUndefinedFilterValueError);
+    expect(() => users.where(filter as never)).toThrow('the value for field "email" is undefined');
+  });
+
+  it("where() refuses a callback that returns no condition", () => {
+    const users = makeClient()["users"]!;
+    expect(() => users.where((() => undefined) as never)).toThrow("must return a filter expression");
+    expect(() => users.where((() => and(undefined as never)) as never)).toThrow("must return a filter expression");
   });
 });
 
@@ -1116,13 +1143,35 @@ describe("IdbStoreAccessor — deleteAll / deleteCount", () => {
     ]);
   });
 
-  it("deleteAll without a filter is a type error but deletes every row, as in Prisma 8", async () => {
+  it("where(all()) deletes every row", async () => {
     const client = makeClient();
-    // @ts-expect-error -- bulk writes require where(); at runtime an unfiltered one changes every row.
-    const rows = await client["users"]!.deleteAll().toArray();
+    const rows = await client["users"]!.where(all()).deleteAll().toArray();
     expect(rows).toHaveLength(3);
     const remaining = await client["users"]!.all().toArray();
     expect(remaining).toHaveLength(0);
+  });
+
+  describe.each(["update", "updateAll", "updateCount", "deleteAll", "deleteCount"] as const)("%s", (method) => {
+    type Query = IdbStoreAccessor<never, never, NoIncludes, never, true>;
+    const write = async (query: Query) => {
+      if (method === "deleteAll") return query.deleteAll().toArray();
+      if (method === "deleteCount") return query.deleteCount();
+      if (method === "updateAll") return query.updateAll({ name: "X" } as never).toArray();
+      return query[method]({ name: "X" } as never);
+    };
+
+    it.each<[string, (users: Query) => unknown]>([
+      ["no where()", (users) => users],
+      ["where({})", (users) => users.where({})],
+      ["an empty and()", (users) => users.where(() => and(and()))],
+    ])("is refused after %s and changes no row", async (_, filter) => {
+      const users = makeClient()["users"]! as never as Query;
+      const before = await users.all().toArray();
+      const result = write(filter(users) as Query);
+      await expect(result).rejects.toThrow(IdbMissingFilterError);
+      await expect(result).rejects.toThrow(`Cannot ${method} User: its filter has no condition`);
+      expect(await users.all().toArray()).toEqual(before);
+    });
   });
 
   it.each(["updateAll", "updateCount", "deleteAll", "deleteCount"] as const)(
@@ -1137,7 +1186,7 @@ describe("IdbStoreAccessor — deleteAll / deleteCount", () => {
             : method === "deleteAll"
               ? query.deleteAll().toArray()
               : query.deleteCount();
-      const users = client["users"]!.where({});
+      const users = client["users"]!.where(all());
       await expect(write(users.take(1))).rejects.toThrow(
         `Cannot ${method} User: the collection has a limit. ${method} changes every row that matches the filter`
       );

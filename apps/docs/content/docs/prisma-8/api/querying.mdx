@@ -42,7 +42,20 @@ const mine = await db.orm.todo.where({ done: false, userId: "user_1" }).all();
 const noEmail = await db.orm.user.where({ email: null }).all(); // email is null
 ```
 
-Both forms of `where()` reject predicates on unknown fields. Shorthand filters omit entries with an `undefined` value. The same rules apply to `upsert()` filters and the criteria used by [nested relation writes](./writing#write-related-rows).
+`where()` refuses a filter that can't mean what it says, as Prisma 8 does:
+
+- **Unknown fields** throw an error that names the field.
+- **`undefined` values** throw `IdbUndefinedFilterValueError`. This includes operators such as `eq(undefined)` and items of an `in()` list. To match rows that have no value, pass `null`.
+
+The same rules apply to `upsert()` filters and the criteria used by [nested relation writes](./writing#write-related-rows).
+
+To make a filter optional, call `where()` only when the value is set:
+
+```ts
+let todos = db.orm.todo.where({ done: false });
+if (userId !== undefined) todos = todos.where({ userId });
+const open = await todos.all();
+```
 
 Pass a function to use operators. It receives each field of the model:
 

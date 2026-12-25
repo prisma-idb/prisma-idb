@@ -46,7 +46,7 @@ test.describe("fkEnforcement / cascade delete", () => {
     await runner.run(`orm.users.create(${bob})`);
     await runner.run(`orm.posts.create(${post("p1", "u1")})`);
     await runner.run(`orm.posts.create(${post("p2", "u2")})`);
-    await runner.run(`orm.users.deleteAll().toArray()`);
+    await runner.run(`orm.users.where(all()).deleteAll().toArray()`);
 
     const users = (await runner.run(`orm.users.all().toArray()`)) as unknown[];
     expect(users).toHaveLength(0);

@@ -3,7 +3,13 @@
 // Factory + client type
 export { idbOrm } from "../core/idb-orm";
 export { IdbRecordValidationError } from "../core/record-validation";
-export { IdbBulkWriteError, IdbRelationUpdateError, type IdbBulkWriteMethod } from "../core/bulk-write-guard";
+export {
+  IdbBulkWriteError,
+  IdbMissingFilterError,
+  IdbRelationUpdateError,
+  type IdbBulkWriteMethod,
+  type IdbFilteredWriteMethod,
+} from "../core/bulk-write-guard";
 export type { IdbOrmClient, IdbOrmOptions } from "../core/idb-orm";
 
 // Accessor interface (useful for annotating function parameters / return types)
@@ -58,7 +64,8 @@ export type { IdbIncludeScalar } from "../core/store-state";
 export { getStoreName, getKeyPath, extractKeyFromRow, keyEquals, keyToken } from "../core/types";
 
 // Filter operator combinators
-export { and, or, not } from "../core/filters";
+export { all, and, or, not, type IdbAllRowsFilter } from "../core/filters";
+export { IdbUndefinedFilterValueError } from "../core/filter-fields";
 export type { IdbFieldAccessor, IdbModelAccessor } from "../core/model-accessor";
 // AST + factory re-exports so middleware authors don't need to reach into
 // `@prisma-idb/adapter-idb/runtime` for the filter shape.

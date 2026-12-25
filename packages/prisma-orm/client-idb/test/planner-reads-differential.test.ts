@@ -16,7 +16,7 @@ import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { compareDecimalValues, compareFieldValues } from "@prisma-idb/target-idb/runtime";
-import { idbOrm, type IdbQueryExecutor, type IdbStoreAccessor, type IdbContract } from "../src/exports/orm";
+import { all, idbOrm, type IdbQueryExecutor, type IdbStoreAccessor, type IdbContract } from "../src/exports/orm";
 import { buildCatalog, type QueryCatalog } from "../src/core/planner/catalog";
 import { lowerExists } from "../src/core/planner/lower";
 import { planQuery } from "../src/core/planner/plan";
@@ -600,16 +600,16 @@ async function compareWrite(
   const actual =
     operation === "updateAll"
       ? await base
-          .where({})
+          .where(all())
           .updateAll(patch as never)
           .toArray()
       : operation === "updateCount"
-        ? await base.where({}).updateCount(patch as never)
+        ? await base.where(all()).updateCount(patch as never)
         : operation === "deleteAll"
-          ? await base.where({}).deleteAll().toArray()
+          ? await base.where(all()).deleteAll().toArray()
           : operation === "deleteCount"
-            ? await base.where({}).deleteCount()
-            : await base.update(patch as never);
+            ? await base.where(all()).deleteCount()
+            : await base.where(all()).update(patch as never);
   const actualStore = await oracle(db, {});
   await seed(db, rows);
   const expected = await oracleWrite(
@@ -674,7 +674,7 @@ it.each(["updateAll", "updateCount"] as const)(
         const query = applyQuery(accessor(driver, compoundContract), where === undefined ? {} : { where });
         // Exercise untyped callers too: primary keys are excluded from the typed patch API.
         const patch = { id: "new", label: "changed" } as never;
-        const bulk = query.where({});
+        const bulk = query.where(all());
         const result = operation === "updateAll" ? bulk.updateAll(patch).toArray() : bulk.updateCount(patch);
         await expect(result).rejects.toMatchObject({ code: "PRIMARY_KEY_CHANGE_UNSUPPORTED" });
         expect(await oracle(db, {})).toEqual(rows);

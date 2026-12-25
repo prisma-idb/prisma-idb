@@ -16,12 +16,13 @@ import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createIDBRuntimeDriver, type IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import { idbOrm, IdbRecordValidationError, IdbRelationUpdateError } from "../src/exports/orm";
+import { all, idbOrm, IdbRecordValidationError, IdbRelationUpdateError } from "../src/exports/orm";
 import type {
   IdbQueryExecutor,
   IdbQueryExecutorWithTransaction,
   IdbRelationMutator,
   IdbStoreAccessor,
+  NoIncludes,
 } from "../src/exports/orm";
 
 // ── Test contract ─────────────────────────────────────────────────────────────
@@ -216,6 +217,8 @@ describe("ORM nested create — N:1 parent create + connect", () => {
 
 // ── Public nested updates ────────────────────────────────────────────────────
 
+type FilteredPosts = IdbStoreAccessor<never, never, NoIncludes, never, true>;
+
 describe("ORM nested update", () => {
   let db: IDBDatabase;
   let executor: TestExecutorWithTransaction;
@@ -263,10 +266,14 @@ describe("ORM nested update", () => {
 
       const users = orm["users"]!.where({ id: "u1" });
       const firstMatch = { id: action === "connect" ? "p2" : "p1" };
-      for (const criterion of [{}, { title: undefined }]) {
+      for (const [criterion, message] of [
+        [{}, `${action}() nested mutation for relation "posts" requires a non-empty criterion`],
+        // The second key alone would match a row, so leaving out the unset title would change it.
+        [{ id: "p1", title: undefined }, 'Cannot filter Post: the value for field "title" is undefined'],
+      ] as const) {
         await expect(
           users.update({ name: "Changed", posts: (rel: RelMutator) => rel[action]([firstMatch, criterion]) } as never)
-        ).rejects.toThrow(`${action}() nested mutation for relation "posts" requires a non-empty criterion`);
+        ).rejects.toThrow(message);
       }
       expect(await getAllRows(db, "posts")).toEqual(posts);
       expect(await orm["users"]!.findUnique("u1")).toEqual({ id: "u1", name: "Alice" });
@@ -311,9 +318,9 @@ describe("ORM nested update", () => {
   });
 
   it.each([
-    ["orderBy()", (q: IdbStoreAccessor<never, never>) => q.orderBy({ id: "desc" } as never), "an order"],
-    ["skip()", (q: IdbStoreAccessor<never, never>) => q.skip(1), "an offset"],
-    ["take()", (q: IdbStoreAccessor<never, never>) => q.take(1), "a limit"],
+    ["orderBy()", (q: FilteredPosts) => q.orderBy({ id: "desc" } as never), "an order"],
+    ["skip()", (q: FilteredPosts) => q.skip(1), "an offset"],
+    ["take()", (q: FilteredPosts) => q.take(1), "a limit"],
   ])("rejects a relation update after %s instead of changing another row", async (_, chain, noun) => {
     await orm_()["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm_()["users"]!.create({ id: "u2", name: "Bob" } as never);
@@ -327,9 +334,8 @@ describe("ORM nested update", () => {
   });
 
   it.each([
-    ["the unfiltered collection", (q: IdbStoreAccessor<never, never>) => q],
-    ["where({})", (q: IdbStoreAccessor<never, never>) => q.where({} as never)],
-    ["orderBy({})", (q: IdbStoreAccessor<never, never>) => q.orderBy({} as never)],
+    ["where(all())", (q: IdbStoreAccessor<never, never>) => q.where(all())],
+    ["orderBy({})", (q: IdbStoreAccessor<never, never>) => q.where(all()).orderBy({} as never)],
   ])("updates the first row in key order through %s, as a scalar update does", async (_, chain) => {
     await orm_()["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm_()["users"]!.create({ id: "u2", name: "Bob" } as never);

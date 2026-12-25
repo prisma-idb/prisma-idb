@@ -15,18 +15,20 @@ import { interpretPslDocumentToIdbContract } from "@prisma-idb/family-idb/contra
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createIdbClient } from "../src/exports/client";
-import { IdbRecordValidationError, type IdbContract } from "../src/exports/orm";
+import { all, IdbRecordValidationError, type IdbAllRowsFilter, type IdbContract } from "../src/exports/orm";
 
 type Row = Record<string, unknown>;
 type LooseAccessor = {
   create(data: Row): Promise<Row>;
-  where(filter: Row): { update(patch: Row): Promise<Row | null>; all(): { toArray(): Promise<Row[]> } };
+  where(filter: Row | IdbAllRowsFilter): {
+    update(patch: Row): Promise<Row | null>;
+    updateAll(patch: Row): PromiseLike<Row[]>;
+    updateCount(patch: Row): Promise<number>;
+    all(): { toArray(): Promise<Row[]> };
+  };
   all(): { toArray(): Promise<Row[]> };
   createAll(data: Row[]): PromiseLike<Row[]>;
   createCount(data: Row[]): Promise<number>;
-  update(patch: Row): Promise<Row | null>;
-  updateAll(patch: Row): PromiseLike<Row[]>;
-  updateCount(patch: Row): Promise<number>;
   upsert(args: { where: Row; create: Row; update: Row }): Promise<Row>;
   include(relation: string, refine: (related: { count(): unknown }) => unknown): unknown;
 };
@@ -108,13 +110,13 @@ describe("db.transaction() — validation failures the callback catches", () => 
                 await members.createCount([{ id: 3, role: "USER" }]);
                 break;
               case "update":
-                await members.update({ role: undefined });
+                await members.where(all()).update({ role: undefined });
                 break;
               case "updateAll":
-                await members.updateAll({ role: undefined });
+                await members.where(all()).updateAll({ role: undefined });
                 break;
               case "updateCount":
-                await members.updateCount({ role: undefined });
+                await members.where(all()).updateCount({ role: undefined });
                 break;
               case "upsert":
                 await members.upsert({ where: { id: "existing" }, create: { id: 3, role: "USER" }, update: {} });

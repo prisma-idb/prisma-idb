@@ -7,7 +7,7 @@ test("commits scalar-list updates to real IndexedDB across a page reload", async
   await runner.run(
     'orm.scalar_list_samples.create({ id: "a", tags: ["draft"], dates: [new Date("2026-01-01")], decimals: ["1.00"] })'
   );
-  await runner.run('orm.scalar_list_samples.update((u) => [u.tags.push("saved")])');
+  await runner.run('orm.scalar_list_samples.where(all()).update((u) => [u.tags.push("saved")])');
   await page.reload();
   expect(await runner.run('orm.scalar_list_samples.findUnique("a")')).toEqual({
     id: "a",

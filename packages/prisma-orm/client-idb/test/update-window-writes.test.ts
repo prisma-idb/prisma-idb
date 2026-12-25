@@ -13,7 +13,7 @@ import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
-import { IdbRecordValidationError, type IdbContract } from "../src/exports/orm";
+import { all, IdbRecordValidationError, type IdbContract } from "../src/exports/orm";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
 
 function pslContractOf(schema: string): IdbContract {
@@ -68,7 +68,7 @@ describe("windowed update() with foreign keys", () => {
 
   it("rejects a foreign key that points nowhere and writes nothing", async () => {
     const posts = await seed();
-    await expect(posts.orderBy({ rank: "desc" }).update({ ownerId: "missing" })).rejects.toThrow(
+    await expect(posts.orderBy({ rank: "desc" }).where(all()).update({ ownerId: "missing" })).rejects.toThrow(
       /FK violation on relation 'owner'/
     );
     expect(await rowsOf("post")).toEqual([
@@ -79,8 +79,13 @@ describe("windowed update() with foreign keys", () => {
 
   it("moves only the row the order and offset pick when the parent exists", async () => {
     const posts = await seed();
-    expect(await posts.orderBy({ rank: "desc" }).update({ ownerId: "o2" })).toMatchObject({ id: "p2", ownerId: "o2" });
-    expect(await posts.orderBy({ rank: "desc" }).skip(1).update({ ownerId: "o2" })).toMatchObject({ id: "p1" });
+    expect(await posts.orderBy({ rank: "desc" }).where(all()).update({ ownerId: "o2" })).toMatchObject({
+      id: "p2",
+      ownerId: "o2",
+    });
+    expect(await posts.orderBy({ rank: "desc" }).skip(1).where(all()).update({ ownerId: "o2" })).toMatchObject({
+      id: "p1",
+    });
     expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o2", "o2"]);
   });
 
@@ -89,7 +94,7 @@ describe("windowed update() with foreign keys", () => {
     const spec: { rank: "asc" | "desc" } = { rank: "desc" };
     const chain = posts.orderBy(spec);
     spec.rank = "asc";
-    expect(await chain.update({ ownerId: "o2" })).toMatchObject({ id: "p2", ownerId: "o2" });
+    expect(await chain.where(all()).update({ ownerId: "o2" })).toMatchObject({ id: "p2", ownerId: "o2" });
     expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o1", "o2"]);
   });
 
@@ -106,7 +111,7 @@ describe("windowed update() with foreign keys", () => {
     [{ rank: "descending" } as never, /orderBy direction for field "rank"/],
   ] as const)("rejects an invalid orderBy(%j) before updating a row", async (spec, error) => {
     const posts = await seed();
-    const update = async () => posts.orderBy(spec).update({ ownerId: "o2" });
+    const update = async () => posts.orderBy(spec).where(all()).update({ ownerId: "o2" });
 
     await expect(update()).rejects.toThrow(error);
     expect(await posts.where({ ownerId: "o2" }).all().toArray()).toEqual([]);
@@ -121,7 +126,7 @@ describe("windowed update() with foreign keys", () => {
 
   it("does not check an assigned foreign key when the offset selects no row", async () => {
     const posts = await seed();
-    expect(await posts.skip(2).update({ ownerId: "missing" })).toBeNull();
+    expect(await posts.skip(2).where(all()).update({ ownerId: "missing" })).toBeNull();
     expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o1", "o1"]);
   });
 });
@@ -161,9 +166,11 @@ describe("windowed update() with a partially set compound foreign key", () => {
     const posts = client.orm["posts"]!;
 
     // The highest-ranked post is alice's, and "new" has no alice.
-    await expect(posts.orderBy({ rank: "desc" }).update({ tenantId: "new" })).rejects.toThrow(/FK violation/);
+    await expect(posts.orderBy({ rank: "desc" }).where(all()).update({ tenantId: "new" })).rejects.toThrow(
+      /FK violation/
+    );
     expect((await rowsOf("posts")).map((row) => row["tenantId"])).toEqual(["old", "old"]);
-    expect(await posts.orderBy({ rank: "asc" }).update({ tenantId: "new" })).toMatchObject({ id: "p1" });
+    expect(await posts.orderBy({ rank: "asc" }).where(all()).update({ tenantId: "new" })).toMatchObject({ id: "p1" });
   });
 });
 
@@ -199,18 +206,23 @@ describe("windowed update() with onUpdate actions", () => {
 
   it("cascades a changed referenced value to the children of the picked row only", async () => {
     const owners = await seed("Cascade");
-    expect(await owners.orderBy({ rank: "desc" }).update({ slug: "b2" })).toMatchObject({ id: "o2", slug: "b2" });
+    expect(await owners.orderBy({ rank: "desc" }).where(all()).update({ slug: "b2" })).toMatchObject({
+      id: "o2",
+      slug: "b2",
+    });
     expect(await rowsOf("child")).toEqual([
       { id: "c1", ownerSlug: "a" },
       { id: "c2", ownerSlug: "b2" },
     ]);
-    expect(await owners.orderBy({ rank: "desc" }).skip(1).update({ slug: "a2" })).toMatchObject({ id: "o1" });
+    expect(await owners.orderBy({ rank: "desc" }).skip(1).where(all()).update({ slug: "a2" })).toMatchObject({
+      id: "o1",
+    });
     expect((await rowsOf("child")).map((row) => row["ownerSlug"])).toEqual(["a2", "b2"]);
   });
 
   it("restricts a changed referenced value of the picked row and writes nothing", async () => {
     const owners = await seed("Restrict");
-    await expect(owners.orderBy({ rank: "desc" }).update({ slug: "b2" })).rejects.toThrow(
+    await expect(owners.orderBy({ rank: "desc" }).where(all()).update({ slug: "b2" })).rejects.toThrow(
       /would orphan child records on relation 'children'/
     );
     expect((await rowsOf("owner")).map((row) => row["slug"])).toEqual(["a", "b"]);
@@ -236,7 +248,7 @@ describe("windowed update() with per-row defaults", () => {
     ]).toArray();
     const before = await rowsOf("item");
 
-    const updated = await client.orm["item"]!.orderBy({ rank: "desc" }).update({ name: "renamed" });
+    const updated = await client.orm["item"]!.orderBy({ rank: "desc" }).where(all()).update({ name: "renamed" });
 
     const after = await rowsOf("item");
     expect(updated).toMatchObject({ id: "i2", name: "renamed", token: expect.any(String) });
@@ -270,7 +282,7 @@ describe("windowed update() with per-row defaults", () => {
       { id: "p2", rank: 2, ownerId: "o1", name: "two" },
     ]).toArray();
 
-    await expect(client.orm["pet"]!.orderBy({ rank: "desc" }).update({ name: "renamed" })).rejects.toThrow(
+    await expect(client.orm["pet"]!.orderBy({ rank: "desc" }).where(all()).update({ name: "renamed" })).rejects.toThrow(
       /FK violation on relation 'owner'/
     );
     expect((await rowsOf("pet")).map((row) => row["name"])).toEqual(["one", "two"]);
@@ -300,7 +312,10 @@ describe("windowed update() with list operations", () => {
       ])
       .toArray();
 
-    const updated = await samples.orderBy({ rank: "desc" }).update((u) => [u["values"]!.push("c")]);
+    const updated = await samples
+      .orderBy({ rank: "desc" })
+      .where(all())
+      .update((u) => [u["values"]!.push("c")]);
 
     expect(updated).toMatchObject({ id: "s2", values: ["b", "c"] });
     expect((await rowsOf("samples")).map((row) => row["values"])).toEqual([["a"], ["b", "c"]]);
@@ -315,7 +330,12 @@ describe("windowed update() with list operations", () => {
 
     const advance = vi.spyOn(IDBCursor.prototype, "continue");
     try {
-      expect(await samples.orderBy({}).update((u) => [u["values"]!.push("first")])).toMatchObject({
+      expect(
+        await samples
+          .orderBy({})
+          .where(all())
+          .update((u) => [u["values"]!.push("first")])
+      ).toMatchObject({
         id: "000",
         values: ["first"],
       });
@@ -340,9 +360,9 @@ describe("update() after take(0)", () => {
     const users = client.orm["user"]!;
     await users.create({ id: "u1", name: "Alice" });
 
-    expect(await users.take(0).update({ name: "Bob" })).toBeNull();
-    await expect(users.take(0).update({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
-    await expect(users.update({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
+    expect(await users.take(0).where(all()).update({ name: "Bob" })).toBeNull();
+    await expect(users.take(0).where(all()).update({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
+    await expect(users.where(all()).update({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
     expect(await rowsOf("user")).toEqual([{ id: "u1", name: "Alice", amount: null }]);
   });
 

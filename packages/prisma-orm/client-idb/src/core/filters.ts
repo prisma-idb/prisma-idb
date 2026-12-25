@@ -32,3 +32,26 @@ export function or(...exprs: ReadonlyArray<IdbFilterExpr>): IdbOrExpr {
 export function not(expr: IdbFilterExpr): IdbNotExpr {
   return notExpr(expr);
 }
+
+/**
+ * Marks the filter `all()` returns. The key is registered globally, so two
+ * copies of the package recognize each other's `all()`.
+ */
+const allRowsMark = Symbol.for("@prisma-idb/client-idb/all");
+
+/** The filter returned by {@link all}, for `where(all())`. */
+export type IdbAllRowsFilter = { readonly [allRows]: true };
+declare const allRows: unique symbol;
+
+/**
+ * Matches every row. `where(all())` says that a write changes every row on
+ * purpose; a write whose filter has no condition is refused otherwise.
+ */
+export function all(): IdbAllRowsFilter {
+  return Object.freeze({ [allRowsMark]: true }) as unknown as IdbAllRowsFilter;
+}
+
+/** Whether a filter is the result of `all()`. */
+export function isAllRowsFilter(filter: unknown): filter is IdbAllRowsFilter {
+  return typeof filter === "object" && filter !== null && allRowsMark in filter;
+}

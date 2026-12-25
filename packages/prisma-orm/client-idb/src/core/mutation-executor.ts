@@ -30,7 +30,7 @@ import type { ContractReferenceRelation } from "@prisma/orm-framework/contract/t
 import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 import type { IdbAtomicPlan, IdbPlanBody, IdbRowFilter } from "@prisma-idb/driver-idb/runtime";
 import { andExpr, fieldFilter, shorthandToFilterExpr } from "@prisma-idb/adapter-idb/runtime";
-import { assertKnownFilterFields } from "./filter-fields";
+import { assertValidFilter } from "./filter-fields";
 import { hasOrderBy } from "./store-state";
 import type { IdbFilterExpr } from "@prisma-idb/adapter-idb/runtime";
 import type { IdbForeignKeyStorage, IdbReferentialAction } from "@prisma-idb/target-idb/pack";
@@ -413,7 +413,7 @@ function prepareRelationOperation(
   for (const criterion of criteria) {
     const filter = shorthandToFilterExpr(criterion);
     if (filter === undefined) throw new Error(`${operation} requires a non-empty criterion`);
-    assertKnownFilterFields(contract, relation.relatedModelName, filter);
+    assertValidFilter(contract, relation.relatedModelName, filter);
     filters.push(filter);
   }
   return { kind, criteria: filters };

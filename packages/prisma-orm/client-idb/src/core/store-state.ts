@@ -60,6 +60,8 @@ export interface IdbAccessorState {
    * combinator, or a `null-check` node — never raw shorthand records.
    */
   readonly filters: ReadonlyArray<IdbFilterExpr>;
+  /** Set by `where(all())`: a write may change every row. */
+  readonly allRows?: true;
   /** Sort spec: field → direction. Applied as an in-memory comparator. */
   readonly orderBy?: Record<string, "asc" | "desc">;
   /** OFFSET (number of rows to skip). */

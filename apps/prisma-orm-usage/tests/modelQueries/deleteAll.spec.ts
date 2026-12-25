@@ -35,7 +35,7 @@ test.describe("deleteAll()", () => {
     await runner.run(
       `orm.users.create({ id: "u2", name: "Bob",   email: "b@x.com", bio: null, score: 20, active: true, joinedAt: new Date() })`
     );
-    const rows = (await runner.run(`orm.users.deleteAll()`)) as unknown[];
+    const rows = (await runner.run(`orm.users.where(all()).deleteAll()`)) as unknown[];
     expect(rows).toHaveLength(2);
     const remaining = (await runner.run(`orm.users.all()`)) as unknown[];
     expect(remaining).toHaveLength(0);

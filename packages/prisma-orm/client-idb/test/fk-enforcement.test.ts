@@ -18,8 +18,8 @@ import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createIDBRuntimeDriver, type IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import { idbOrm, IdbRecordValidationError } from "../src/exports/orm";
-import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
+import { all, idbOrm, IdbRecordValidationError } from "../src/exports/orm";
+import type { IdbAllRowsFilter, IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
 
 /** Untyped view of an accessor, for fixtures whose rows aren't worth typing. */
 type LooseAccessor = {
@@ -30,8 +30,10 @@ type LooseAccessor = {
     create: Record<string, unknown>;
     update: Record<string, unknown>;
   }): Promise<unknown>;
-  where(w: Record<string, unknown>): { update(p: Record<string, unknown>): Promise<unknown> };
-  updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
+  where(w: Record<string, unknown> | IdbAllRowsFilter): {
+    update(p: Record<string, unknown>): Promise<unknown>;
+    updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
+  };
 };
 
 // ── Test executor ─────────────────────────────────────────────────────────────
@@ -632,7 +634,7 @@ describe("scalar FK validation — compound (multi-field)", () => {
     await orm["posts"]!.create({ id: "p1", postOrgId: "org-A", authorId: "u1", title: "A" });
     await orm["posts"]!.create({ id: "p2", postOrgId: "org-B", authorId: "u2", title: "B" });
     // u3 is in org-A: fine for p1, a violation for p2.
-    await expect(orm["posts"]!.updateAll({ authorId: "u3" }).toArray()).rejects.toThrow(/FK violation/);
+    await expect(orm["posts"]!.where(all()).updateAll({ authorId: "u3" }).toArray()).rejects.toThrow(/FK violation/);
     expect((await getAllRows(db, "posts")).map((p) => p["authorId"]).sort()).toEqual(["u1", "u2"]);
   });
 
@@ -788,7 +790,7 @@ describe("deleteAll — cascade", () => {
     await orm["users"]!.create({ id: "u2", name: "Bob" } as never);
     await orm["posts"]!.create({ id: "p1", title: "A post", authorId: "u1" } as never);
     await orm["posts"]!.create({ id: "p2", title: "B post", authorId: "u2" } as never);
-    const deleted = await orm["users"]!.where({}).deleteAll().toArray();
+    const deleted = await orm["users"]!.where(all()).deleteAll().toArray();
     expect(deleted).toHaveLength(2);
     expect(await getAllRows(db, "users")).toHaveLength(0);
     expect(await getAllRows(db, "posts")).toHaveLength(0);
@@ -828,7 +830,7 @@ describe("deleteCount — cascade", () => {
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["users"]!.create({ id: "u2", name: "Bob" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
-    const count = await orm["users"]!.where({}).deleteCount();
+    const count = await orm["users"]!.where(all()).deleteCount();
     expect(count).toBe(2);
     expect(await getAllRows(db, "posts")).toHaveLength(0);
   });
@@ -1129,7 +1131,7 @@ describe("deleteAll — recursive cascade with multiple independent trees", () =
     await orm["comments"]!.create({ id: "c1", text: "Comment 1", postId: "p1" } as never);
     await orm["comments"]!.create({ id: "c2", text: "Comment 2", postId: "p2" } as never);
 
-    const deleted = await orm["users"]!.where({}).deleteAll().toArray();
+    const deleted = await orm["users"]!.where(all()).deleteAll().toArray();
 
     expect(deleted).toHaveLength(2);
     expect(await getAllRows(db, "users")).toHaveLength(0);
@@ -1593,7 +1595,7 @@ describe("onUpdate — updateAll / updateCount bulk", () => {
       await orm["posts"]!.create({ id: "p1", authorTeam: "red", authorSlug: "alice" } as never);
       await orm["posts"]!.create({ id: "p2", authorTeam: "blue", authorSlug: "bob" } as never);
 
-      const updated = await orm["users"]!.where({})
+      const updated = await orm["users"]!.where(all())
         .updateAll({ team: "merged" } as never)
         .toArray();
 
@@ -1613,7 +1615,7 @@ describe("onUpdate — updateAll / updateCount bulk", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post 1" } as never);
 
-    const count = await orm["users"]!.where({}).updateCount({ slug: "changed" } as never);
+    const count = await orm["users"]!.where(all()).updateCount({ slug: "changed" } as never);
 
     expect(count).toBe(1);
     const posts = await getAllRows(db, "posts");
@@ -1986,7 +1988,10 @@ const defaultedFkContract = (() => {
 })();
 
 type NestedAccessor = LooseAccessor & {
-  where(w: Record<string, unknown>): { update(p: Record<string, unknown>): Promise<unknown> };
+  where(w: Record<string, unknown>): {
+    update(p: Record<string, unknown>): Promise<unknown>;
+    updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
+  };
 };
 type Mutator = { create(rows: Record<string, unknown>[]): unknown };
 
@@ -2045,7 +2050,7 @@ describe("scalar FK validation — values from defaults and nested writes", () =
     await expect(orm["posts"]!.where({ id: "p1" }).update({ title: "t" })).rejects.toThrow(
       /FK violation on relation 'editor'/
     );
-    await expect(orm["posts"]!.updateAll({ title: "t" }).toArray()).rejects.toThrow(
+    await expect(orm["posts"]!.where(all()).updateAll({ title: "t" }).toArray()).rejects.toThrow(
       /FK violation on relation 'editor'/
     );
     await orm["users"]!.create({ id: "system" });

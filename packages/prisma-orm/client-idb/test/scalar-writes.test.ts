@@ -4,7 +4,7 @@ import { buildSymbolTable } from "@prisma/orm-framework/psl-parser";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { interpretPslDocumentToIdbContract } from "@prisma-idb/family-idb/contract-psl";
 import { createIdbClient } from "../src/exports/client";
-import { IdbRecordValidationError, type IdbContract, type IdbStoreAccessor } from "../src/exports/orm";
+import { all, IdbRecordValidationError, type IdbContract, type IdbStoreAccessor } from "../src/exports/orm";
 
 const SCHEMA = `
   model Sample {
@@ -290,8 +290,7 @@ describe("local scalar writes", () => {
       const before = await samples.all();
       for (const patch of invalidPatches) {
         const input = structuredClone(patch);
-        const write = async () =>
-          await (method === "update" ? samples.update(patch) : samples.where({})[method](patch));
+        const write = async () => await samples.where(all())[method](patch);
         await expect(write()).rejects.toThrow(IdbRecordValidationError);
         expect(patch).toEqual(input);
         expect(await samples.all()).toEqual(before);
@@ -302,9 +301,9 @@ describe("local scalar writes", () => {
   it("accepts partial and empty updates and complete value-object replacements", async () => {
     await samples.create(validRow());
     await samples.where({ id: "s1" }).update({ count: 2 });
-    await samples.where({}).updateAll({});
-    expect(await samples.where({}).updateCount({ score: 3 })).toBe(1);
-    await samples.update({ details: { label: "replacement", quantity: 2 } });
+    await samples.where(all()).updateAll({});
+    expect(await samples.where(all()).updateCount({ score: 3 })).toBe(1);
+    await samples.where(all()).update({ details: { label: "replacement", quantity: 2 } });
     expect(await samples.findUnique("s1")).toEqual({
       ...validRow(),
       count: 2,
@@ -338,7 +337,7 @@ describe("local scalar writes", () => {
     const row = await generated.create(input);
     expect(row).toMatchObject({ id: expect.any(String), name: "new", updatedAt: expect.any(Date) });
     expect(input).toEqual({});
-    await generated.update({ name: "changed" });
+    await generated.where(all()).update({ name: "changed" });
     expect(await generated.findUnique(row["id"])).toMatchObject({ name: "changed", updatedAt: expect.any(Date) });
     await expect(generated.create({ id: 3 })).rejects.toThrow(IdbRecordValidationError);
   });

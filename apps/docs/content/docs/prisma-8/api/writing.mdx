@@ -44,6 +44,8 @@ const todo = await db.orm.todo.where({ id: todoId }).update({ done: true });
 const todo = await db.orm.todo.where({ done: false }).orderBy({ title: "asc" }).update({ done: true });
 ```
 
+`update()` needs a [filter with a condition](#filter-every-write).
+
 ### Windowed chains
 
 - **`take(0)`** matches no row, so nothing changes and `update()` returns `null`. The data is still validated, so invalid data throws `IdbRecordValidationError`. Foreign-key and `onUpdate` checks don't run, because they need a row. `first()` ignores `take()`, so `take(0).first()` still returns a row.
@@ -75,13 +77,27 @@ An update merges the patch into the stored row. Fields you leave out keep their 
 
 `updateAll()`, `updateCount()`, `deleteAll()` and `deleteCount()` change every row that matches the filter. They follow the same rules as Prisma 8:
 
-- **Call `where()` first.** On an accessor without `where()`, a bulk write is a type error. To change every row in a store on purpose, call `where({})`.
+- **Filter first.** A bulk write needs a [filter with a condition](#filter-every-write).
 - **Don't combine them with `skip()` or `take()`.** A bulk write can't apply an offset or a limit, so it throws `IdbBulkWriteError` before it writes anything. To change only some rows, read them first and change them by primary key.
 
 ```ts
 const firstTen = await db.orm.todo.where({ done: true }).orderBy({ title: "asc" }).take(10).all().toArray();
 await db.orm.todo.where((t) => t.id.in(firstTen.map((todo) => todo.id))).deleteAll();
 ```
+
+### Filter every write
+
+`update()` and the bulk writes need a `where()` with at least one condition. Without `where()` the call is a type error. At runtime, a filter with no condition, such as `where({})`, throws `IdbMissingFilterError` before anything is written. This stops a filter object that came out empty from changing every row.
+
+To change every row on purpose, pass `all()`:
+
+```ts
+import { all } from "@prisma-idb/client-idb/orm";
+
+await db.orm.todo.where(all()).updateAll({ done: false });
+```
+
+`where(all())` before `update()` chooses from every row, so `orderBy()` and `skip()` pick the one to change.
 
 ## Upsert
 

@@ -13,7 +13,7 @@ test.describe("updateAll()", () => {
     await runner.run(
       `orm.users.create({ id: "u2", name: "Bob",   email: "b@x.com", bio: null, score: 20, active: true, joinedAt: new Date() })`
     );
-    const rows = (await runner.run(`orm.users.updateAll({ active: false })`)) as Record<string, unknown>[];
+    const rows = (await runner.run(`orm.users.where(all()).updateAll({ active: false })`)) as Record<string, unknown>[];
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => r["active"] === false)).toBe(true);
   });
@@ -42,7 +42,7 @@ test.describe("updateAll()", () => {
     await runner.run(
       `orm.users.create({ id: "u1", name: "Alice", email: "a@x.com", bio: null, score: 10, active: true, joinedAt: new Date() })`
     );
-    await runner.run(`orm.users.updateAll({ name: "ALL_UPDATED" })`);
+    await runner.run(`orm.users.where(all()).updateAll({ name: "ALL_UPDATED" })`);
     const all = (await runner.run(`orm.users.all()`)) as Record<string, unknown>[];
     expect(all.every((r) => r["name"] === "ALL_UPDATED")).toBe(true);
   });
@@ -51,7 +51,7 @@ test.describe("updateAll()", () => {
     await runner.run(
       `orm.users.create({ id: "u1", name: "Alice", email: "a@x.com", bio: null, score: 10, active: true, joinedAt: new Date() })`
     );
-    await runner.run(`orm.users.updateAll({ score: 99 })`);
+    await runner.run(`orm.users.where(all()).updateAll({ score: 99 })`);
     const row = (await runner.run(`orm.users.findUnique("u1")`)) as Record<string, unknown>;
     expect(row).toMatchObject({ id: "u1", name: "Alice", email: "a@x.com", score: 99 });
   });

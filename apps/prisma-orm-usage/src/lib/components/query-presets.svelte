@@ -56,7 +56,7 @@
           label: "Update",
           query: `orm.users.where({ id: "u1" }).update({ name: "Alice Updated", score: 200 })`,
         },
-        { label: "Update All", query: `orm.users.updateAll({ active: false })` },
+        { label: "Update All", query: `orm.users.where(all()).updateAll({ active: false })` },
         { label: "Delete", query: `orm.users.delete("u1")` },
         {
           label: "Upsert",

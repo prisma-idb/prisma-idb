@@ -1,3 +1,4 @@
+import type { IdbFilterExpr } from "@prisma-idb/adapter-idb/runtime";
 import { hasOrderBy, type IdbAccessorState } from "./store-state";
 
 /** The bulk writes that change every row matching the filter. */
@@ -75,4 +76,43 @@ export function assertRelationUpdateIgnoresNothing(state: IdbAccessorState, mode
   const ordered = hasOrderBy(state.orderBy);
   if (!ordered && state.skip === undefined && state.take === undefined) return;
   throw new IdbRelationUpdateError(modelName, ordered, state.skip, state.take);
+}
+
+/** The writes that change the rows a filter matches. */
+export type IdbFilteredWriteMethod = IdbBulkWriteMethod | "update";
+
+/**
+ * A write was called on a collection whose filter has no condition, such as after `where({})`.
+ *
+ * Without this error, a filter object that came out empty would change every row.
+ */
+export class IdbMissingFilterError extends Error {
+  constructor(
+    readonly modelName: string,
+    readonly method: IdbFilteredWriteMethod
+  ) {
+    const [effect, choice] =
+      method === "update"
+        ? ["the first row", "choose from"]
+        : ["every row", method.startsWith("delete") ? "delete" : "change"];
+    super(
+      `Cannot ${method} ${modelName}: its filter has no condition. ${method} changes ${effect} that matches the filter. Add a where() with at least one condition. To ${choice} every row on purpose, call where(all()) before ${method}.`
+    );
+    this.name = "IdbMissingFilterError";
+  }
+}
+
+/** An `and` of no conditions, which every row matches. */
+function isTriviallyTrue(expr: IdbFilterExpr): boolean {
+  return expr.kind === "and" && expr.exprs.every(isTriviallyTrue);
+}
+
+/** Reject a write whose filter has no condition, unless `where(all())` asked for every row. */
+export function assertWriteHasCondition(
+  state: IdbAccessorState,
+  modelName: string,
+  method: IdbFilteredWriteMethod
+): void {
+  if (state.allRows === true || state.filters.some((expr) => !isTriviallyTrue(expr))) return;
+  throw new IdbMissingFilterError(modelName, method);
 }

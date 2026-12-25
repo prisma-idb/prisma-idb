@@ -6,7 +6,7 @@ import idbTargetPack from "@prisma-idb/target-idb/pack";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import type { IdbAtomicPlan } from "@prisma-idb/driver-idb/runtime";
 import { createIDBRuntimeDriver } from "@prisma-idb/driver-idb/runtime";
-import { idbOrm, type IdbQueryExecutorWithTransaction, type IdbStoreAccessor } from "../src/exports/orm";
+import { all, idbOrm, type IdbQueryExecutorWithTransaction, type IdbStoreAccessor } from "../src/exports/orm";
 
 const databases: IDBDatabase[] = [];
 let counter = 0;
@@ -141,7 +141,9 @@ describe.each([false, true])("Decimal key identity (compound primary key: %s)", 
       await expect(items.where({ id: "2.0" }).update({ amount: "10.00" })).rejects.toMatchObject({
         code: "PUT_FAILED",
       });
-      await expect(items.where({}).updateAll({ amount: "30" }).toArray()).rejects.toMatchObject({ code: "PUT_FAILED" });
+      await expect(items.where(all()).updateAll({ amount: "30" }).toArray()).rejects.toMatchObject({
+        code: "PUT_FAILED",
+      });
       await expect(
         items.upsert({
           where: lookup("2.00"),
