@@ -2186,13 +2186,17 @@ describe("attributes IDB doesn't read", () => {
       ]);
     });
 
-    it("accepts @map and ignores legacy @db.* and @@schema attributes", () => {
+    it("accepts @map", () => {
+      expect(codes(`model Item {\n  id String @id\n  name String @map("item_name")\n}`, projection)).toEqual([]);
+    });
+
+    it("refuses @db.* and @@schema, as Prisma 8 does", () => {
       expect(
-        codes(
-          `model Item {\n  id String @id @db.Uuid\n  name String @map("item_name") @db.VarChar(20)\n  @@schema("public")\n}`,
-          projection
-        )
-      ).toEqual([]);
+        codes(`model Item {\n  id String @id\n  name String @db.VarChar(20)\n  @@schema("public")\n}`, projection)
+      ).toEqual([
+        ["PSL_UNSUPPORTED_MODEL_ATTRIBUTE", 'Model "Item" uses unsupported attribute "@@schema".'],
+        ["PSL_UNSUPPORTED_FIELD_ATTRIBUTE", 'Field "Item.name" uses unsupported attribute "@db.VarChar".'],
+      ]);
     });
 
     it("reports a refused field attribute even when binding the model fails", () => {
