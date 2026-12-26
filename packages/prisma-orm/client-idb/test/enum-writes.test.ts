@@ -71,7 +71,7 @@ type MemberAccessor = {
   create(d: Row): Promise<Row>;
   createAll(d: Row[]): { toArray(): Promise<Row[]> };
   upsert(args: { where: Row; create: Row; update: Row }): Promise<Row>;
-  where(w: Row): { update(p: Row): Promise<Row | null>; updateAll(p: Row): { toArray(): Promise<Row[]> } };
+  where(w: Row): { updateFirst(p: Row): Promise<Row | null>; updateAll(p: Row): { toArray(): Promise<Row[]> } };
   findUnique(key: string): Promise<Row | null>;
 };
 
@@ -112,7 +112,7 @@ describe("enum writes — valid values", () => {
 
   it("round-trips scalar, optional and list enum fields", async () => {
     await members.create({ id: "m1", role: "ADMIN", invitedAs: null, previousRoles: ["USER", "ADMIN"] });
-    await members.where({ id: "m1" }).update({ invitedAs: "USER", previousRoles: ["ADMIN"] });
+    await members.where({ id: "m1" }).updateFirst({ invitedAs: "USER", previousRoles: ["ADMIN"] });
     expect(await members.findUnique("m1")).toMatchObject({
       role: "ADMIN",
       invitedAs: "USER",
@@ -136,19 +136,19 @@ describe("enum writes — nullable list elements", () => {
     return (orm as unknown as Record<string, MemberAccessor>)[STORE]!;
   }
 
-  it("create() and update() accept null elements", async () => {
+  it("create() and updateFirst() accept null elements", async () => {
     const nullableMembers = await nullableElementMembers();
     await nullableMembers.create({ id: "m1", invitedAs: null, previousRoles: ["USER", null] });
-    await nullableMembers.where({ id: "m1" }).update({ previousRoles: [null, "ADMIN"] });
+    await nullableMembers.where({ id: "m1" }).updateFirst({ previousRoles: [null, "ADMIN"] });
     expect(await nullableMembers.findUnique("m1")).toMatchObject({ previousRoles: [null, "ADMIN"] });
   });
 
-  it("create() and update() reject null elements by default", async () => {
+  it("create() and updateFirst() reject null elements by default", async () => {
     await expect(members.create({ id: "m1", previousRoles: ["USER", null] })).rejects.toThrow(
       /Invalid value null \(object\) for enum field "Member\.previousRoles"/
     );
     await members.create({ id: "m1", invitedAs: null, previousRoles: [] });
-    await expect(members.where({ id: "m1" }).update({ previousRoles: [null] })).rejects.toThrow(
+    await expect(members.where({ id: "m1" }).updateFirst({ previousRoles: [null] })).rejects.toThrow(
       /Invalid value null \(object\) for enum field "Member\.previousRoles"/
     );
   });
@@ -186,9 +186,9 @@ describe("enum writes — invalid values are rejected before storage", () => {
     expect(await storedRows()).toEqual([]);
   });
 
-  it("update() and updateAll()", async () => {
+  it("updateFirst() and updateAll()", async () => {
     await members.create({ id: "m1", invitedAs: null, previousRoles: [] });
-    await expect(members.where({ id: "m1" }).update({ role: "OWNER" })).rejects.toThrow(INVALID);
+    await expect(members.where({ id: "m1" }).updateFirst({ role: "OWNER" })).rejects.toThrow(INVALID);
     await expect(members.where({ id: "m1" }).updateAll({ role: "OWNER" }).toArray()).rejects.toThrow(INVALID);
     expect((await storedRows())[0]).toMatchObject({ role: "USER" });
   });
@@ -222,7 +222,7 @@ describe("enum writes — invalid values are rejected before storage", () => {
 
   it("accepts null only on an optional enum field", async () => {
     await members.create({ id: "m1", invitedAs: null, previousRoles: [] });
-    await expect(members.where({ id: "m1" }).update({ role: null })).rejects.toThrow(
+    await expect(members.where({ id: "m1" }).updateFirst({ role: null })).rejects.toThrow(
       /Enum field "Member\.role" is required and cannot be null/
     );
   });

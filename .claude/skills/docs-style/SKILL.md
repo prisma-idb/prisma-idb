@@ -47,14 +47,14 @@ When a review adds a caveat to existing text, put it in the list or table. If th
 
 For example, avoid this:
 
-> It changes the first row of the chain, and `take(0)` matches no row, so it returns `null`, but the data is still validated, so invalid data throws, while foreign-key checks don't run because they need a row, and an update with a relation callback throws if the chain has `orderBy()`.
+> It changes the first row of the chain, and `limit(0)` matches no row, so it returns `null`, but the data is still validated, so invalid data throws, while foreign-key checks don't run because they need a row, and an update with a relation callback throws if the chain has `orderBy()`.
 
 Write this instead:
 
-> `update()` changes the first row the chain matches. It returns the updated row, or `null` when no row matches.
+> `updateFirst()` changes the first row the chain matches. It returns the updated row, or `null` when no row matches.
 >
-> - **`take(0)`** matches no row, so `update()` returns `null`. It still validates the data.
-> - **Relation callbacks** throw `IdbRelationUpdateError` if the chain has `orderBy()`, `skip()` or `take()`.
+> - **`limit(0)`** matches no row, so `updateFirst()` returns `null`. It still validates the data.
+> - **Relation callbacks** throw `IdbRelationUpdateError` if the chain has `orderBy()`, `offset()` or `limit()`.
 
 ## Write a changeset
 

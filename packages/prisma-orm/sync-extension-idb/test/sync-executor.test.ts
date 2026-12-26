@@ -164,7 +164,7 @@ describe("SyncInterceptorExecutor", () => {
     expect(await scanAll(client, "_idb_sync_outbox")).toHaveLength(1);
     expect(calls).toHaveLength(1);
 
-    await users.where({ id: "u1" }).update({ name: "Alicia" });
+    await users.where({ id: "u1" }).updateFirst({ name: "Alicia" });
     expect(calls).toHaveLength(2);
 
     unsubscribe();
@@ -205,7 +205,7 @@ describe("SyncInterceptorExecutor", () => {
     expect(await users.count()).toBe(2); // whole-store: native `count` plan
     expect(await users.where({ id: "u1" }).count()).toBe(1); // PK point range: native
     expect(await users.where({ name: "Bob" }).count()).toBe(1); // unindexed: materialized
-    expect(await users.where({ id: "u1" }).skip(1).count()).toBe(0);
+    expect(await users.where({ id: "u1" }).offset(1).count()).toBe(0);
 
     expect(calls).toHaveLength(0);
     expect(await scanAll(client, "_idb_sync_outbox")).toEqual(outboxBefore);
@@ -226,8 +226,8 @@ describe("SyncInterceptorExecutor", () => {
     expect(deleteEvent!.versionMetaId).toBe('User::"u1"');
   });
 
-  it("writes an update outbox event keyed by primary key, not a raw filter tree, for a where({id}).update() with no scalar FK fields", async () => {
-    // update() always routes through executeScalarUpdateWithFkValidation's
+  it("writes an update outbox event keyed by primary key, not a raw filter tree, for a where({id}).updateFirst() with no scalar FK fields", async () => {
+    // updateFirst() always routes through executeScalarUpdateWithFkValidation's
     // transaction scope now, whether or not the patch has a scalar FK field
     // — this used to be the plan-level `execute()` path specifically for the
     // no-FK case, which lost the key entirely for anything but a bare
@@ -237,7 +237,7 @@ describe("SyncInterceptorExecutor", () => {
     const users = asAccessors(client.orm)["users"]!;
 
     await users.create({ id: "u1", name: "Alice" });
-    await users.where({ id: "u1" }).update({ name: "Alicia" });
+    await users.where({ id: "u1" }).updateFirst({ name: "Alicia" });
 
     const outbox = await scanAll(client, "_idb_sync_outbox");
     const updateEvent = (
@@ -271,7 +271,7 @@ describe("SyncInterceptorExecutor", () => {
     const users = asAccessors(client.orm)["users"]!;
 
     await users.create({ id: "u1", name: "Alice" });
-    await users.where({ name: "Alice" }).update({ name: "Alicia" });
+    await users.where({ name: "Alice" }).updateFirst({ name: "Alicia" });
 
     const outbox = await scanAll(client, "_idb_sync_outbox");
     const updateEvent = (
@@ -523,7 +523,7 @@ describe("SyncInterceptorExecutor.transaction() — relational mutations", () =>
     // Patching a scalar FK field routes through executeScalarUpdateWithFkValidation
     // (FK-existence validation), which issues a scan-write (put-merged, take: 1)
     // against the transaction scope rather than a plain "update" plan.
-    await posts.where({ id: "p1" }).update({ authorId: "u2" });
+    await posts.where({ id: "p1" }).updateFirst({ authorId: "u2" });
 
     const outbox = await scanAll(client, "_idb_sync_outbox");
     const postUpdate = (outbox as { entityType: string; operation: string; versionMetaId: string | null }[]).find(
@@ -605,7 +605,7 @@ describe("SyncInterceptorExecutor — rejected primary-key changes", () => {
         const versions = await scanAll(client, "_idb_sync_version_meta");
         const result =
           operation === "update"
-            ? users.where({ id: "u1" }).update({ id: "u2" })
+            ? users.where({ id: "u1" }).updateFirst({ id: "u2" })
             : users.where(all()).updateAll({ id: "u2" }).toArray();
         await expect(result).rejects.toMatchObject({ code: "PRIMARY_KEY_CHANGE_UNSUPPORTED" });
         expect(await scanAll(client, "users")).toEqual([{ id: "u1", name: "Alice" }]);

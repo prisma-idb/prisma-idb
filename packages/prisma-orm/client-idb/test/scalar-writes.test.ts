@@ -145,7 +145,7 @@ describe("local scalar writes", () => {
     );
     expect(await samples.all()).toEqual([]);
     await samples.create(validRow());
-    await expect(samples.where({ id: "s1" }).update({ json })).rejects.toThrow(IdbRecordValidationError);
+    await expect(samples.where({ id: "s1" }).updateFirst({ json })).rejects.toThrow(IdbRecordValidationError);
     await expect(samples.upsert({ where: { id: "s1" }, create: validRow(), update: { json } })).rejects.toThrow(
       IdbRecordValidationError
     );
@@ -163,7 +163,7 @@ describe("local scalar writes", () => {
     expect((await create)["json"]).toEqual({ nested: [1] });
 
     json.nested[0] = 2;
-    const update = samples.where({ id: "s1" }).update({ json });
+    const update = samples.where({ id: "s1" }).updateFirst({ json });
     mutate();
     expect((await update)?.["json"]).toEqual({ nested: [2] });
 
@@ -276,14 +276,14 @@ describe("local scalar writes", () => {
     expect(input).toEqual(before);
   });
 
-  it.each(["createAll", "createCount"] as const)("rejects the whole %s batch", async (method) => {
+  it.each(["createAll", "createAndCount"] as const)("rejects the whole %s batch", async (method) => {
     const rows = [validRow("s1"), { ...validRow("s2"), score: NaN }];
     const write = async () => await samples[method](rows);
     await expect(write()).rejects.toThrow(IdbRecordValidationError);
     expect(await samples.all()).toEqual([]);
   });
 
-  it.each(["update", "updateAll", "updateCount"] as const)(
+  it.each(["updateFirst", "updateAll", "updateAndCount"] as const)(
     "rejects invalid %s patches and preserves every row",
     async (method) => {
       await samples.createAll([validRow("s1"), validRow("s2")]);
@@ -300,10 +300,10 @@ describe("local scalar writes", () => {
 
   it("accepts partial and empty updates and complete value-object replacements", async () => {
     await samples.create(validRow());
-    await samples.where({ id: "s1" }).update({ count: 2 });
+    await samples.where({ id: "s1" }).updateFirst({ count: 2 });
     await samples.where(all()).updateAll({});
-    expect(await samples.where(all()).updateCount({ score: 3 })).toBe(1);
-    await samples.where(all()).update({ details: { label: "replacement", quantity: 2 } });
+    expect(await samples.where(all()).updateAndCount({ score: 3 })).toBe(1);
+    await samples.where(all()).updateFirst({ details: { label: "replacement", quantity: 2 } });
     expect(await samples.findUnique("s1")).toEqual({
       ...validRow(),
       count: 2,
@@ -337,7 +337,7 @@ describe("local scalar writes", () => {
     const row = await generated.create(input);
     expect(row).toMatchObject({ id: expect.any(String), name: "new", updatedAt: expect.any(Date) });
     expect(input).toEqual({});
-    await generated.where(all()).update({ name: "changed" });
+    await generated.where(all()).updateFirst({ name: "changed" });
     expect(await generated.findUnique(row["id"])).toMatchObject({ name: "changed", updatedAt: expect.any(Date) });
     await expect(generated.create({ id: 3 })).rejects.toThrow(IdbRecordValidationError);
   });

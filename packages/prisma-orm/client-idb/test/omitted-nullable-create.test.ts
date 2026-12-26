@@ -133,7 +133,7 @@ describe("create with omitted nullable fields", () => {
 describe("update with nullable fields", () => {
   it("changes only the supplied fields and does not null the rest", async () => {
     await notes.create({ id: "n1", title: "Hello", body: "text", level: "LOW" });
-    await notes.where({ id: "n1" }).update({ title: "Changed" });
+    await notes.where({ id: "n1" }).updateFirst({ title: "Changed" });
     expect(await notes.findUnique("n1")).toEqual({
       id: "n1",
       title: "Changed",
@@ -145,6 +145,6 @@ describe("update with nullable fields", () => {
 
   it("still rejects null for a required field", async () => {
     await notes.create({ id: "n1", title: "Hello" });
-    await expect(notes.where({ id: "n1" }).update({ title: null })).rejects.toThrow(IdbRecordValidationError);
+    await expect(notes.where({ id: "n1" }).updateFirst({ title: null })).rejects.toThrow(IdbRecordValidationError);
   });
 });

@@ -197,10 +197,10 @@ describe("equality on indexed fields and keys", () => {
     expect(rows).toEqual([{ id: "u1", name: "Alice", email: "alice@example.com", active: true }]);
   });
 
-  it("returns correct rows with take/skip on indexed field", async () => {
+  it("returns correct rows with limit/offset on indexed field", async () => {
     const client = asRecord(idbOrm({ contract: userContract, executor }));
-    // Only one Alice, so take(1) should return her
-    const rows = await client["users"]!.where({ email: "alice@example.com" }).take(1).all().toArray();
+    // Only one Alice, so limit(1) should return her
+    const rows = await client["users"]!.where({ email: "alice@example.com" }).limit(1).all().toArray();
     expect(rows).toEqual([{ id: "u1", name: "Alice", email: "alice@example.com", active: true }]);
   });
 });
@@ -400,8 +400,8 @@ describe("OR on indexed fields", () => {
       )
     )
       .orderBy({ name: "asc" })
-      .skip(1)
-      .take(1)
+      .offset(1)
+      .limit(1)
       .select("name")
       .all()
       .toArray();
@@ -418,15 +418,15 @@ describe("OR on indexed fields", () => {
     expect((rows as { id: string }[]).map((r) => r.id).sort()).toEqual(["u1", "u2"]);
   });
 
-  it("applies orderBy before take/skip", async () => {
+  it("applies orderBy before limit/offset", async () => {
     const client = asRecord(idbOrm({ contract: userContract, executor }));
     // The first branch matches Carol, so a union in branch order must be
-    // re-sorted before take(1), or this would return Carol.
+    // re-sorted before limit(1), or this would return Carol.
     const rows = await client["users"]!.where(() =>
       or(fieldFilter("email", "eq", "carol@example.com"), fieldFilter("email", "eq", "alice@example.com"))
     )
       .orderBy({ name: "asc" })
-      .take(1)
+      .limit(1)
       .all()
       .toArray();
     expect((rows as { name: string }[]).map((r) => r.name)).toEqual(["Alice"]);
@@ -443,15 +443,15 @@ describe("OR on indexed fields", () => {
     expect((rows as { id: string }[]).map((r) => r.id).sort()).toEqual(["u1"]);
   });
 
-  it("applies skip and take to count() with an OR", async () => {
+  it("applies offset and limit to count() with an OR", async () => {
     const client = asRecord(idbOrm({ contract: userContract, executor }));
     // Three users total (Alice, Bob, Carol). OR matches Alice + Bob → 2 rows.
-    // skip(1) → 1 | take(1) → cap at 1 → count should be 1.
+    // offset(1) → 1 | limit(1) → cap at 1 → count should be 1.
     const rows = await client["users"]!.where(() =>
       or(fieldFilter("email", "eq", "alice@example.com"), fieldFilter("email", "eq", "bob@example.com"))
     )
-      .skip(1)
-      .take(1)
+      .offset(1)
+      .limit(1)
       .count();
     expect(rows).toBe(1);
   });

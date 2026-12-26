@@ -47,7 +47,9 @@ describe("primary-key updates", () => {
       it(`${operation} settles and preserves the store with a ${name}`, async () => {
         const accessor = client.orm["items"]!.where(() => filter);
         const result =
-          operation === "update" ? accessor.update(changedKeyPatch) : accessor.updateAll(changedKeyPatch).toArray();
+          operation === "update"
+            ? accessor.updateFirst(changedKeyPatch)
+            : accessor.updateAll(changedKeyPatch).toArray();
         await expect(result).rejects.toMatchObject({ code: "PRIMARY_KEY_CHANGE_UNSUPPORTED" });
         await expect(result).rejects.toThrow(
           /Delete the row and create it again only after handling dependent records/
@@ -63,11 +65,11 @@ describe("primary-key updates", () => {
     ]);
   });
   it("does not reject a primary-key patch when no rows match", async () => {
-    expect(await client.orm["items"]!.where({ id: "missing" }).update(changedKeyPatch)).toBeNull();
+    expect(await client.orm["items"]!.where({ id: "missing" }).updateFirst(changedKeyPatch)).toBeNull();
     expect(await client.orm["items"]!.where({ id: "missing" }).updateAll(changedKeyPatch).toArray()).toEqual([]);
   });
-  it("updateCount rejects a key change without writing", async () => {
-    await expect(client.orm["items"]!.where(all()).updateCount(changedKeyPatch)).rejects.toMatchObject({
+  it("updateAndCount rejects a key change without writing", async () => {
+    await expect(client.orm["items"]!.where(all()).updateAndCount(changedKeyPatch)).rejects.toMatchObject({
       code: "PRIMARY_KEY_CHANGE_UNSUPPORTED",
     });
     expect(await client.orm["items"]!.all().toArray()).toEqual([original]);

@@ -99,17 +99,17 @@ Membership lists preserve SQL null semantics:
 
 `Decimal` fields use exact numeric equality, membership, ranges and sorting. For example, `eq("1e1")` matches `"10.00"`, and `gt("9")` matches `"10"`. Numeric comparisons preserve all significant digits, including values outside JavaScript's number range. String operators such as `startsWith` still inspect the stored text. See [Decimal storage and valid inputs](/docs/prisma-8/schema#stored-text-and-valid-inputs).
 
-The query planner uses primary keys and indexes for supported equality, range, membership, and compound filters. It reapplies the full filter to candidate rows. When no index can cover every possible match, it scans the store. Decimal predicates use residual numeric filters rather than native string key ranges. Decimal sorting completes before `skip` and `take`.
+The query planner uses primary keys and indexes for supported equality, range, membership, and compound filters. It reapplies the full filter to candidate rows. When no index can cover every possible match, it scans the store. Decimal predicates use residual numeric filters rather than native string key ranges. Decimal sorting completes before `offset` and `limit`.
 
 ## Sorting and pagination
 
 ```ts
-const page = await db.orm.todo.orderBy({ title: "asc" }).skip(20).take(10).all();
+const page = await db.orm.todo.orderBy({ title: "asc" }).offset(20).limit(10).all();
 ```
 
 - `orderBy` rejects unknown model fields and directions other than `"asc"` and `"desc"`. Later fields break ties. Calling `orderBy` again replaces the sort. An empty object clears the sort.
 - `null` sorts after every other value, or before them when descending.
-- `skip` and `take` accept an integer from 0 to `Number.MAX_SAFE_INTEGER`. Anything else, such as `-1` or `1.5`, throws a `RangeError`.
+- `offset` and `limit` accept an integer from 0 to `Number.MAX_SAFE_INTEGER`. Anything else, such as `-1` or `1.5`, throws a `RangeError`.
 - Without `orderBy`, row order is unspecified and can change when the planner chooses another access path. Add a unique field to `orderBy` when order matters.
 
 ## Select
@@ -130,10 +130,10 @@ const todos = await db.orm.todo.include("user").all(); // todo.user: User | null
 const users = await db.orm.user.include("todos").all(); // user.todos: Todo[]
 ```
 
-Pass a function to filter, sort or limit a to-many relation. These apply per parent, so `take(5)` gives each user up to five todos:
+Pass a function to filter, sort or limit a to-many relation. These apply per parent, so `limit(5)` gives each user up to five todos:
 
 ```ts
-const users = await db.orm.user.include("todos", (todos) => todos.where({ done: false }).take(5)).all();
+const users = await db.orm.user.include("todos", (todos) => todos.where({ done: false }).limit(5)).all();
 ```
 
 Return `count()` from the function to get the number of related rows instead:
@@ -150,7 +150,7 @@ Each included relation is loaded with one batched read, however many parent rows
 const open = await db.orm.todo.where({ done: false }).count();
 ```
 
-`count()` applies `skip` and `take`, unlike SQL's `COUNT`. To get the total for a paginated list, count before adding them.
+`count()` applies `offset` and `limit`, unlike SQL's `COUNT`. To get the total for a paginated list, count before adding them.
 
 ## Aggregates
 

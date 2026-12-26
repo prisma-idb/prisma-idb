@@ -10,7 +10,7 @@ seoDescription: "What runs in one IndexedDB transaction in Prisma 8 IDB, how to 
 
 Every write method runs in a single IndexedDB transaction that covers all the stores it touches. That includes:
 
-- the rows it writes, for `create`, `createAll`, `update`, `updateAll`, `upsert`, `delete` and `deleteAll`;
+- the rows it writes, for `create`, `createAll`, `updateFirst`, `updateAll`, `upsert`, `delete` and `deleteAll`;
 - related rows written by relation functions such as `todos: (t) => t.create([...])`;
 - the foreign-key checks and `onDelete`/`onUpdate` actions it triggers.
 

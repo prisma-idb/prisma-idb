@@ -21,14 +21,14 @@ type Row = Record<string, unknown>;
 type LooseAccessor = {
   create(data: Row): Promise<Row>;
   where(filter: Row | IdbAllRowsFilter): {
-    update(patch: Row): Promise<Row | null>;
+    updateFirst(patch: Row): Promise<Row | null>;
     updateAll(patch: Row): PromiseLike<Row[]>;
-    updateCount(patch: Row): Promise<number>;
+    updateAndCount(patch: Row): Promise<number>;
     all(): { toArray(): Promise<Row[]> };
   };
   all(): { toArray(): Promise<Row[]> };
   createAll(data: Row[]): PromiseLike<Row[]>;
-  createCount(data: Row[]): Promise<number>;
+  createAndCount(data: Row[]): Promise<number>;
   upsert(args: { where: Row; create: Row; update: Row }): Promise<Row>;
   include(relation: string, refine: (related: { count(): unknown }) => unknown): unknown;
 };
@@ -85,7 +85,7 @@ describe("db.transaction() — validation failures the callback catches", () => 
   if (!result.ok) throw new Error(JSON.stringify(result.failure.diagnostics));
   const enumContract = result.value as IdbContract;
 
-  it.each(["create", "createAll", "createCount", "update", "updateAll", "updateCount", "upsert"] as const)(
+  it.each(["create", "createAll", "createAndCount", "update", "updateAll", "updateAndCount", "upsert"] as const)(
     "aborts when the callback catches scalar validation in %s",
     async (method) => {
       const db = await openClient(enumContract, ["member"]);
@@ -106,17 +106,17 @@ describe("db.transaction() — validation failures the callback catches", () => 
                   { id: 3, role: "USER" },
                 ]);
                 break;
-              case "createCount":
-                await members.createCount([{ id: 3, role: "USER" }]);
+              case "createAndCount":
+                await members.createAndCount([{ id: 3, role: "USER" }]);
                 break;
               case "update":
-                await members.where(all()).update({ role: undefined });
+                await members.where(all()).updateFirst({ role: undefined });
                 break;
               case "updateAll":
                 await members.where(all()).updateAll({ role: undefined });
                 break;
-              case "updateCount":
-                await members.where(all()).updateCount({ role: undefined });
+              case "updateAndCount":
+                await members.where(all()).updateAndCount({ role: undefined });
                 break;
               case "upsert":
                 await members.upsert({ where: { id: "existing" }, create: { id: 3, role: "USER" }, update: {} });
@@ -153,7 +153,7 @@ describe("db.transaction() — validation failures the callback catches", () => 
       db.transaction(["member"], async (tx) => {
         await tx["member"]!.create({ id: "m2", role: "USER" });
         await tx["member"]!.where({ id: "m1" })
-          .update({ role: "OWNER" })
+          .updateFirst({ role: "OWNER" })
           .catch(() => undefined);
       })
     ).rejects.toThrow();
@@ -276,7 +276,7 @@ describe("db.transaction() — multi-hop onUpdate cascade", () => {
     await db.orm["comments"]!.create({ id: "c1", postAuthorSlug: "alice" });
 
     await db.transaction(["users"], async (tx) => {
-      await tx["users"]!.where({ id: "u1" }).update({ slug: "alicia" });
+      await tx["users"]!.where({ id: "u1" }).updateFirst({ slug: "alicia" });
     });
 
     expect((await db.orm["posts"]!.all().toArray())[0]!["authorSlug"]).toBe("alicia");

@@ -8,7 +8,7 @@
  *   noAction          — behaves like restrict, as NO ACTION does in SQL
  *   setDefault        — validates and applies the declared default
  *   deleteAll cascade — cascade propagates for every deleted parent
- *   deleteCount       — inherits enforcement from deleteAll
+ *   deleteAndCount       — inherits enforcement from deleteAll
  */
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -31,7 +31,7 @@ type LooseAccessor = {
     update: Record<string, unknown>;
   }): Promise<unknown>;
   where(w: Record<string, unknown> | IdbAllRowsFilter): {
-    update(p: Record<string, unknown>): Promise<unknown>;
+    updateFirst(p: Record<string, unknown>): Promise<unknown>;
     updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
   };
 };
@@ -622,10 +622,10 @@ describe("scalar FK validation — compound (multi-field)", () => {
   it("update: checks a partly-set key against the row's other key field", async () => {
     await orm["posts"]!.create({ id: "p1", postOrgId: "org-A", authorId: "u1", title: "Post" });
     // p1 stays in org-A, and u2 isn't in org-A.
-    await expect(orm["posts"]!.where({ id: "p1" }).update({ authorId: "u2" })).rejects.toThrow(/FK violation/);
+    await expect(orm["posts"]!.where({ id: "p1" }).updateFirst({ authorId: "u2" })).rejects.toThrow(/FK violation/);
     expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
     // Moving both fields together is fine.
-    await orm["posts"]!.where({ id: "p1" }).update({ authorId: "u2", postOrgId: "org-B" });
+    await orm["posts"]!.where({ id: "p1" }).updateFirst({ authorId: "u2", postOrgId: "org-B" });
     expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u2");
   });
 
@@ -812,9 +812,9 @@ describe("deleteAll — cascade", () => {
   });
 });
 
-// ── deleteCount with cascade ──────────────────────────────────────────────────
+// ── deleteAndCount with cascade ──────────────────────────────────────────────────
 
-describe("deleteCount — cascade", () => {
+describe("deleteAndCount — cascade", () => {
   let db: IDBDatabase;
   let executor: TestExecutorWithTransaction;
 
@@ -830,7 +830,7 @@ describe("deleteCount — cascade", () => {
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["users"]!.create({ id: "u2", name: "Bob" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
-    const count = await orm["users"]!.where(all()).deleteCount();
+    const count = await orm["users"]!.where(all()).deleteAndCount();
     expect(count).toBe(2);
     expect(await getAllRows(db, "posts")).toHaveLength(0);
   });
@@ -1103,7 +1103,7 @@ describe("delete — cascade on a self-referential model", () => {
     // x and y point at each other through the same self-relation.
     await orm["employees"]!.create({ id: "x", managerId: null, name: "X" } as never);
     await orm["employees"]!.create({ id: "y", managerId: "x", name: "Y" } as never);
-    await orm["employees"]!.where({ id: "x" } as never).update({ managerId: "y" } as never);
+    await orm["employees"]!.where({ id: "x" } as never).updateFirst({ managerId: "y" } as never);
 
     await orm["employees"]!.delete("x" as never);
 
@@ -1199,7 +1199,7 @@ describe("onUpdate — cascade", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBe("alice2");
@@ -1210,7 +1210,7 @@ describe("onUpdate — cascade", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBe("alice");
@@ -1221,7 +1221,7 @@ describe("onUpdate — cascade", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ name: "Alicia" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ name: "Alicia" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBe("alice");
@@ -1280,7 +1280,7 @@ describe("onUpdate — setNull", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBeNull();
@@ -1340,7 +1340,7 @@ describe("onUpdate — setDefault", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBe("system");
@@ -1351,7 +1351,7 @@ describe("onUpdate — setDefault", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
+    await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
       /does not reference a real row/i
     );
 
@@ -1372,7 +1372,7 @@ describe("onUpdate — setDefault", () => {
     await orm["users"]!.create({ id: "u2", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
+    await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
       /does not reference a real row/i
     );
   });
@@ -1428,7 +1428,7 @@ describe("onUpdate — restrict", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
+    await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
       /Cannot update User.*orphan child records.*posts.*foreign-key relation in Post/i
     );
 
@@ -1442,7 +1442,7 @@ describe("onUpdate — restrict", () => {
     const orm = idbOrm({ contract: onUpdateRestrictContract, executor });
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never);
 
     const users = await getAllRows(db, "users");
     expect(users[0]?.["slug"]).toBe("alice2");
@@ -1499,7 +1499,7 @@ describe("onUpdate — noAction", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
+    await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
       /would orphan child records/
     );
 
@@ -1528,16 +1528,16 @@ describe("onUpdate — noAction", () => {
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
 
-    await expect(orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never)).rejects.toThrow(
+    await expect(orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never)).rejects.toThrow(
       /would orphan child records/
     );
     // Changing a field no child refers to is still allowed.
-    await orm["users"]!.where({ id: "u1" } as never).update({ name: "Alicia" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ name: "Alicia" } as never);
     expect((await getAllRows(db, "users"))[0]?.["name"]).toBe("Alicia");
   });
 });
 
-describe("onUpdate — updateAll / updateCount bulk", () => {
+describe("onUpdate — updateAll / updateAndCount bulk", () => {
   let db: IDBDatabase;
   let executor: TestExecutorWithTransaction;
 
@@ -1610,12 +1610,12 @@ describe("onUpdate — updateAll / updateCount bulk", () => {
     }
   });
 
-  it("updateCount returns the count of updated rows and still cascades", async () => {
+  it("updateAndCount returns the count of updated rows and still cascades", async () => {
     const orm = idbOrm({ contract: onUpdateCascadeContract, executor });
     await orm["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post 1" } as never);
 
-    const count = await orm["users"]!.where(all()).updateCount({ slug: "changed" } as never);
+    const count = await orm["users"]!.where(all()).updateAndCount({ slug: "changed" } as never);
 
     expect(count).toBe(1);
     const posts = await getAllRows(db, "posts");
@@ -1662,7 +1662,7 @@ describe("onUpdate — upsert update arm", () => {
   });
 });
 
-describe("onUpdate — parity between update() and upsert()'s update arm", () => {
+describe("onUpdate — parity between updateFirst() and upsert()'s update arm", () => {
   it("produce the same cascade result for identical input", async () => {
     const nameA = nextDbName();
     const dbA = await openTestDbWithStores(nameA, { users: slugUsers, posts: "id" });
@@ -1670,7 +1670,7 @@ describe("onUpdate — parity between update() and upsert()'s update arm", () =>
     const ormA = idbOrm({ contract: onUpdateCascadeContract, executor: executorA });
     await ormA["users"]!.create({ id: "u1", slug: "alice", name: "Alice" } as never);
     await ormA["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
-    await ormA["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+    await ormA["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never);
 
     const nameB = nextDbName();
     const dbB = await openTestDbWithStores(nameB, { users: slugUsers, posts: "id" });
@@ -1743,7 +1743,7 @@ describe("onUpdate — compound (multi-field) relation cascade", () => {
     await orm["users"]!.create({ id: "u1", orgId: "org-A", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", postOrgId: "org-A", authorId: "u1", title: "Post" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ orgId: "org-B" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ orgId: "org-B" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["postOrgId"]).toBe("org-B");
@@ -1827,7 +1827,7 @@ describe("onUpdate — multi-hop cascade (User -> Post -> Comment)", () => {
     await orm["posts"]!.create({ id: "p1", authorSlug: "alice", title: "Post" } as never);
     await orm["comments"]!.create({ id: "c1", postAuthorSlug: "alice", text: "hi" } as never);
 
-    await orm["users"]!.where({ id: "u1" } as never).update({ slug: "alice2" } as never);
+    await orm["users"]!.where({ id: "u1" } as never).updateFirst({ slug: "alice2" } as never);
 
     const posts = await getAllRows(db, "posts");
     expect(posts[0]?.["authorSlug"]).toBe("alice2");
@@ -1855,7 +1855,7 @@ describe("onUpdate — cascade on a self-referential model", () => {
     await orm["employees"]!.create({ id: "a", managerId: "root", name: "A" } as never);
 
     await expect(
-      orm["employees"]!.where({ id: "root" } as never).update({ id: "root2" } as never)
+      orm["employees"]!.where({ id: "root" } as never).updateFirst({ id: "root2" } as never)
     ).rejects.toMatchObject({ code: "PRIMARY_KEY_CHANGE_UNSUPPORTED" });
     expect(await getAllRows(db, "employees")).toEqual([
       { id: "a", managerId: "root", name: "A" },
@@ -1893,7 +1893,7 @@ describe("onUpdate — cascade on a self-referential model", () => {
     const orm = idbOrm({ contract, executor });
     await orm["employees"]!.create({ id: "root", slug: "old", managerSlug: null } as never);
     await orm["employees"]!.create({ id: "a", slug: "child", managerSlug: "old" } as never);
-    await orm["employees"]!.where({ id: "root" } as never).update({ slug: "new" } as never);
+    await orm["employees"]!.where({ id: "root" } as never).updateFirst({ slug: "new" } as never);
     expect(await getAllRows(db, "employees")).toEqual([
       { id: "a", slug: "child", managerSlug: "new" },
       { id: "root", slug: "new", managerSlug: null },
@@ -1989,7 +1989,7 @@ const defaultedFkContract = (() => {
 
 type NestedAccessor = LooseAccessor & {
   where(w: Record<string, unknown>): {
-    update(p: Record<string, unknown>): Promise<unknown>;
+    updateFirst(p: Record<string, unknown>): Promise<unknown>;
     updateAll(p: Record<string, unknown>): { toArray(): Promise<unknown[]> };
   };
 };
@@ -2047,14 +2047,14 @@ describe("scalar FK validation — values from defaults and nested writes", () =
 
   it("update and updateAll: check a foreign key filled in by an onUpdate default", async () => {
     await orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: null, title: null });
-    await expect(orm["posts"]!.where({ id: "p1" }).update({ title: "t" })).rejects.toThrow(
+    await expect(orm["posts"]!.where({ id: "p1" }).updateFirst({ title: "t" })).rejects.toThrow(
       /FK violation on relation 'editor'/
     );
     await expect(orm["posts"]!.where(all()).updateAll({ title: "t" }).toArray()).rejects.toThrow(
       /FK violation on relation 'editor'/
     );
     await orm["users"]!.create({ id: "system" });
-    await orm["posts"]!.where({ id: "p1" }).update({ title: "t" });
+    await orm["posts"]!.where({ id: "p1" }).updateFirst({ title: "t" });
     expect((await getAllRows(db, "posts"))[0]?.["editorId"]).toBe("system");
   });
 
@@ -2076,7 +2076,7 @@ describe("scalar FK validation — values from defaults and nested writes", () =
     await orm["users"]!.create({ id: "system" });
     await orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: null, title: null });
     await expect(
-      orm["posts"]!.where({ id: "p1" }).update({
+      orm["posts"]!.where({ id: "p1" }).updateFirst({
         authorId: "ghost",
         comments: (c: Mutator) => c.create([{ id: "c1" }]),
       })
@@ -2091,7 +2091,7 @@ describe("scalar FK validation — values from defaults and nested writes", () =
     await orm["comments"]!.create({ id: "c1", postId: "p1" });
     // Comment.post has no onUpdate, so it defaults to restrict.
     await expect(
-      orm["posts"]!.where({ id: "p1" }).update({
+      orm["posts"]!.where({ id: "p1" }).updateFirst({
         id: "p2",
         comments: (c: Mutator) => c.create([{ id: "c2" }]),
       })
@@ -2110,7 +2110,7 @@ async function setup(contract: ReturnType<typeof defineContract>, stores: Parame
     {
       create(d: unknown): Promise<unknown>;
       delete(k: unknown): Promise<unknown>;
-      where(f: unknown): { update(p: unknown): Promise<unknown> };
+      where(f: unknown): { updateFirst(p: unknown): Promise<unknown> };
     }
   >;
   return { db, orm };
@@ -2451,7 +2451,7 @@ describe("restrict — null in the parent's referenced fields", () => {
 
   it("update: changes a field of a partly null tuple and leaves the children alone", async () => {
     const { db, orm, members } = await seed();
-    await orm["orgs"]!.where({ id: "partial" }).update({ handle: "h2" });
+    await orm["orgs"]!.where({ id: "partial" }).updateFirst({ handle: "h2" });
     expect((await getAllRows(db, "orgs")).find((o) => o["id"] === "partial")?.["handle"]).toBe("h2");
     expect(await getAllRows(db, "members")).toEqual(members);
     db.close();
@@ -2459,7 +2459,7 @@ describe("restrict — null in the parent's referenced fields", () => {
 
   it("update: changes a field of a whole-null tuple and leaves the children alone", async () => {
     const { db, orm, members } = await seed();
-    await orm["orgs"]!.where({ id: "empty" }).update({ orgId: "B" });
+    await orm["orgs"]!.where({ id: "empty" }).updateFirst({ orgId: "B" });
     expect((await getAllRows(db, "orgs")).find((o) => o["id"] === "empty")?.["orgId"]).toBe("B");
     expect(await getAllRows(db, "members")).toEqual(members);
     db.close();
@@ -2468,7 +2468,7 @@ describe("restrict — null in the parent's referenced fields", () => {
   it("update: still restricts a change to a tuple that a child references", async () => {
     const { db, orm } = await seed();
     await orm["members"]!.create({ id: "m-full", memberOrgId: "A", memberHandle: "h" });
-    await expect(orm["orgs"]!.where({ id: "full" }).update({ handle: "h2" })).rejects.toThrow(/Cannot update Org/);
+    await expect(orm["orgs"]!.where({ id: "full" }).updateFirst({ handle: "h2" })).rejects.toThrow(/Cannot update Org/);
     expect((await getAllRows(db, "orgs")).find((o) => o["id"] === "full")?.["handle"]).toBe("h");
     db.close();
   });

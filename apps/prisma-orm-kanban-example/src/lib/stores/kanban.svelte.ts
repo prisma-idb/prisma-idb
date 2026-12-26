@@ -220,7 +220,7 @@ export class KanbanStore {
     this.errorMessage = "";
     try {
       const db = await getDb();
-      await db.orm.board.where({ id: boardId }).update({ name });
+      await db.orm.board.where({ id: boardId }).updateFirst({ name });
       this.boards = this.boards.map((b) => (b.id === boardId ? { ...b, name } : b));
     } catch (error) {
       this.showError(error);
@@ -285,7 +285,7 @@ export class KanbanStore {
     try {
       const db = await getDb();
       const next = !currentValue;
-      await db.orm.todo.where({ id: todoId }).update({ isCompleted: next });
+      await db.orm.todo.where({ id: todoId }).updateFirst({ isCompleted: next });
       this.boards = this.boards.map((b) => ({
         ...b,
         todos: b.todos.map((t) => (t.id === todoId ? { ...t, isCompleted: next } : t)),
@@ -303,7 +303,7 @@ export class KanbanStore {
     this.errorMessage = "";
     try {
       const db = await getDb();
-      await db.orm.todo.where({ id: todoId }).update({ title, description: description || null });
+      await db.orm.todo.where({ id: todoId }).updateFirst({ title, description: description || null });
       this.boards = this.boards.map((b) => ({
         ...b,
         todos: b.todos.map((t) => (t.id === todoId ? { ...t, title, description: description || null } : t)),
@@ -323,7 +323,7 @@ export class KanbanStore {
     this.errorMessage = "";
     try {
       const db = await getDb();
-      await db.orm.todo.where({ id: todoId }).update({ boardId });
+      await db.orm.todo.where({ id: todoId }).updateFirst({ boardId });
       await this.loadBoards(userId);
     } catch (error) {
       this.showError(error);

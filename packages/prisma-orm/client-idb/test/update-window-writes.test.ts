@@ -1,8 +1,8 @@
 /**
- * `update()` after `orderBy()` or `skip()` reads the rows first and writes the
+ * `updateFirst()` after `orderBy()` or `offset()` reads the rows first and writes the
  * picked one. That branch must still run every check the plain update runs:
  * foreign keys, `onUpdate` actions, list operations and per-row defaults.
- * `take(0)` selects no row but still rejects invalid data, as Prisma does.
+ * `limit(0)` selects no row but still rejects invalid data, as Prisma does.
  */
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +42,7 @@ afterEach(async () => {
 type Rows = Record<string, unknown>[];
 const rowsOf = async (model: string) => (await client!.orm[model]!.all().toArray()) as Rows;
 
-describe("windowed update() with foreign keys", () => {
+describe("windowed updateFirst() with foreign keys", () => {
   const contract = pslContractOf(`
     model Owner {
       id    String @id
@@ -68,7 +68,7 @@ describe("windowed update() with foreign keys", () => {
 
   it("rejects a foreign key that points nowhere and writes nothing", async () => {
     const posts = await seed();
-    await expect(posts.orderBy({ rank: "desc" }).where(all()).update({ ownerId: "missing" })).rejects.toThrow(
+    await expect(posts.orderBy({ rank: "desc" }).where(all()).updateFirst({ ownerId: "missing" })).rejects.toThrow(
       /FK violation on relation 'owner'/
     );
     expect(await rowsOf("post")).toEqual([
@@ -79,11 +79,11 @@ describe("windowed update() with foreign keys", () => {
 
   it("moves only the row the order and offset pick when the parent exists", async () => {
     const posts = await seed();
-    expect(await posts.orderBy({ rank: "desc" }).where(all()).update({ ownerId: "o2" })).toMatchObject({
+    expect(await posts.orderBy({ rank: "desc" }).where(all()).updateFirst({ ownerId: "o2" })).toMatchObject({
       id: "p2",
       ownerId: "o2",
     });
-    expect(await posts.orderBy({ rank: "desc" }).skip(1).where(all()).update({ ownerId: "o2" })).toMatchObject({
+    expect(await posts.orderBy({ rank: "desc" }).offset(1).where(all()).updateFirst({ ownerId: "o2" })).toMatchObject({
       id: "p1",
     });
     expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o2", "o2"]);
@@ -94,7 +94,7 @@ describe("windowed update() with foreign keys", () => {
     const spec: { rank: "asc" | "desc" } = { rank: "desc" };
     const chain = posts.orderBy(spec);
     spec.rank = "asc";
-    expect(await chain.where(all()).update({ ownerId: "o2" })).toMatchObject({ id: "p2", ownerId: "o2" });
+    expect(await chain.where(all()).updateFirst({ ownerId: "o2" })).toMatchObject({ id: "p2", ownerId: "o2" });
     expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o1", "o2"]);
   });
 
@@ -111,7 +111,7 @@ describe("windowed update() with foreign keys", () => {
     [{ rank: "descending" } as never, /orderBy direction for field "rank"/],
   ] as const)("rejects an invalid orderBy(%j) before updating a row", async (spec, error) => {
     const posts = await seed();
-    const update = async () => posts.orderBy(spec).where(all()).update({ ownerId: "o2" });
+    const update = async () => posts.orderBy(spec).where(all()).updateFirst({ ownerId: "o2" });
 
     await expect(update()).rejects.toThrow(error);
     expect(await posts.where({ ownerId: "o2" }).all().toArray()).toEqual([]);
@@ -120,18 +120,18 @@ describe("windowed update() with foreign keys", () => {
   it("treats orderBy({}) as no order, so it checks the foreign key before looking for a row", async () => {
     const posts = await seed();
     for (const chain of [posts.where({ id: "missing" }), posts.where({ id: "missing" }).orderBy({})]) {
-      await expect(chain.update({ ownerId: "missing" })).rejects.toThrow(/FK violation on relation 'owner'/);
+      await expect(chain.updateFirst({ ownerId: "missing" })).rejects.toThrow(/FK violation on relation 'owner'/);
     }
   });
 
   it("does not check an assigned foreign key when the offset selects no row", async () => {
     const posts = await seed();
-    expect(await posts.skip(2).where(all()).update({ ownerId: "missing" })).toBeNull();
+    expect(await posts.offset(2).where(all()).updateFirst({ ownerId: "missing" })).toBeNull();
     expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o1", "o1"]);
   });
 });
 
-describe("windowed update() with a partially set compound foreign key", () => {
+describe("windowed updateFirst() with a partially set compound foreign key", () => {
   const contract = defineContract({
     family: idbFamilyPack,
     target: idbTargetPack,
@@ -166,15 +166,17 @@ describe("windowed update() with a partially set compound foreign key", () => {
     const posts = client.orm["posts"]!;
 
     // The highest-ranked post is alice's, and "new" has no alice.
-    await expect(posts.orderBy({ rank: "desc" }).where(all()).update({ tenantId: "new" })).rejects.toThrow(
+    await expect(posts.orderBy({ rank: "desc" }).where(all()).updateFirst({ tenantId: "new" })).rejects.toThrow(
       /FK violation/
     );
     expect((await rowsOf("posts")).map((row) => row["tenantId"])).toEqual(["old", "old"]);
-    expect(await posts.orderBy({ rank: "asc" }).where(all()).update({ tenantId: "new" })).toMatchObject({ id: "p1" });
+    expect(await posts.orderBy({ rank: "asc" }).where(all()).updateFirst({ tenantId: "new" })).toMatchObject({
+      id: "p1",
+    });
   });
 });
 
-describe("windowed update() with onUpdate actions", () => {
+describe("windowed updateFirst() with onUpdate actions", () => {
   function slugContract(onUpdate: "Cascade" | "Restrict") {
     return pslContractOf(`
       model Owner {
@@ -206,7 +208,7 @@ describe("windowed update() with onUpdate actions", () => {
 
   it("cascades a changed referenced value to the children of the picked row only", async () => {
     const owners = await seed("Cascade");
-    expect(await owners.orderBy({ rank: "desc" }).where(all()).update({ slug: "b2" })).toMatchObject({
+    expect(await owners.orderBy({ rank: "desc" }).where(all()).updateFirst({ slug: "b2" })).toMatchObject({
       id: "o2",
       slug: "b2",
     });
@@ -214,7 +216,7 @@ describe("windowed update() with onUpdate actions", () => {
       { id: "c1", ownerSlug: "a" },
       { id: "c2", ownerSlug: "b2" },
     ]);
-    expect(await owners.orderBy({ rank: "desc" }).skip(1).where(all()).update({ slug: "a2" })).toMatchObject({
+    expect(await owners.orderBy({ rank: "desc" }).offset(1).where(all()).updateFirst({ slug: "a2" })).toMatchObject({
       id: "o1",
     });
     expect((await rowsOf("child")).map((row) => row["ownerSlug"])).toEqual(["a2", "b2"]);
@@ -222,7 +224,7 @@ describe("windowed update() with onUpdate actions", () => {
 
   it("restricts a changed referenced value of the picked row and writes nothing", async () => {
     const owners = await seed("Restrict");
-    await expect(owners.orderBy({ rank: "desc" }).where(all()).update({ slug: "b2" })).rejects.toThrow(
+    await expect(owners.orderBy({ rank: "desc" }).where(all()).updateFirst({ slug: "b2" })).rejects.toThrow(
       /would orphan child records on relation 'children'/
     );
     expect((await rowsOf("owner")).map((row) => row["slug"])).toEqual(["a", "b"]);
@@ -230,7 +232,7 @@ describe("windowed update() with onUpdate actions", () => {
   });
 });
 
-describe("windowed update() with per-row defaults", () => {
+describe("windowed updateFirst() with per-row defaults", () => {
   it("regenerates the picked row's @onUpdate value and leaves the others alone", async () => {
     client = await open(
       pslContractOf(`
@@ -248,7 +250,7 @@ describe("windowed update() with per-row defaults", () => {
     ]).toArray();
     const before = await rowsOf("item");
 
-    const updated = await client.orm["item"]!.orderBy({ rank: "desc" }).where(all()).update({ name: "renamed" });
+    const updated = await client.orm["item"]!.orderBy({ rank: "desc" }).where(all()).updateFirst({ name: "renamed" });
 
     const after = await rowsOf("item");
     expect(updated).toMatchObject({ id: "i2", name: "renamed", token: expect.any(String) });
@@ -282,14 +284,14 @@ describe("windowed update() with per-row defaults", () => {
       { id: "p2", rank: 2, ownerId: "o1", name: "two" },
     ]).toArray();
 
-    await expect(client.orm["pet"]!.orderBy({ rank: "desc" }).where(all()).update({ name: "renamed" })).rejects.toThrow(
-      /FK violation on relation 'owner'/
-    );
+    await expect(
+      client.orm["pet"]!.orderBy({ rank: "desc" }).where(all()).updateFirst({ name: "renamed" })
+    ).rejects.toThrow(/FK violation on relation 'owner'/);
     expect((await rowsOf("pet")).map((row) => row["name"])).toEqual(["one", "two"]);
   });
 });
 
-describe("windowed update() with list operations", () => {
+describe("windowed updateFirst() with list operations", () => {
   const contract = defineContract({
     family: idbFamilyPack,
     target: idbTargetPack,
@@ -315,7 +317,7 @@ describe("windowed update() with list operations", () => {
     const updated = await samples
       .orderBy({ rank: "desc" })
       .where(all())
-      .update((u) => [u["values"]!.push("c")]);
+      .updateFirst((u) => [u["values"]!.push("c")]);
 
     expect(updated).toMatchObject({ id: "s2", values: ["b", "c"] });
     expect((await rowsOf("samples")).map((row) => row["values"])).toEqual([["a"], ["b", "c"]]);
@@ -334,7 +336,7 @@ describe("windowed update() with list operations", () => {
         await samples
           .orderBy({})
           .where(all())
-          .update((u) => [u["values"]!.push("first")])
+          .updateFirst((u) => [u["values"]!.push("first")])
       ).toMatchObject({
         id: "000",
         values: ["first"],
@@ -346,7 +348,7 @@ describe("windowed update() with list operations", () => {
   });
 });
 
-describe("update() after take(0)", () => {
+describe("updateFirst() after limit(0)", () => {
   const contract = pslContractOf(`
     model User {
       id   String @id
@@ -360,16 +362,16 @@ describe("update() after take(0)", () => {
     const users = client.orm["user"]!;
     await users.create({ id: "u1", name: "Alice" });
 
-    expect(await users.take(0).where(all()).update({ name: "Bob" })).toBeNull();
-    await expect(users.take(0).where(all()).update({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
-    await expect(users.where(all()).update({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
+    expect(await users.limit(0).where(all()).updateFirst({ name: "Bob" })).toBeNull();
+    await expect(users.limit(0).where(all()).updateFirst({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
+    await expect(users.where(all()).updateFirst({ name: 3 })).rejects.toThrow(IdbRecordValidationError);
     expect(await rowsOf("user")).toEqual([{ id: "u1", name: "Alice", amount: null }]);
   });
 
   it("rejects an invalid Decimal filter operand even when the window is empty", async () => {
     client = await open(contract);
     const users = client.orm["user"]!;
-    await expect(users.where({ amount: "0x2" }).take(0).update({ name: "Bob" })).rejects.toThrow(
+    await expect(users.where({ amount: "0x2" }).limit(0).updateFirst({ name: "Bob" })).rejects.toThrow(
       "Expected finite Decimal text"
     );
   });

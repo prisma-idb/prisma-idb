@@ -71,14 +71,14 @@ test.describe("fkEnforcement / scalar FK validation", () => {
   test("updating a post to a nonexistent authorId throws a FK violation error", async ({ runner }) => {
     await runner.run(`orm.users.create(${alice})`);
     await runner.run(`orm.posts.create(${post("p1", "u1")})`);
-    await runner.expectError(`orm.posts.where({ id: "p1" }).update({ authorId: "ghost" })`, "FK violation");
+    await runner.expectError(`orm.posts.where({ id: "p1" }).updateFirst({ authorId: "ghost" })`, "FK violation");
   });
 
   test("updating a post to a valid authorId succeeds", async ({ runner }) => {
     await runner.run(`orm.users.create(${alice})`);
     await runner.run(`orm.users.create(${bob})`);
     await runner.run(`orm.posts.create(${post("p1", "u1")})`);
-    const updated = (await runner.run(`orm.posts.where({ id: "p1" }).update({ authorId: "u2" })`)) as {
+    const updated = (await runner.run(`orm.posts.where({ id: "p1" }).updateFirst({ authorId: "u2" })`)) as {
       authorId: string;
     };
     expect(updated.authorId).toBe("u2");

@@ -73,7 +73,7 @@ Most writes take a different route: they need to read and write several stores i
 | `delete`, when no relation needs enforcing            | `query()`, as one plan    |
 | `create` or `createAll` that sets a foreign key       | Transaction scope         |
 | `delete` with relations to enforce                    | Transaction scope         |
-| `update`, `updateAll`, `upsert`, `deleteAll`          | Transaction scope, always |
+| `updateFirst`, `updateAll`, `upsert`, `deleteAll`     | Transaction scope, always |
 | Nested writes (relation callbacks)                    | Transaction scope, always |
 
 Reads with `include()` take the transaction route too. The store accessor opens one read-only transaction over the model's store and every included store, and runs the main scan and each relation load on it, so a write can't commit between them. Inside `db.transaction()`, the read joins the open transaction instead. Middleware observes these reads the same way. Reads without `include()` go through `query()`.
@@ -89,7 +89,7 @@ Sync hooks into both routes. It extends single plans into a batch that also writ
 Three steps, in `client-idb/src/core/planner/`, turn a query into a driver plan:
 
 1. **Catalog.** `buildCatalog` reads the contract and records, for one store, its primary key, its indexes and the codec of each field. The catalog is built once per contract and holds no IndexedDB handles.
-2. **Plan.** `planQuery` takes the catalog and the query's filter, `orderBy` and `take`. It returns a logical plan: which source to walk (the primary key or one index), the key ranges on it, an optional scan direction, and whether the plan is _exact_. It is a pure function. It opens no database.
+2. **Plan.** `planQuery` takes the catalog and the query's filter, `orderBy` and limit. It returns a logical plan: which source to walk (the primary key or one index), the key ranges on it, an optional scan direction, and whether the plan is _exact_. It is a pure function. It opens no database.
 3. **Lowering.** `lowerRows`, `lowerCount`, `lowerExists` and `lowerWrite` turn the logical plan into a driver plan from `driver-idb`, such as `key-get`, `get-all`, `cursor-scan`, `count`, `keys` or `scan-write`. The row, count and existence functions also return a `finish` function that shapes the combined result after the driver has collected it. `lowerWrite` returns either a cursor-scan plan or a row read that the executor finishes before it writes by key; only the row read has a `finish` function.
 
 The rest of the path is the one in [How a query runs](#how-a-query-runs). Mutations use the same planner for their lookups, inside the transaction scope.
@@ -110,7 +110,7 @@ The planner uses an index or the primary key for these shapes:
 - `lt`, `lte`, `gt` and `gte` on an indexed field, alone or combined,
 - `startsWith` on an indexed string field,
 - equality on a leading prefix of a compound index, with an optional range on the next field,
-- a single-field `orderBy` with `take`, which walks the index in that order and stops early. This applies when the index that serves the filter is on the `orderBy` field, or when the filter needs no index and an index with complete keys covers that field. If the filter uses an index on another field, the planner reads that range and sorts in memory.
+- a single-field `orderBy` with `limit`, which walks the index in that order and stops early. This applies when the index that serves the filter is on the `orderBy` field, or when the filter needs no index and an index with complete keys covers that field. If the filter uses an index on another field, the planner reads that range and sorts in memory.
 
 It scans the whole store and filters in memory for these shapes:
 
@@ -125,7 +125,7 @@ Scanning is slower on large stores, but it returns the same rows. The plan-shape
 
 ### Row order
 
-Without `orderBy`, the order of rows is unspecified. It follows the access path, and the planner may change the path. `skip`, `take` and `first` can then select different matching rows. Rows that tie on every `orderBy` field have no defined order either. Add a unique field to `orderBy` where the order matters.
+Without `orderBy`, the order of rows is unspecified. It follows the access path, and the planner may change the path. `offset`, `limit` and `first` can then select different matching rows. Rows that tie on every `orderBy` field have no defined order either. Add a unique field to `orderBy` where the order matters.
 
 ## How a schema change reaches the browser
 

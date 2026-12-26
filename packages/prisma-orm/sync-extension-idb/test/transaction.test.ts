@@ -93,7 +93,7 @@ describe("SyncIdbClient.transaction()", () => {
     await expect(
       transactionOf(client)(["users"], async (tx) => {
         await tx["users"]!.create({ id: "u1", name: "Alice" });
-        const invalid = tx["users"]!.where({ id: "u1" }).update({ name: 3 });
+        const invalid = tx["users"]!.where({ id: "u1" }).updateFirst({ name: 3 });
         if (caught)
           await invalid.catch((error: unknown) => {
             caughtError = error;
@@ -213,7 +213,7 @@ describe("SyncIdbClient.transaction()", () => {
     await asAccessors(client.orm)["users"]!.create({ id: "u2", name: "Bob" });
 
     await transactionOf(client)(["users"], async (tx) => {
-      await tx["users"]!.where({ id: "u1" }).update({ name: "Alicia" });
+      await tx["users"]!.where({ id: "u1" }).updateFirst({ name: "Alicia" });
       await tx["users"]!.delete("u2");
     });
 

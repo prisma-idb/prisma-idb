@@ -25,47 +25,47 @@ const todos = await db.orm.todo
   .toArray();
 ```
 
-Use `createCount()` when you only need the number of rows.
+Use `createAndCount()` when you only need the number of rows.
 
 ## Update
 
-`update()` changes the first row that matches the current filter, and returns the updated row, or `null` when nothing matched:
+`updateFirst()` changes the first row that matches the current filter, and returns the updated row, or `null` when nothing matched:
 
 ```ts
-const todo = await db.orm.todo.where({ id: todoId }).update({ done: true });
+const todo = await db.orm.todo.where({ id: todoId }).updateFirst({ done: true });
 ```
 
-`update()` changes one row: the first row the chain matches. It returns the updated row, or `null` when no row matches.
+`updateFirst()` changes one row: the first row the chain matches. It returns the updated row, or `null` when no row matches.
 
-`orderBy()` and `skip()` choose that row, as they do for `first()`:
+`orderBy()` and `offset()` choose that row, as they do for `first()`:
 
 ```ts
 // Marks the first open todo, in title order, as done.
-const todo = await db.orm.todo.where({ done: false }).orderBy({ title: "asc" }).update({ done: true });
+const todo = await db.orm.todo.where({ done: false }).orderBy({ title: "asc" }).updateFirst({ done: true });
 ```
 
-`update()` needs a [filter with a condition](#filter-every-write).
+`updateFirst()` needs a [filter with a condition](#filter-every-write).
 
 ### Windowed chains
 
-- **`take(0)`** matches no row, so nothing changes and `update()` returns `null`. The data is still validated, so invalid data throws `IdbRecordValidationError`. Foreign-key and `onUpdate` checks don't run, because they need a row. `first()` ignores `take()`, so `take(0).first()` still returns a row.
+- **`limit(0)`** matches no row, so nothing changes and `updateFirst()` returns `null`. The data is still validated, so invalid data throws `IdbRecordValidationError`. Foreign-key and `onUpdate` checks don't run, because they need a row. `first()` ignores `limit()`, so `limit(0).first()` still returns a row.
 - **`orderBy({})`** sorts by nothing, so it counts as no order.
-- **Relation callbacks** (for example `posts: (p) => p.connect(...)`) find their row by the filter alone, and would ignore the order. So an update with a relation callback throws `IdbRelationUpdateError` if the chain has `orderBy()`, `skip()` or `take()`. Remove those calls, even when the filter matches one row. To change a specific row, filter to it instead, such as `where({ id })`.
+- **Relation callbacks** (for example `posts: (p) => p.connect(...)`) find their row by the filter alone, and would ignore the order. So an update with a relation callback throws `IdbRelationUpdateError` if the chain has `orderBy()`, `offset()` or `limit()`. Remove those calls, even when the filter matches one row. To change a specific row, filter to it instead, such as `where({ id })`.
 
 ### When foreign keys are checked
 
 Every update runs the same checks on the row it changes: foreign keys, `onUpdate` actions, list operations and `@onUpdate` defaults. The only difference is when foreign keys are checked:
 
-| Chain                          | Foreign keys are checked          | When no row matches                             |
-| ------------------------------ | --------------------------------- | ----------------------------------------------- |
-| Plain `where(...).update(...)` | Before the update looks for a row | Throws if the data names a missing parent       |
-| With `orderBy()` or `skip()`   | On the row the update picks       | Returns `null` without an error, as Prisma does |
+| Chain                               | Foreign keys are checked          | When no row matches                             |
+| ----------------------------------- | --------------------------------- | ----------------------------------------------- |
+| Plain `where(...).updateFirst(...)` | Before the update looks for a row | Throws if the data names a missing parent       |
+| With `orderBy()` or `offset()`      | On the row the update picks       | Returns `null` without an error, as Prisma does |
 
 A plain update checks two kinds of data per row, like a windowed update: data that sets only part of a compound foreign key, and an `@onUpdate` default that gives each row its own value.
 
 ### Update many rows
 
-`updateAll()` changes every matching row in one transaction and returns them. `updateCount()` returns how many changed. Both follow the [rules for bulk writes](#rules-for-bulk-writes).
+`updateAll()` changes every matching row in one transaction and returns them. `updateAndCount()` returns how many changed. Both follow the [rules for bulk writes](#rules-for-bulk-writes).
 
 ```ts
 const done = await db.orm.todo.where({ userId }).updateAll({ done: true }).toArray();
@@ -75,19 +75,19 @@ An update merges the patch into the stored row. Fields you leave out keep their 
 
 ### Rules for bulk writes
 
-`updateAll()`, `updateCount()`, `deleteAll()` and `deleteCount()` change every row that matches the filter. They follow the same rules as Prisma 8:
+`updateAll()`, `updateAndCount()`, `deleteAll()` and `deleteAndCount()` change every row that matches the filter. They follow the same rules as Prisma 8:
 
 - **Filter first.** A bulk write needs a [filter with a condition](#filter-every-write).
-- **Don't combine them with `skip()` or `take()`.** A bulk write can't apply an offset or a limit, so it throws `IdbBulkWriteError` before it writes anything. To change only some rows, read them first and change them by primary key.
+- **Don't combine them with `offset()` or `limit()`.** A bulk write can't apply an offset or a limit, so it throws `IdbBulkWriteError` before it writes anything. To change only some rows, read them first and change them by primary key.
 
 ```ts
-const firstTen = await db.orm.todo.where({ done: true }).orderBy({ title: "asc" }).take(10).all().toArray();
+const firstTen = await db.orm.todo.where({ done: true }).orderBy({ title: "asc" }).limit(10).all().toArray();
 await db.orm.todo.where((t) => t.id.in(firstTen.map((todo) => todo.id))).deleteAll();
 ```
 
 ### Filter every write
 
-`update()` and the bulk writes need a `where()` with at least one condition. Without `where()` the call is a type error. At runtime, a filter with no condition, such as `where({})`, throws `IdbMissingFilterError` before anything is written. This stops a filter object that came out empty from changing every row.
+`updateFirst()` and the bulk writes need a `where()` with at least one condition. Without `where()` the call is a type error. At runtime, a filter with no condition, such as `where({})`, throws `IdbMissingFilterError` before anything is written. This stops a filter object that came out empty from changing every row.
 
 To change every row on purpose, pass `all()`:
 
@@ -97,7 +97,7 @@ import { all } from "@prisma-idb/client-idb/orm";
 await db.orm.todo.where(all()).updateAll({ done: false });
 ```
 
-`where(all())` before `update()` chooses from every row, so `orderBy()` and `skip()` pick the one to change.
+`where(all())` before `updateFirst()` chooses from every row, so `orderBy()` and `offset()` pick the one to change.
 
 ## Upsert
 
@@ -142,7 +142,7 @@ try {
 }
 ```
 
-`deleteAll()` removes every matching row and returns them. `deleteCount()` returns how many were removed. Both follow the [rules for bulk writes](#rules-for-bulk-writes).
+`deleteAll()` removes every matching row and returns them. `deleteAndCount()` returns how many were removed. Both follow the [rules for bulk writes](#rules-for-bulk-writes).
 
 ```ts
 const removed = await db.orm.todo.where({ done: true }).deleteAll().toArray();
@@ -170,16 +170,16 @@ await db.orm.todo.create({
 });
 
 // Detach a user's finished todos (their userId must be optional).
-await db.orm.user.where({ id: userId }).update({
+await db.orm.user.where({ id: userId }).updateFirst({
   todos: (todos) => todos.disconnect([{ done: true }]),
 });
 ```
 
-| Function                | In `create()` | In `update()` | Does                                                                                                                                               |
-| ----------------------- | ------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create(rows)`          | Yes           | Yes           | Inserts related rows, with their foreign keys filled in.                                                                                           |
-| `connect(criteria)`     | Yes           | Yes           | On a to-one relation, points this row at an existing row, and fails if none matches. On a to-many relation, points every matching row at this one. |
-| `disconnect(criteria?)` | No            | Yes           | Sets the foreign key to `null`. With no criteria, disconnects every related row.                                                                   |
+| Function                | In `create()` | In `updateFirst()` | Does                                                                                                                                               |
+| ----------------------- | ------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create(rows)`          | Yes           | Yes                | Inserts related rows, with their foreign keys filled in.                                                                                           |
+| `connect(criteria)`     | Yes           | Yes                | On a to-one relation, points this row at an existing row, and fails if none matches. On a to-many relation, points every matching row at this one. |
+| `disconnect(criteria?)` | No            | Yes                | Sets the foreign key to `null`. With no criteria, disconnects every related row.                                                                   |
 
 Each criterion the mutation uses needs at least one field, and follows the same rules as a [`where()` object](./querying#filtering). The client validates those criteria before looking up the parent row.
 
@@ -202,7 +202,7 @@ await db.orm.todo.create({ id: "t1", title: "Orphan", done: false, userId: "nobo
 // Error: FK violation on relation 'user': no User with id='nobody'
 ```
 
-This applies to `create`, `createAll`, `update`, `updateAll`, both branches of `upsert`, and every row a relation function writes. It also applies to a foreign key filled in by a `@default`.
+This applies to `create`, `createAll`, `updateFirst`, `updateAll`, both branches of `upsert`, and every row a relation function writes. It also applies to a foreign key filled in by a `@default`.
 
 - **A compound foreign key is checked as a whole.** One parent row must match every field.
 - **A foreign key with any `null` field isn't checked**, as in SQL.

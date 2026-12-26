@@ -51,7 +51,7 @@ These types live in `target-idb/src/core/idb-contract-types.ts`. As in Prisma, o
 
 ### 2. Check foreign keys on every write
 
-When `create()`, `createAll()`, `update()`, `updateAll()` or either branch of `upsert()` sets a foreign key, the client checks, inside the write's transaction, that the referenced parent exists. If it doesn't, the transaction aborts with an error naming the relation and the missing values. Nested writes are checked the same way: the row being written and every row a relation callback creates.
+When `create()`, `createAll()`, `updateFirst()`, `updateAll()` or either branch of `upsert()` sets a foreign key, the client checks, inside the write's transaction, that the referenced parent exists. If it doesn't, the transaction aborts with an error naming the relation and the missing values. Nested writes are checked the same way: the row being written and every row a relation callback creates.
 
 - **The check sees the row as it's written, after defaults.** A foreign key filled in by `@default(...)`, or by an `onUpdate` default, is checked like one the caller set.
 
@@ -73,7 +73,7 @@ When a record is deleted, the client finds every relation whose children point a
 | `restrict` (default) | The delete fails if any children exist.                                   |
 | `noAction`           | Same as `restrict`.                                                       |
 
-The same happens on `update()`, including a nested update, using `onUpdate`, when the update changes a value that children refer to. The client compares the old and new values, so including an unchanged field in the patch doesn't trigger anything. The default `onUpdate` is `restrict`. Declare `onUpdate: Cascade` to copy the new value to the children instead.
+The same happens on `updateFirst()`, including a nested update, using `onUpdate`, when the update changes a value that children refer to. The client compares the old and new values, so including an unchanged field in the patch doesn't trigger anything. The default `onUpdate` is `restrict`. Declare `onUpdate: Cascade` to copy the new value to the children instead.
 
 ### Why the defaults match Postgres, not Prisma 7
 
@@ -93,13 +93,13 @@ Each action runs inside one `withMutationScope` transaction that covers the pare
 
 - **Deletes and key changes are safe by default.** With the default `restrict`, a change that would leave dangling children throws. You opt in to `cascade`, `setNull` or `setDefault`.
 - **There is no way to turn enforcement off** for a relation. Postgres has none either. An earlier version treated `noAction` as "don't enforce", which let the client delete rows the server would refuse to.
-- **`deleteAll()`, `deleteCount()`, `updateAll()` and `updateCount()`** apply the actions row by row, inside the same transaction.
+- **`deleteAll()`, `deleteAndCount()`, `updateAll()` and `updateAndCount()`** apply the actions row by row, inside the same transaction.
 - **Foreign-key checks cost one read per relation per write**, and only when the write sets a foreign key. For a primary-key reference, that read fetches only the key.
 - **Cascades follow the whole chain.** For `User → Post → Comment`, deleting a user deletes its posts and their comments. Each child is read, its own relations are handled, then it is deleted. The walk is cycle-safe, so self-referencing or mutually cascading models don't loop. `setNull` and `setDefault` stop the walk, because the child survives.
 - **Cascaded deletes are tracked one row at a time.** Each child is read and deleted individually. Sync writes one outbox event per row and emits an `outboxwrite` notification for each tracked driver write call after the transaction commits.
 - **`setDefault` needs a literal default.** `IdbModelStorage.fieldDefaults` only holds literal `@default(...)` values, never generators such as `uuid()` or `now()`. Prisma has the same restriction. If a child's foreign-key field has no default, `setDefault` throws.
 - **`setDefault` checks the default too.** Before writing it, the client checks that a parent with that value exists, matching every field of a compound relation. Without this, `setDefault` could itself create a dangling reference, for example setting `authorId` to `"system"` when no `"system"` user exists. A real database gets this for free, because its foreign-key constraint re-checks the new value.
-- **`upsert()` needs a transaction-capable executor**, like `update()`, `updateAll()` and `deleteAll()`. `create()` and `delete()` only need one when the write actually involves relations or foreign keys.
+- **`upsert()` needs a transaction-capable executor**, like `updateFirst()`, `updateAll()` and `deleteAll()`. `create()` and `delete()` only need one when the write actually involves relations or foreign keys.
 - **`createAll()` with foreign keys runs in one transaction**, checking and inserting each row in turn. If one row fails, none are written.
 
 ## Related

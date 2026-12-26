@@ -63,45 +63,45 @@ describe.each(cases)("$scalar lists", ({ scalar, first, equal, second }) => {
     expect(await samples.createAll([{ id: "b", values: [] }]).toArray()).toEqual([
       { id: "b", values: [], defaulted: [] },
     ]);
-    expect(await samples.createCount([{ id: "c", values: [] }])).toBe(1);
+    expect(await samples.createAndCount([{ id: "c", values: [] }])).toBe(1);
     expect(await samples.where({ id: "a" }).select("id").first()).toEqual({ id: "a" });
   });
 
   it("runs set, single push, addToSet, pull and both pop directions", async () => {
     const { samples } = await fixture(scalar);
     await samples.create({ id: "a", values: [first] });
-    expect((await samples.where(all()).update((u) => [u["values"]!.addToSet(second)]))?.["values"]).toEqual([
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.addToSet(second)]))?.["values"]).toEqual([
       first,
       second,
     ]);
-    expect((await samples.where(all()).update((u) => [u["values"]!.set([first, first])]))?.["values"]).toEqual([
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.set([first, first])]))?.["values"]).toEqual([
       first,
       first,
     ]);
-    expect((await samples.where(all()).update((u) => [u["values"]!.push(second)]))?.["values"]).toEqual([
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.push(second)]))?.["values"]).toEqual([
       first,
       first,
       second,
     ]);
-    expect((await samples.where(all()).update((u) => [u["values"]!.addToSet(equal)]))?.["values"]).toEqual([
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.addToSet(equal)]))?.["values"]).toEqual([
       first,
       first,
       second,
     ]);
     if (scalar === "Json") {
       // pull compares complete elements: a partial object must preserve the larger objects.
-      expect((await samples.where(all()).update((u) => [u["values"]!.pull({ a: 1 })]))?.["values"]).toEqual([
+      expect((await samples.where(all()).updateFirst((u) => [u["values"]!.pull({ a: 1 })]))?.["values"]).toEqual([
         first,
         first,
         second,
       ]);
     }
-    expect((await samples.where(all()).update((u) => [u["values"]!.pull(equal)]))?.["values"]).toEqual([second]);
-    expect((await samples.where(all()).update((u) => [u["values"]!.pop(1)]))?.["values"]).toEqual([]);
-    await samples.where(all()).update({ values: [first, second] });
-    expect((await samples.where(all()).update((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([second]);
-    await samples.where(all()).update({ values: [] });
-    expect((await samples.where(all()).update((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([]);
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.pull(equal)]))?.["values"]).toEqual([second]);
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.pop(1)]))?.["values"]).toEqual([]);
+    await samples.where(all()).updateFirst({ values: [first, second] });
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([second]);
+    await samples.where(all()).updateFirst({ values: [] });
+    expect((await samples.where(all()).updateFirst((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([]);
   });
 
   it("resolves each bulk and upsert operation against its own row", async () => {
@@ -117,7 +117,7 @@ describe.each(cases)("$scalar lists", ({ scalar, first, equal, second }) => {
       .updateAll((u) => [u["values"]!.push(first)])
       .toArray();
     expect(rows.map((row) => row["values"])).toEqual([[first], [second, first]]);
-    expect(await samples.where(all()).updateCount((u) => [u["values"]!.addToSet(equal)])).toBe(2);
+    expect(await samples.where(all()).updateAndCount((u) => [u["values"]!.addToSet(equal)])).toBe(2);
     expect(
       (
         await samples.upsert({
@@ -183,12 +183,12 @@ it("rejects unsupported list filters and operations even without matches", async
       .all()
       .toArray()
   ).rejects.toThrow(/Unsupported operator/);
-  await expect(samples.where(all()).update((u) => [u["values"]!.push(["x"])])).rejects.toThrow();
-  await expect(samples.where(all()).update((u) => [u["values"]!.pop(0 as 1)])).rejects.toThrow(/pop/);
-  await expect(samples.where(all()).update(() => [{ operator: "$unset", field: "values" }])).rejects.toThrow(
+  await expect(samples.where(all()).updateFirst((u) => [u["values"]!.push(["x"])])).rejects.toThrow();
+  await expect(samples.where(all()).updateFirst((u) => [u["values"]!.pop(0 as 1)])).rejects.toThrow(/pop/);
+  await expect(samples.where(all()).updateFirst(() => [{ operator: "$unset", field: "values" }])).rejects.toThrow(
     /cannot be unset/
   );
-  await expect(samples.where(all()).update((u) => [u["values"]!.push("x"), u["values"]!.pop(1)])).rejects.toThrow(
+  await expect(samples.where(all()).updateFirst((u) => [u["values"]!.push("x"), u["values"]!.pop(1)])).rejects.toThrow(
     /Conflicting/
   );
 });
@@ -197,7 +197,7 @@ it("rejects invalid Json list pushes and prior elements that are no longer valid
   const { samples, client } = await fixture("Json");
   await samples.create({ id: "current", values: [] });
   await expect(
-    samples.where({ id: "current" }).update((u) => [u["values"]!.push({ nested: [undefined] })])
+    samples.where({ id: "current" }).updateFirst((u) => [u["values"]!.push({ nested: [undefined] })])
   ).rejects.toThrow(/JSON-compatible value/);
   expect((await samples.findUnique("current"))?.["values"]).toEqual([]);
 
@@ -205,10 +205,10 @@ it("rejects invalid Json list pushes and prior elements that are no longer valid
   await client.withTransaction(["samples"], (scope) =>
     scope.execute({ kind: "put", storeName: "samples", record: legacy } as never)
   );
-  await expect(samples.where({ id: "legacy" }).update((u) => [u["values"]!.push(2)])).rejects.toThrow(
+  await expect(samples.where({ id: "legacy" }).updateFirst((u) => [u["values"]!.push(2)])).rejects.toThrow(
     /JSON-compatible value/
   );
-  await expect(samples.where({ id: "legacy" }).update((u) => [u["values"]!.addToSet(2)])).rejects.toThrow(
+  await expect(samples.where({ id: "legacy" }).updateFirst((u) => [u["values"]!.addToSet(2)])).rejects.toThrow(
     /JSON-compatible value/
   );
   expect(await samples.findUnique("legacy")).toStrictEqual(legacy);
@@ -218,7 +218,7 @@ it("captures a Json list operand before a pending update reads the row", async (
   const { samples } = await fixture("Json");
   await samples.create({ id: "a", values: [] });
   const value: { nested: (number | undefined)[] } = { nested: [1] };
-  const pending = samples.where(all()).update((u) => [u["values"]!.push(value)]);
+  const pending = samples.where(all()).updateFirst((u) => [u["values"]!.push(value)]);
   value.nested[0] = undefined;
   expect((await pending)?.["values"]).toEqual([{ nested: [1] }]);
 });
@@ -227,10 +227,10 @@ it("matches JSON list elements supplied from another realm", async () => {
   const { samples } = await fixture("Json");
   await samples.create({ id: "a", values: [{ nested: [-0] }] });
   const value: unknown = runInNewContext("({ nested: [-0] })");
-  expect((await samples.where(all()).update((u) => [u["values"]!.addToSet(value)]))?.["values"]).toEqual([
+  expect((await samples.where(all()).updateFirst((u) => [u["values"]!.addToSet(value)]))?.["values"]).toEqual([
     { nested: [-0] },
   ]);
-  expect((await samples.where(all()).update((u) => [u["values"]!.pull(value)]))?.["values"]).toEqual([]);
+  expect((await samples.where(all()).updateFirst((u) => [u["values"]!.pull(value)]))?.["values"]).toEqual([]);
 });
 
 it("refuses to compare an invalid legacy JSON list and allows replacing it", async () => {
@@ -244,9 +244,13 @@ it("refuses to compare an invalid legacy JSON list and allows replacing it", asy
       record: { id: "legacy", values: [cyclic], defaulted: [] },
     } as never)
   );
-  await expect(samples.where(all()).update((u) => [u["values"]!.addToSet(2)])).rejects.toThrow(/JSON-compatible value/);
-  await expect(samples.where(all()).update((u) => [u["values"]!.pull(2)])).rejects.toThrow(/JSON-compatible value/);
-  expect((await samples.where(all()).update({ values: [2] }))?.["values"]).toEqual([2]);
+  await expect(samples.where(all()).updateFirst((u) => [u["values"]!.addToSet(2)])).rejects.toThrow(
+    /JSON-compatible value/
+  );
+  await expect(samples.where(all()).updateFirst((u) => [u["values"]!.pull(2)])).rejects.toThrow(
+    /JSON-compatible value/
+  );
+  expect((await samples.where(all()).updateFirst({ values: [2] }))?.["values"]).toEqual([2]);
 });
 
 it("does not reinterpret unmigrated missing lists as empty", async () => {
@@ -256,7 +260,9 @@ it("does not reinterpret unmigrated missing lists as empty", async () => {
   );
   expect(await samples.findUnique("old")).toEqual({ id: "old" });
   expect(await samples.where((m) => m["values"]!.eq([])).all()).toEqual([]);
-  await expect(samples.where(all()).update((u) => [u["values"]!.push("x")])).rejects.toThrow(/migrate the store first/);
+  await expect(samples.where(all()).updateFirst((u) => [u["values"]!.push("x")])).rejects.toThrow(
+    /migrate the store first/
+  );
   expect(await samples.select("id").all()).toEqual([{ id: "old" }]);
 });
 
@@ -340,7 +346,7 @@ describe("nonempty list defaults on every create path", () => {
   interface Store {
     create(data: object): Promise<Row>;
     createAll(data: object[]): { toArray(): Promise<Row[]> };
-    createCount(data: object[]): Promise<number>;
+    createAndCount(data: object[]): Promise<number>;
     findUnique(key: string): Promise<Row | null>;
     upsert(args: object): Promise<Row>;
   }
@@ -396,10 +402,10 @@ describe("nonempty list defaults on every create path", () => {
     expect(await orm.author.findUnique("a2")).toMatchObject(DEFAULTS);
   });
 
-  it("fills createCount rows and createAll rows that set a foreign key", async () => {
+  it("fills createAndCount rows and createAll rows that set a foreign key", async () => {
     const orm = await open();
     await orm.author.create({ id: "a1", tags: [] });
-    expect(await orm.author.createCount([{ id: "a2" }, { id: "a3" }])).toBe(2);
+    expect(await orm.author.createAndCount([{ id: "a2" }, { id: "a3" }])).toBe(2);
     expect(await orm.author.findUnique("a2")).toMatchObject(DEFAULTS);
     expect(await orm.author.findUnique("a3")).toMatchObject(DEFAULTS);
     const rows = await orm.note

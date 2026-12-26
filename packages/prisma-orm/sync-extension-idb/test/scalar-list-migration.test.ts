@@ -48,7 +48,7 @@ it.each([
     const old = await createAutoMigratingSyncIdbClient({ ...options, contractSpace: baseline });
     await asAccessors(old.orm)["samples"]!.create({ id: "create", name: "Created" });
     await asAccessors(old.rawClient.orm)["samples"]!.create({ id: "update", name: "Before" });
-    await asAccessors(old.orm)["samples"]!.where({ id: "update" }).update({ name: "Edited" });
+    await asAccessors(old.orm)["samples"]!.where({ id: "update" }).updateFirst({ name: "Edited" });
     await old.close();
     const planned = new IdbMigrationPlanner().plan({
       contract: newContract,
@@ -95,7 +95,7 @@ it.each([
         name: "Edited",
         tags,
       });
-      await current.orm["samples"]!.where({ id: "update" }).update((u) => [u["tags"]!.push("queued")]);
+      await current.orm["samples"]!.where({ id: "update" }).updateFirst((u) => [u["tags"]!.push("queued")]);
       expect(await scanAll(current, "_idb_sync_outbox")).toContainEqual(
         expect.objectContaining({ payload: { key: "update", patch: { tags: [...tags, "queued"] } } })
       );
