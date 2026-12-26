@@ -1,5 +1,50 @@
 # @prisma-idb/driver-idb
 
+## 0.18.0
+
+### Minor Changes
+
+- [#545](https://github.com/prisma-idb/prisma-idb/pull/545) [`e6a8db4`](https://github.com/prisma-idb/prisma-idb/commit/e6a8db43470c1023a3ae77a94e12d8341fd64d7d) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Support Prisma ORM 8.0.1. The packages accept `^8.0.1` instead of one exact release candidate.
+
+  To upgrade an app:
+
+  1. Install `prisma` and every `@prisma/orm-*` package at `^8.0.1`, and `@prisma/cli-engine` at `0.12.5`, together with the `@prisma-idb` packages. With an older engine, `prisma contract emit` fails with `CLI.SECOND_PACKAGE_COPY`.
+  2. Run `prisma-idb contract emit`, then `prisma-idb migration plan --name prisma_8_0_1`, and commit the result. Contract hashes change once, and this migration moves databases already in browsers to the new hash. It has no operations, so it keeps their rows. Until you plan it, the app fails to load with `MIGRATION.FORMAT_VERSION_MISSING`.
+  3. If you sync to Postgres, upgrade the server database. See "Upgrade a database to Prisma 8.0.1" in the sync server docs.
+  4. Deploy the sync server and its client together. An upgraded server refuses clients that still run the old build, with HTTP 409. Their queued edits stay in the browser and sync after the client updates.
+
+  What else changed:
+
+  - **The unbound namespace is named `unbound`**, not `__unbound__`. Rename it where your code reads enums, as in `db.enums.unbound.Role`, or `contract.domain.namespaces`.
+  - **The Postgres sync config takes `requiredCapabilities`.** Leave it out if the schema has a `capabilities` block. With neither, the contract needs what PostgreSQL 15 has.
+  - **The sync server's schema helpers read a plain `Decimal` as text**, as before. On its own, Prisma 8.0.1 reads it as a `BigNumber`.
+  - **Published extension spaces:** plan the migration before you import the space, and pass its `spaceId` to `contractSpaceFromJson`.
+  - **Renamed types and methods.** `@prisma-idb/family-idb/config-types` exports `PrismaConfig` in place of `PrismaNextConfig`, and the family instance has `readSignature` and `readAllSignatures` in place of `readMarker` and `readAllMarkers`.
+
+### Patch Changes
+
+- [#440](https://github.com/prisma-idb/prisma-idb/pull/440) [`c5497d2`](https://github.com/prisma-idb/prisma-idb/commit/c5497d28ed9617a09deb964d6863161bef944f54) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - The driver compares primary keys using its IndexedDB factory. Pass the matching `IDBKeyRange` constructor as `keyRange` when the global constructor is missing or comes from a different IndexedDB implementation. The driver uses that constructor for query ranges. You can set it on `createIDBRuntimeDriver`, `createIdbClient`, `createAutoMigratingIdbClient`, `createSyncIdbClient` or `createAutoMigratingSyncIdbClient`.
+
+- [#499](https://github.com/prisma-idb/prisma-idb/pull/499) [`8002946`](https://github.com/prisma-idb/prisma-idb/commit/8002946a5c744528156003c0a8baa5c7fd7f7ec0) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A client whose connection another upgrade closed now reconnects, and a migration's blocked timeout no longer rejects a running upgrade or lets a timed-out one apply later.
+
+  - When another connection upgrades the database, the driver opens a new connection on its next query or transaction if the contract markers it last verified are unchanged. This covers two clients opened at once, where the second adds a sync space. Before, every later query failed with `IdbExecuteError: IDB store "..." not found`.
+  - If a verified marker changed, the `app` marker appeared, or a marker can't be read, the query rejects with `contract markers changed or can't be read. Create a client with the current contract.` The driver stays rejected, so create the client again.
+  - If the new connection fails to open for an ordinary IndexedDB reason, that query rejects and the next one tries again.
+  - A closed driver stays closed.
+  - If the driver sees its database deleted, while it is connected or while it reconnects, every later query rejects with `was deleted while the driver was disconnected`. The driver doesn't recreate an empty database. Before, a query after such a deletion failed with `IDB store "..." not found`.
+  - A deletion the driver can't see isn't detected. If another client deletes and recreates the database while this driver has no open connection, and the contract markers match, the driver reconnects to the new database.
+  - The 30-second blocked timeout stops once the upgrade starts. Before, a slow upgrade could still reject with "blocked" while it committed, so creating the auto-migrating client threw although the database had migrated. An upgrade whose blocked timeout already rejected no longer runs when it is unblocked later.
+
+- [#442](https://github.com/prisma-idb/prisma-idb/pull/442) [`cb03796`](https://github.com/prisma-idb/prisma-idb/commit/cb03796c0e4805729e8447a485cb359ed6a5e73f) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Breaking: a driver `update` plan on a key with no row now writes nothing and returns no row. Before, it inserted the patch as a new row when the patch repeated the key. `put` is the operation that inserts. This matches the SQL and Mongo drivers, whose `UPDATE` and `updateOne` never insert. The client's own `updateFirst()` calls read the row first inside the same transaction, so they are unaffected; only code that sends `update` plans straight to the driver changes.
+
+- [#443](https://github.com/prisma-idb/prisma-idb/pull/443) [`b14c595`](https://github.com/prisma-idb/prisma-idb/commit/b14c595e8fed19dda4974c038993f047e8452818) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Clients now check the database's contract marker before their first query or transaction, as Prisma 8's SQL runtime does, and warn when it is missing or names another contract.
+
+  - A missing marker logs `CONTRACT.MARKER_MISSING`, a marker for another contract logs `CONTRACT.MARKER_MISMATCH`, and a marker the client can't read logs `CONTRACT.MARKER_UNREADABLE`. Warnings go to `console.warn`, and the operation still runs.
+  - When the driver reconnects after another connection upgraded the database, the next query or transaction checks the marker again. If the driver refuses to reconnect because a contract marker changed or can't be read, the check logs `CONTRACT.MARKER_UNREADABLE` and the operation also fails with the driver's error.
+  - The check runs before a middleware can answer a query from its cache.
+  - `createIdbClient` and `createSyncIdbClient` warn on a database that you migrated without prisma-idb. Pass `verifyMarker: false` to `createIdbClient`, `createSyncIdbClient` or `createIdbRuntime` to skip the check.
+  - The check compares the `"app"` marker. Extension spaces, such as the sync stores, keep their own marker rows and aren't compared.
+
 ## 0.17.0
 
 No changes in this release.
