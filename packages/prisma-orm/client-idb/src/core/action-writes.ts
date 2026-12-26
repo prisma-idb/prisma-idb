@@ -1,0 +1,109 @@
+/**
+ * The child rows a statement's referential actions wrote, so each row's
+ * foreign keys can be checked the way Postgres checks them.
+ */
+import { keyToken } from "./types";
+
+/**
+ * A queued foreign-key check for a child row an action wrote. Postgres
+ * queues the child's own foreign-key check when an action updates it, and
+ * skips the check if the row was deleted or written again by the time the
+ * check runs. The later write queues a check of its own.
+ */
+export interface RowCheck {
+  readonly kind: "rowCheck";
+  readonly modelName: string;
+  readonly storeName: string;
+  readonly key: IDBValidKey;
+  readonly version: number;
+}
+
+/** A foreign key the latest write is known to satisfy, so its check is skipped. */
+export interface SatisfiedForeignKey {
+  readonly parentModel: string;
+  /** The child's foreign-key fields. */
+  readonly fields: readonly string[];
+  /** The parent fields they reference. Two foreign keys can share the child's fields. */
+  readonly parentFields: readonly string[];
+}
+
+interface WrittenRow {
+  version: number;
+  /** The row as the latest write left it. */
+  row: Record<string, unknown>;
+  /** Every field an action wrote during the statement. */
+  readonly fields: Set<string>;
+  satisfied: SatisfiedForeignKey | undefined;
+}
+
+/**
+ * Tracks the child rows one statement's actions wrote. A row whose earlier
+ * version an action wrote has every foreign key it changed checked again, as
+ * Postgres checks every foreign key of a row version the transaction created.
+ */
+export class ActionWrites {
+  readonly #byStore = new Map<string, Map<string, WrittenRow>>();
+  /** Tokens of the parent references found since the last change, so many children with one default share a lookup. */
+  readonly #foundParents = new Set<string>();
+
+  /**
+   * Records that an action wrote `row` and returns the check to queue for
+   * it. `satisfied` names a foreign key the write is known to satisfy, such
+   * as the one a cascade copied the parent's new value into.
+   */
+  record(
+    modelName: string,
+    storeName: string,
+    key: IDBValidKey,
+    row: Record<string, unknown>,
+    patch: Record<string, unknown>,
+    satisfied?: SatisfiedForeignKey
+  ): RowCheck {
+    this.forgetParents();
+    let rows = this.#byStore.get(storeName);
+    if (!rows) {
+      rows = new Map();
+      this.#byStore.set(storeName, rows);
+    }
+    const token = keyToken(key);
+    let entry = rows.get(token);
+    if (!entry) {
+      entry = { version: 0, row, fields: new Set(), satisfied };
+      rows.set(token, entry);
+    } else {
+      entry.version++;
+      entry.row = row;
+      entry.satisfied = satisfied;
+    }
+    for (const field of Object.keys(patch)) entry.fields.add(field);
+    return { kind: "rowCheck", modelName, storeName, key, version: entry.version };
+  }
+
+  /** Whether a check already found the parent row `values` reference, with no change since. */
+  hasFoundParent(parentModel: string, fields: readonly string[], values: readonly unknown[]): boolean {
+    return this.#foundParents.has(parentToken(parentModel, fields, values));
+  }
+
+  /** Remembers that the parent row `values` reference exists. */
+  foundParent(parentModel: string, fields: readonly string[], values: readonly unknown[]): void {
+    this.#foundParents.add(parentToken(parentModel, fields, values));
+  }
+
+  /** Forgets the found parents. Call it when the statement marks another row as deleted; {@link record} does it for writes. */
+  forgetParents(): void {
+    this.#foundParents.clear();
+  }
+
+  /**
+   * The row and its written fields when `check` is for the latest write to
+   * the row, or `undefined` when a later write replaced it.
+   */
+  latest(check: RowCheck): Readonly<WrittenRow> | undefined {
+    const entry = this.#byStore.get(check.storeName)?.get(keyToken(check.key));
+    return entry && entry.version === check.version ? entry : undefined;
+  }
+}
+
+function parentToken(parentModel: string, fields: readonly string[], values: readonly unknown[]): string {
+  return keyToken([parentModel, [...fields], values as IDBValidKey[]]);
+}

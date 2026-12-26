@@ -1,7 +1,11 @@
 /**
- * Referential actions run in Postgres's constraint order: child tables by
- * name, then each child's foreign keys in declaration order. A parent whose
+ * Referential actions follow Postgres's per-statement queue: a delete or
+ * update queues each row's foreign-key actions, runs them in constraint order
+ * (child tables by name, then foreign keys in declaration order), and queues
+ * the actions of the rows a cascade reaches at the end. A parent whose
  * referenced fields contain null runs no actions, as with `MATCH SIMPLE`.
+ *
+ * Each case notes what Postgres does with the same schema.
  */
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,12 +13,20 @@ import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
-import { createIDBRuntimeDriver, type IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
+import {
+  createIDBRuntimeDriver,
+  type IdbAtomicPlan,
+  type IdbRuntimeDriverInstance,
+  type IdbTransactionScope,
+} from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import { idbOrm } from "../src/exports/orm";
-import type { IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
+import { all, idbOrm } from "../src/exports/orm";
+import type { IdbAllRowsFilter, IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
 
-class TestExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
+/** Records every write a transaction scope runs, in order, as `store:kind:key`, and counts the reads per store. */
+class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
+  readonly writes: string[] = [];
+  readonly reads = new Map<string, number>();
   readonly #driver: IdbRuntimeDriverInstance;
   constructor(driver: IdbRuntimeDriverInstance) {
     this.#driver = driver;
@@ -27,8 +39,21 @@ class TestExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction 
       })()
     );
   }
-  transaction(storeNames: string[], mode?: IDBTransactionMode) {
-    return this.#driver.transaction(storeNames, mode);
+  async transaction(storeNames: string[], mode?: IDBTransactionMode): Promise<IdbTransactionScope> {
+    const scope = await this.#driver.transaction(storeNames, mode);
+    const { writes, reads } = this;
+    return {
+      execute(plan: IdbAtomicPlan) {
+        if (plan.kind === "delete" || plan.kind === "update") {
+          writes.push(`${plan.storeName}:${plan.kind}:${String(plan.key)}`);
+        } else {
+          reads.set(plan.storeName, (reads.get(plan.storeName) ?? 0) + 1);
+        }
+        return scope.execute(plan);
+      },
+      commit: () => scope.commit(),
+      rollback: () => scope.rollback(),
+    };
   }
 }
 
@@ -67,20 +92,151 @@ function getAllRows(db: IDBDatabase, storeName: string): Promise<Record<string, 
 type Loose = {
   create(d: Record<string, unknown>): Promise<unknown>;
   delete(key: unknown): Promise<unknown>;
-  where(w: Record<string, unknown>): { updateFirst(p: Record<string, unknown>): Promise<unknown> };
+  where(w: Record<string, unknown> | IdbAllRowsFilter): {
+    updateFirst(p: Record<string, unknown>): Promise<unknown>;
+    deleteAll(): { toArray(): Promise<unknown[]> };
+  };
 };
 
 /** Opens a fresh database and an ORM over `contract`. */
 async function setup(contract: { storage: { stores: object } }) {
   const name = `referential-action-queue-${++dbCounter}`;
   const db = await openDb(name, contract);
-  const executor = new TestExecutor(createIDBRuntimeDriver(name).create());
+  const executor = new RecordingExecutor(createIDBRuntimeDriver(name).create());
   const orm = idbOrm({ contract: contract as never, executor }) as unknown as Record<string, Loose>;
-  return { db, orm };
+  return { db, executor, orm };
 }
 
 let db: IDBDatabase | undefined;
 afterEach(() => db?.close());
+
+// ── Deep cascades ─────────────────────────────────────────────────────────────
+
+/**
+ * users ← posts (cascade) ← comments (cascade), and comments → users with
+ * the default action. The comment's own reference to the user is checked
+ * before the cascade through the post reaches the comment, whichever table
+ * sorts first, so Postgres rejects the delete.
+ */
+function blogContract(commentStore: string) {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      User: {
+        store: "users",
+        key: "id",
+        fields: { id: "String" },
+        relations: {
+          posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+          comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+        },
+      },
+      Post: {
+        store: "posts",
+        key: "id",
+        fields: { id: "String", authorId: "String" },
+        relations: {
+          author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] }, onDelete: "cascade" },
+          comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["postId"] } },
+        },
+      },
+      Comment: {
+        store: commentStore,
+        key: "id",
+        fields: { id: "String", postId: "String", userId: "String" },
+        relations: {
+          post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] }, onDelete: "cascade" },
+          user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] } },
+        },
+      },
+    },
+  });
+}
+
+describe("deep cascades", () => {
+  it.each([
+    ["comments table sorts first", "comments"],
+    ["posts table sorts first", "zcomments"],
+  ])("rejects a cascade that reaches a row another reference still blocks (%s)", async (_label, commentStore) => {
+    const env = await setup(blogContract(commentStore));
+    db = env.db;
+    const { orm } = env;
+    await orm["users"]!.create({ id: "u1" });
+    await orm["posts"]!.create({ id: "p1", authorId: "u1" });
+    await orm[commentStore]!.create({ id: "c1", postId: "p1", userId: "u1" });
+
+    await expect(orm["users"]!.delete("u1")).rejects.toThrow(/Cannot delete User 'u1'.*'comments'/);
+    expect(await getAllRows(env.db, "users")).toHaveLength(1);
+    expect(await getAllRows(env.db, "posts")).toHaveLength(1);
+    expect(await getAllRows(env.db, commentStore)).toHaveLength(1);
+  });
+
+  /**
+   * projects ← boards (cascade) ← cards (default action on the board), and
+   * cards → projects (cascade). Postgres deletes the boards, then the cards
+   * through their project, and only then checks the cards' boards, which no
+   * card references any more. Visiting each board's children before the
+   * project's other references would reject the delete.
+   */
+  it("passes a check that a cascade queued earlier has already satisfied", async () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Project: {
+          store: "projects",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            boards: { to: "Board", cardinality: "1:N", on: { local: ["id"], target: ["projectId"] } },
+            cards: { to: "Card", cardinality: "1:N", on: { local: ["id"], target: ["projectId"] } },
+          },
+        },
+        Board: {
+          store: "boards",
+          key: "id",
+          fields: { id: "String", projectId: "String" },
+          relations: {
+            project: {
+              to: "Project",
+              cardinality: "N:1",
+              on: { local: ["projectId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+            cards: { to: "Card", cardinality: "1:N", on: { local: ["id"], target: ["boardId"] } },
+          },
+        },
+        Card: {
+          store: "cards",
+          key: "id",
+          fields: { id: "String", boardId: "String", projectId: "String" },
+          relations: {
+            board: { to: "Board", cardinality: "N:1", on: { local: ["boardId"], target: ["id"] } },
+            project: {
+              to: "Project",
+              cardinality: "N:1",
+              on: { local: ["projectId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    const { orm } = env;
+    await orm["projects"]!.create({ id: "pr1" });
+    await orm["boards"]!.create({ id: "b1", projectId: "pr1" });
+    await orm["cards"]!.create({ id: "c1", boardId: "b1", projectId: "pr1" });
+
+    await orm["projects"]!.delete("pr1");
+
+    expect(await getAllRows(env.db, "projects")).toEqual([]);
+    expect(await getAllRows(env.db, "boards")).toEqual([]);
+    expect(await getAllRows(env.db, "cards")).toEqual([]);
+  });
+});
 
 // ── Constraint order ──────────────────────────────────────────────────────────
 
@@ -235,5 +391,610 @@ describe("null referenced fields", () => {
     await env.orm["orgs"]!.where({ id: "o1" }).updateFirst({ handle: null });
     await env.orm["orgs"]!.delete("o1");
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", orgId: "acme", orgHandle: null }]);
+  });
+});
+
+// ── Rows deleted in one statement ─────────────────────────────────────────────
+
+const treeContract = (onDelete?: "cascade") =>
+  defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Node: {
+        store: "nodes",
+        key: "id",
+        fields: { id: "String", parentId: "String?" },
+        relations: {
+          parent: {
+            to: "Node",
+            cardinality: "N:1",
+            on: { local: ["parentId"], target: ["id"] },
+            ...(onDelete ? { onDelete } : {}),
+          },
+          children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+        },
+      },
+    },
+  });
+
+describe("rows deleted in one statement", () => {
+  it("deletes a self-referencing tree through its cascades, children first", async () => {
+    const env = await setup(treeContract("cascade"));
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "a", parentId: null });
+    await env.orm["nodes"]!.create({ id: "b", parentId: "a" });
+    await env.orm["nodes"]!.create({ id: "c", parentId: "b" });
+    env.executor.writes.length = 0;
+
+    await env.orm["nodes"]!.delete("a");
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([]);
+    expect(env.executor.writes).toEqual(["nodes:delete:c", "nodes:delete:b", "nodes:delete:a"]);
+  });
+
+  it("deletes a whole tree with deleteAll when no relation cascades", async () => {
+    // Postgres deletes every matched row before it checks any reference, so
+    // a matched row never blocks another.
+    const env = await setup(treeContract());
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "a", parentId: null });
+    await env.orm["nodes"]!.create({ id: "b", parentId: "a" });
+    await env.orm["nodes"]!.create({ id: "c", parentId: "b" });
+    env.executor.writes.length = 0;
+
+    await env.orm["nodes"]!.where(all()).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "nodes")).toEqual([]);
+    expect(env.executor.writes).toEqual(["nodes:delete:a", "nodes:delete:b", "nodes:delete:c"].reverse());
+  });
+
+  it("still rejects deleteAll when a row it leaves references a matched row", async () => {
+    const env = await setup(treeContract());
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "a", parentId: null });
+    await env.orm["nodes"]!.create({ id: "b", parentId: "a" });
+
+    await expect(env.orm["nodes"]!.where({ id: "a" }).deleteAll().toArray()).rejects.toThrow(/Cannot delete Node 'a'/);
+    expect(await getAllRows(env.db, "nodes")).toHaveLength(2);
+  });
+
+  it("deletes children of matched rows before the matched rows they reference", async () => {
+    // `b` is matched and also a child of matched `a`. The sync server applies
+    // each delete on its own, so `b` must be deleted before `a`, or deleting
+    // `a` there would cascade to `b` first.
+    const env = await setup(treeContract("cascade"));
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "b", parentId: null });
+    await env.orm["nodes"]!.create({ id: "a", parentId: null });
+    await env.orm["nodes"]!.where({ id: "b" }).updateFirst({ parentId: "a" });
+    env.executor.writes.length = 0;
+
+    await env.orm["nodes"]!.where(all()).deleteAll().toArray();
+
+    expect(env.executor.writes).toEqual(["nodes:delete:b", "nodes:delete:a"]);
+  });
+
+  it("deletes a matched child before a matched parent that would set it to null", async () => {
+    // Deleting `a` first on the sync server would null `b.parentId` there
+    // before `b`'s own delete arrives.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Node: {
+          store: "nodes",
+          key: "id",
+          fields: { id: "String", parentId: "String?" },
+          relations: {
+            parent: {
+              to: "Node",
+              cardinality: "N:1",
+              on: { local: ["parentId"], target: ["id"] },
+              onDelete: "setNull",
+            },
+            children: { to: "Node", cardinality: "1:N", on: { local: ["id"], target: ["parentId"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["nodes"]!.create({ id: "a", parentId: null });
+    await env.orm["nodes"]!.create({ id: "b", parentId: "a" });
+    env.executor.writes.length = 0;
+
+    await env.orm["nodes"]!.where(all()).deleteAll().toArray();
+
+    expect(env.executor.writes).toEqual(["nodes:delete:b", "nodes:delete:a"]);
+  });
+
+  it("deletes rows that reference each other in a cascade cycle", async () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        A: {
+          store: "as",
+          key: "id",
+          fields: { id: "String", bId: "String?" },
+          relations: {
+            b: { to: "B", cardinality: "N:1", on: { local: ["bId"], target: ["id"] }, onDelete: "cascade" },
+            bs: { to: "B", cardinality: "1:N", on: { local: ["id"], target: ["aId"] } },
+          },
+        },
+        B: {
+          store: "bs",
+          key: "id",
+          fields: { id: "String", aId: "String?" },
+          relations: {
+            a: { to: "A", cardinality: "N:1", on: { local: ["aId"], target: ["id"] }, onDelete: "cascade" },
+            as: { to: "A", cardinality: "1:N", on: { local: ["id"], target: ["bId"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["as"]!.create({ id: "a1", bId: null });
+    await env.orm["bs"]!.create({ id: "b1", aId: "a1" });
+    await env.orm["as"]!.where({ id: "a1" }).updateFirst({ bId: "b1" });
+
+    await env.orm["as"]!.delete("a1");
+
+    expect(await getAllRows(env.db, "as")).toEqual([]);
+    expect(await getAllRows(env.db, "bs")).toEqual([]);
+  });
+
+  it("lets deleteAll remove a row that another matched row references", async () => {
+    // u1 features p2, which u2 wrote. Deleting both users cascades to p2,
+    // and u1, the only row that references p2, is deleted too.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", featuredPostId: "String?" },
+          relations: {
+            featuredPost: { to: "Post", cardinality: "N:1", on: { local: ["featuredPostId"], target: ["id"] } },
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+            featuredBy: { to: "User", cardinality: "1:N", on: { local: ["id"], target: ["featuredPostId"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u1", featuredPostId: null });
+    await env.orm["users"]!.create({ id: "u2", featuredPostId: null });
+    await env.orm["posts"]!.create({ id: "p2", authorId: "u2" });
+    await env.orm["users"]!.where({ id: "u1" }).updateFirst({ featuredPostId: "p2" });
+    env.executor.writes.length = 0;
+
+    await env.orm["users"]!.where(all()).deleteAll().toArray();
+
+    expect(await getAllRows(env.db, "users")).toEqual([]);
+    expect(await getAllRows(env.db, "posts")).toEqual([]);
+    // Each row is deleted before the row it references, as the sync server needs.
+    expect(env.executor.writes).toEqual(["users:delete:u1", "posts:delete:p2", "users:delete:u2"]);
+  });
+});
+
+// ── setDefault checks ─────────────────────────────────────────────────────────
+
+/**
+ * Post.author resets to "system" when its user is deleted. Post.editor is
+ * declared after it.
+ */
+const setDefaultContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    User: {
+      store: "users",
+      key: "id",
+      fields: { id: "String" },
+      relations: {
+        authored: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+        edited: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["editorId"] } },
+      },
+    },
+    Post: {
+      store: "posts",
+      key: "id",
+      fields: { id: "String", authorId: "String", editorId: "String?" },
+      fieldDefaults: { authorId: "system" },
+      relations: {
+        author: {
+          to: "User",
+          cardinality: "N:1",
+          on: { local: ["authorId"], target: ["id"] },
+          onDelete: "setDefault",
+        },
+        editor: { to: "User", cardinality: "N:1", on: { local: ["editorId"], target: ["id"] }, onDelete: "cascade" },
+      },
+    },
+  },
+});
+
+/**
+ * Child.(x, y) references Parent.(a, b) and resets to ("missing", "same").
+ * Child.(z, y), declared after it, references Parent.(c, b) and is set to
+ * null. The two foreign keys share y.
+ */
+function overlappingKeysContract() {
+  return defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: {
+      Parent: {
+        store: "parents",
+        key: "id",
+        fields: { id: "String", a: "String", b: "String", c: "String" },
+        indexes: { byAB: { keyPath: ["a", "b"], unique: true }, byCB: { keyPath: ["c", "b"], unique: true } },
+        relations: {
+          viaAB: { to: "Child", cardinality: "1:N", on: { local: ["a", "b"], target: ["x", "y"] } },
+          viaCB: { to: "Child", cardinality: "1:N", on: { local: ["c", "b"], target: ["z", "y"] } },
+        },
+      },
+      Child: {
+        store: "children",
+        key: "id",
+        fields: { id: "String", x: "String?", y: "String?", z: "String?" },
+        fieldDefaults: { x: "missing", y: "same" },
+        relations: {
+          ab: {
+            to: "Parent",
+            cardinality: "N:1",
+            on: { local: ["x", "y"], target: ["a", "b"] },
+            onDelete: "setDefault",
+          },
+          cb: { to: "Parent", cardinality: "N:1", on: { local: ["z", "y"], target: ["c", "b"] }, onDelete: "setNull" },
+        },
+      },
+    },
+  });
+}
+
+describe("setDefault checks", () => {
+  it("rejects a default whose row the same statement deletes", async () => {
+    const env = await setup(setDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["users"]!.create({ id: "u1" });
+    await env.orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: null });
+
+    await expect(env.orm["users"]!.where(all()).deleteAll().toArray()).rejects.toThrow(
+      /a referential action set .*, but no User with .* exists/
+    );
+    expect(await getAllRows(env.db, "users")).toHaveLength(2);
+    expect((await getAllRows(env.db, "posts"))[0]?.["authorId"]).toBe("u1");
+  });
+
+  it("looks up a default once for every child that takes it", async () => {
+    // A Decimal reference has no usable key range, so each lookup would scan the parent store.
+    const env = await setup(setDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    const readsToDeleteAuthorOf = async (postCount: number) => {
+      const author = `author-of-${postCount}`;
+      await env.orm["users"]!.create({ id: author });
+      for (let n = 0; n < postCount; n++) {
+        await env.orm["posts"]!.create({ id: `${author}-${n}`, authorId: author, editorId: null });
+      }
+      env.executor.reads.clear();
+      await env.orm["users"]!.delete(author);
+      return env.executor.reads.get("users");
+    };
+
+    expect(await readsToDeleteAuthorOf(5)).toBe(await readsToDeleteAuthorOf(1));
+    const posts = await getAllRows(env.db, "posts");
+    expect(posts.map((post) => post["authorId"])).toEqual(Array(6).fill("system"));
+  });
+
+  it("looks the default up again after a cascade deletes its row", async () => {
+    // Deleting "a" and "b" resets both posts to "system" and queues a check for
+    // each. Between the two checks, the cascade through "a-report" deletes "system".
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", bossId: "String?" },
+          relations: {
+            boss: { to: "User", cardinality: "N:1", on: { local: ["bossId"], target: ["id"] }, onDelete: "cascade" },
+            reports: { to: "User", cardinality: "1:N", on: { local: ["id"], target: ["bossId"] } },
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String" },
+          fieldDefaults: { authorId: "system" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "a", bossId: null });
+    await env.orm["users"]!.create({ id: "b", bossId: null });
+    await env.orm["users"]!.create({ id: "a-report", bossId: "a" });
+    await env.orm["users"]!.create({ id: "system", bossId: "a-report" });
+    await env.orm["posts"]!.create({ id: "p1", authorId: "a" });
+    await env.orm["posts"]!.create({ id: "p2", authorId: "b" });
+
+    await expect(env.orm["users"]!.where({ bossId: null }).deleteAll().toArray()).rejects.toThrow(
+      /a referential action set Post 'p2' .*, but no User with .* exists/
+    );
+    expect(await getAllRows(env.db, "users")).toHaveLength(4);
+  });
+
+  it("skips the check for a child that a later action deletes", async () => {
+    // The author reset runs first and queues its check. The editor cascade
+    // then deletes the post, so Postgres skips the check, and the missing
+    // "system" user doesn't matter.
+    const env = await setup(setDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u1" });
+    await env.orm["posts"]!.create({ id: "p1", authorId: "u1", editorId: "u1" });
+
+    await env.orm["users"]!.delete("u1");
+
+    expect(await getAllRows(env.db, "users")).toEqual([]);
+    expect(await getAllRows(env.db, "posts")).toEqual([]);
+  });
+
+  it("rejects a default equal to the deleted row's key before a later cascade deletes the child", async () => {
+    // The reset leaves the post referencing the deleted "system" user.
+    // Postgres checks for that right after the action and rejects the
+    // delete, before the editor cascade can remove the post.
+    const env = await setup(setDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["posts"]!.create({ id: "p1", authorId: "system", editorId: "system" });
+
+    await expect(env.orm["users"]!.delete("system")).rejects.toThrow(
+      /Cannot delete User 'system': child records exist/
+    );
+    expect(await getAllRows(env.db, "users")).toEqual([{ id: "system" }]);
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorId: "system", editorId: "system" }]);
+  });
+
+  it("checks the child's foreign keys as a later action leaves them", async () => {
+    // The first action sets (x, y) to ("missing", "same"). The second nulls
+    // (z, y), which nulls y too, so (x, y) references nothing under MATCH
+    // SIMPLE. Postgres checks only the row's latest version and commits.
+    const contract = overlappingKeysContract();
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["parents"]!.create({ id: "p", a: "pa", b: "same", c: "pc" });
+    await env.orm["children"]!.create({ id: "k", x: "pa", y: "same", z: "pc" });
+
+    await env.orm["parents"]!.delete("p");
+
+    expect(await getAllRows(env.db, "parents")).toEqual([]);
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "missing", y: null, z: null }]);
+  });
+
+  it("skips the check of an earlier write when a cascade deletes the row before the later write's check", async () => {
+    // Deleting "a" resets the post to the missing "system" user and queues a
+    // check. Deleting "b" cascades to the badge, then nulls the editor and
+    // queues a second check. Postgres skips the first check because the post
+    // changed again, and the badge's cascade deletes the post before the second.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            badges: { to: "Badge", cardinality: "1:N", on: { local: ["id"], target: ["userId"] } },
+            authored: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+            edited: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["editorId"] } },
+          },
+        },
+        Badge: {
+          store: "badges",
+          key: "id",
+          fields: { id: "String", userId: "String" },
+          relations: {
+            user: { to: "User", cardinality: "N:1", on: { local: ["userId"], target: ["id"] }, onDelete: "cascade" },
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["badgeId"] } },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String", editorId: "String?", badgeId: "String" },
+          fieldDefaults: { authorId: "system" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+            editor: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["editorId"], target: ["id"] },
+              onDelete: "setNull",
+            },
+            badge: { to: "Badge", cardinality: "N:1", on: { local: ["badgeId"], target: ["id"] }, onDelete: "cascade" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "a" });
+    await env.orm["users"]!.create({ id: "b" });
+    await env.orm["badges"]!.create({ id: "g", userId: "b" });
+    await env.orm["posts"]!.create({ id: "p", authorId: "a", editorId: "b", badgeId: "g" });
+
+    await env.orm["users"]!.where(all()).deleteAll().toArray();
+
+    for (const store of ["users", "badges", "posts"]) expect(await getAllRows(env.db, store)).toEqual([]);
+  });
+
+  it("still checks a foreign key an earlier action set when a later action writes the row again", async () => {
+    // The first action sets x to "missing" and the second nulls z. Postgres
+    // checks every foreign key of a row version the transaction wrote, so the
+    // dangling x is rejected even though the second write didn't touch it.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            xs: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["x"] } },
+            zs: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["z"] } },
+          },
+        },
+        Child: {
+          store: "children",
+          key: "id",
+          fields: { id: "String", x: "String", z: "String?" },
+          fieldDefaults: { x: "missing" },
+          relations: {
+            xUser: { to: "User", cardinality: "N:1", on: { local: ["x"], target: ["id"] }, onDelete: "setDefault" },
+            zUser: { to: "User", cardinality: "N:1", on: { local: ["z"], target: ["id"] }, onDelete: "setNull" },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u" });
+    await env.orm["children"]!.create({ id: "k", x: "u", z: "u" });
+
+    await expect(env.orm["users"]!.delete("u")).rejects.toThrow(
+      /FK violation on relation 'xUser': a referential action set Child 'k' to x='missing'/
+    );
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "u", z: "u" }]);
+  });
+
+  it("checks another model's foreign key on the reset field inside the same transaction", async () => {
+    // Child.x references both User.id and Team.id. Resetting x through the
+    // user relation must check the team relation too, so the delete opens
+    // the teams store as well.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String" },
+          relations: { children: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["x"] } } },
+        },
+        Team: {
+          store: "teams",
+          key: "id",
+          fields: { id: "String" },
+          relations: { children: { to: "Child", cardinality: "1:N", on: { local: ["id"], target: ["x"] } } },
+        },
+        Child: {
+          store: "children",
+          key: "id",
+          fields: { id: "String", x: "String" },
+          fieldDefaults: { x: "system" },
+          relations: {
+            user: { to: "User", cardinality: "N:1", on: { local: ["x"], target: ["id"] }, onDelete: "setDefault" },
+            team: { to: "Team", cardinality: "N:1", on: { local: ["x"], target: ["id"] } },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "system" });
+    await env.orm["users"]!.create({ id: "u" });
+    await env.orm["teams"]!.create({ id: "u" });
+    await env.orm["children"]!.create({ id: "k", x: "u" });
+
+    await expect(env.orm["users"]!.delete("u")).rejects.toThrow(
+      /FK violation on relation 'team': a referential action set Child 'k' to x='system', but no Team/
+    );
+    await env.orm["teams"]!.create({ id: "system" });
+    await env.orm["users"]!.delete("u");
+    expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "system" }]);
+  });
+
+  it("skips building the default patch when no child matches, including for a null referenced tuple", async () => {
+    const noDefaultContract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", code: "String?" },
+          indexes: { byCode: { keyPath: "code", unique: true } },
+          relations: {
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["code"], target: ["authorCode"] } },
+          },
+        },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorCode: "String" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorCode"], target: ["code"] },
+              onDelete: "setDefault",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(noDefaultContract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u-null", code: null });
+    await env.orm["users"]!.create({ id: "u-empty", code: "empty" });
+    await env.orm["users"]!.create({ id: "u-used", code: "used" });
+    await env.orm["posts"]!.create({ id: "p1", authorCode: "used" });
+
+    // Postgres accepts both deletes because no child references either user.
+    await env.orm["users"]!.delete("u-null");
+    await env.orm["users"]!.delete("u-empty");
+    // A matching child still requires a declared literal default.
+    await expect(env.orm["users"]!.delete("u-used")).rejects.toThrow(/no default is registered/i);
+
+    expect(await getAllRows(env.db, "users")).toEqual([{ id: "u-used", code: "used" }]);
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorCode: "used" }]);
   });
 });

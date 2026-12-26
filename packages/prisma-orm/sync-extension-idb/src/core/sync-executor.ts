@@ -78,7 +78,7 @@ function isMutationAst(ast: IdbQueryAst): ast is MutationAst {
 
 /**
  * `getNextBatch` sorts outbox events by `createdAt` ascending for FIFO push
- * order — load-bearing for cascades: `applyReferentialActionsForRow` writes
+ * order — load-bearing for cascades: a delete with referential actions writes
  * a child row's outbox event (e.g. a cascade-deleted Todo) before its
  * parent's (the Board being deleted), and the server-side ownership check
  * for that child's delete walks Todo→Board→User, which only resolves while
@@ -462,7 +462,7 @@ export class SyncInterceptorExecutor implements IdbQueryExecutorWithTransaction 
  * directly against it (`add`, `update`, `delete`, `scan-write`) — this is
  * how `executeScalarCreateWithFkValidation`/`executeDeleteWithReferentialActions`/
  * `executeScalarUpdateWithFkValidation` (single-model writes gated by FK
- * validation or referential actions), `applyReferentialActionsForRow`
+ * validation or referential actions), the `onDelete` actions of a delete
  * (cascade/setNull on children when a parent is deleted), and the nested
  * relation-mutation-callback writes (`rel.create(...)`, `rel.connect(...)`,
  * `rel.disconnect(...)` via `executeNestedCreateMutation`/
