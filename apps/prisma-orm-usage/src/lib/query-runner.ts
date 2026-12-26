@@ -1,4 +1,4 @@
-import { and, not, or } from "@prisma-idb/client-idb/orm";
+import { all, and, not, or } from "@prisma-idb/client-idb/orm";
 
 /**
  * Evaluates an expression with the ORM, filter operators, and transaction in
@@ -7,14 +7,15 @@ import { and, not, or } from "@prisma-idb/client-idb/orm";
  */
 export async function runQuery(query: string, orm: unknown, transaction: unknown): Promise<string> {
   const body = `return (async () => {\n  return (${query});\n})();`;
-  const fn = new Function("orm", "and", "or", "not", "transaction", body) as (
+  const fn = new Function("orm", "all", "and", "or", "not", "transaction", body) as (
     ormArg: unknown,
+    allFn: unknown,
     andFn: unknown,
     orFn: unknown,
     notFn: unknown,
     transactionFn: unknown
   ) => Promise<unknown>;
-  let raw = await fn(orm, and, or, not, transaction);
+  let raw = await fn(orm, all, and, or, not, transaction);
 
   // Query results expose toArray(); drain them so the output contains rows.
   if (raw && typeof (raw as Record<string, unknown>)["toArray"] === "function") {

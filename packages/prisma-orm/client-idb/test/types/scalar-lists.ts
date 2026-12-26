@@ -5,6 +5,7 @@ import type { NamespaceId } from "@prisma/orm-framework/contract/types";
 import type { IdbContractWithTypeMaps, IdbTypeMaps } from "@prisma-idb/target-idb/pack";
 import type { IdbClient } from "../../src/exports/client";
 import type { CreateInput, DefaultModelRow, IdbContract, IdbUpdateAccessor } from "../../src/exports/orm";
+import { all } from "../../src/exports/orm";
 
 type Row = {
   id: string;
@@ -72,18 +73,20 @@ expectTypeOf<keyof IdbUpdateAccessor<IdbContract, "Sample">["strings"]>().toEqua
 db.orm.samples.create(required);
 db.orm.samples.createAll([row]);
 db.orm.samples.createCount([row]);
-db.orm.samples.update((u) => [
-  u.strings.push("a"),
-  u.ints.push(1),
-  u.bigints.push(1n),
-  u.floats.push(1.5),
-  u.decimals.push("1"),
-  u.booleans.push(true),
-  u.dates.push(new Date()),
-  u.bytes.push(new Uint8Array()),
-  u.json.push({ a: 1 }),
-  u.roles.push("ADMIN"),
-]);
+db.orm.samples
+  .where(all())
+  .update((u) => [
+    u.strings.push("a"),
+    u.ints.push(1),
+    u.bigints.push(1n),
+    u.floats.push(1.5),
+    u.decimals.push("1"),
+    u.booleans.push(true),
+    u.dates.push(new Date()),
+    u.bytes.push(new Uint8Array()),
+    u.json.push({ a: 1 }),
+    u.roles.push("ADMIN"),
+  ]);
 db.orm.samples.where({ id: "a" }).updateAll((u) => [u.dates.pull(new Date()), u.bytes.addToSet(new Uint8Array())]);
 db.orm.samples.where({ id: "a" }).updateCount((u) => [u.strings.set(["a"]), u.roles.pop(-1)]);
 db.orm.samples.upsert({ where: { id: "a" }, create: row, update: (u) => [u.strings.push("b")] });
@@ -93,26 +96,26 @@ expectTypeOf(db.orm.samples.select("id").first()).resolves.toMatchTypeOf<{ id: s
 // @ts-expect-error Non-defaulted lists are required on create.
 db.orm.samples.create({ id: "missing" });
 // @ts-expect-error push takes a single element, not a list of elements.
-db.orm.samples.update((u) => [u.strings.push(["a"])]);
+db.orm.samples.where(all()).update((u) => [u.strings.push(["a"])]);
 // @ts-expect-error The DateTime codec takes a native Date.
-db.orm.samples.update((u) => [u.dates.push("2026-01-01")]);
+db.orm.samples.where(all()).update((u) => [u.dates.push("2026-01-01")]);
 // @ts-expect-error Enum membership stays narrow in list updates.
-db.orm.samples.update((u) => [u.roles.addToSet("OWNER")]);
-db.orm.samples.update((u) => [u.scalarJson.set({ a: 1 }), u.scalarJson.set([1]), u.label.set("a")]);
+db.orm.samples.where(all()).update((u) => [u.roles.addToSet("OWNER")]);
+db.orm.samples.where(all()).update((u) => [u.scalarJson.set({ a: 1 }), u.scalarJson.set([1]), u.label.set("a")]);
 // @ts-expect-error Scalar JSON fields do not support list operations.
-db.orm.samples.update((u) => [u.scalarJson.push(1)]);
+db.orm.samples.where(all()).update((u) => [u.scalarJson.push(1)]);
 // @ts-expect-error Scalar JSON fields do not support list operations.
-db.orm.samples.update((u) => [u.scalarJson.pull(1)]);
+db.orm.samples.where(all()).update((u) => [u.scalarJson.pull(1)]);
 // @ts-expect-error Scalar JSON fields do not support list operations.
-db.orm.samples.update((u) => [u.scalarJson.addToSet(1)]);
+db.orm.samples.where(all()).update((u) => [u.scalarJson.addToSet(1)]);
 // @ts-expect-error Scalar JSON fields do not support list operations.
-db.orm.samples.update((u) => [u.scalarJson.pop(1)]);
+db.orm.samples.where(all()).update((u) => [u.scalarJson.pop(1)]);
 // @ts-expect-error Scalar strings do not support list operations.
-db.orm.samples.update((u) => [u.label.push("a")]);
+db.orm.samples.where(all()).update((u) => [u.label.push("a")]);
 // @ts-expect-error Primary keys are immutable.
-db.orm.samples.update((u) => [u.id.set("b")]);
+db.orm.samples.where(all()).update((u) => [u.id.set("b")]);
 // @ts-expect-error Required lists cannot be unset.
-db.orm.samples.update((u) => [u.strings.unset()]);
+db.orm.samples.where(all()).update((u) => [u.strings.unset()]);
 // @ts-expect-error Legacy scalar-list operators are absent from the pinned Prisma 8 API.
 db.orm.samples.where((m) => m.strings.has("a"));
 // @ts-expect-error Text predicates are not list predicates.

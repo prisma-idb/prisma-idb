@@ -13,7 +13,7 @@ test.describe("updateCount()", () => {
     await runner.run(
       `orm.users.create({ id: "u2", name: "Bob",   email: "b@x.com", bio: null, score: 20, active: true, joinedAt: new Date() })`
     );
-    const n = await runner.run(`orm.users.updateCount({ active: false })`);
+    const n = await runner.run(`orm.users.where(all()).updateCount({ active: false })`);
     expect(n).toBe(2);
   });
 
@@ -40,7 +40,7 @@ test.describe("updateCount()", () => {
     await runner.run(
       `orm.users.create({ id: "u1", name: "Alice", email: "a@x.com", bio: null, score: 10, active: true, joinedAt: new Date() })`
     );
-    await runner.run(`orm.users.updateCount({ score: 99 })`);
+    await runner.run(`orm.users.where(all()).updateCount({ score: 99 })`);
     const row = (await runner.run(`orm.users.findUnique("u1")`)) as Record<string, unknown>;
     expect(row).toMatchObject({ score: 99 });
   });

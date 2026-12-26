@@ -11,6 +11,7 @@ import idbFamily from "@prisma-idb/family-idb/pack";
 import idbTarget from "@prisma-idb/target-idb/pack";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
+import { all } from "../src/exports/orm";
 
 const cases = [
   { scalar: "String", first: "a", equal: "a", second: "b" },
@@ -69,20 +70,38 @@ describe.each(cases)("$scalar lists", ({ scalar, first, equal, second }) => {
   it("runs set, single push, addToSet, pull and both pop directions", async () => {
     const { samples } = await fixture(scalar);
     await samples.create({ id: "a", values: [first] });
-    expect((await samples.update((u) => [u["values"]!.addToSet(second)]))?.["values"]).toEqual([first, second]);
-    expect((await samples.update((u) => [u["values"]!.set([first, first])]))?.["values"]).toEqual([first, first]);
-    expect((await samples.update((u) => [u["values"]!.push(second)]))?.["values"]).toEqual([first, first, second]);
-    expect((await samples.update((u) => [u["values"]!.addToSet(equal)]))?.["values"]).toEqual([first, first, second]);
+    expect((await samples.where(all()).update((u) => [u["values"]!.addToSet(second)]))?.["values"]).toEqual([
+      first,
+      second,
+    ]);
+    expect((await samples.where(all()).update((u) => [u["values"]!.set([first, first])]))?.["values"]).toEqual([
+      first,
+      first,
+    ]);
+    expect((await samples.where(all()).update((u) => [u["values"]!.push(second)]))?.["values"]).toEqual([
+      first,
+      first,
+      second,
+    ]);
+    expect((await samples.where(all()).update((u) => [u["values"]!.addToSet(equal)]))?.["values"]).toEqual([
+      first,
+      first,
+      second,
+    ]);
     if (scalar === "Json") {
       // pull compares complete elements: a partial object must preserve the larger objects.
-      expect((await samples.update((u) => [u["values"]!.pull({ a: 1 })]))?.["values"]).toEqual([first, first, second]);
+      expect((await samples.where(all()).update((u) => [u["values"]!.pull({ a: 1 })]))?.["values"]).toEqual([
+        first,
+        first,
+        second,
+      ]);
     }
-    expect((await samples.update((u) => [u["values"]!.pull(equal)]))?.["values"]).toEqual([second]);
-    expect((await samples.update((u) => [u["values"]!.pop(1)]))?.["values"]).toEqual([]);
-    await samples.update({ values: [first, second] });
-    expect((await samples.update((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([second]);
-    await samples.update({ values: [] });
-    expect((await samples.update((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([]);
+    expect((await samples.where(all()).update((u) => [u["values"]!.pull(equal)]))?.["values"]).toEqual([second]);
+    expect((await samples.where(all()).update((u) => [u["values"]!.pop(1)]))?.["values"]).toEqual([]);
+    await samples.where(all()).update({ values: [first, second] });
+    expect((await samples.where(all()).update((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([second]);
+    await samples.where(all()).update({ values: [] });
+    expect((await samples.where(all()).update((u) => [u["values"]!.pop(-1)]))?.["values"]).toEqual([]);
   });
 
   it("resolves each bulk and upsert operation against its own row", async () => {
@@ -94,11 +113,11 @@ describe.each(cases)("$scalar lists", ({ scalar, first, equal, second }) => {
       ])
       .toArray();
     const rows = await samples
-      .where({})
+      .where(all())
       .updateAll((u) => [u["values"]!.push(first)])
       .toArray();
     expect(rows.map((row) => row["values"])).toEqual([[first], [second, first]]);
-    expect(await samples.where({}).updateCount((u) => [u["values"]!.addToSet(equal)])).toBe(2);
+    expect(await samples.where(all()).updateCount((u) => [u["values"]!.addToSet(equal)])).toBe(2);
     expect(
       (
         await samples.upsert({
@@ -164,10 +183,14 @@ it("rejects unsupported list filters and operations even without matches", async
       .all()
       .toArray()
   ).rejects.toThrow(/Unsupported operator/);
-  await expect(samples.update((u) => [u["values"]!.push(["x"])])).rejects.toThrow();
-  await expect(samples.update((u) => [u["values"]!.pop(0 as 1)])).rejects.toThrow(/pop/);
-  await expect(samples.update(() => [{ operator: "$unset", field: "values" }])).rejects.toThrow(/cannot be unset/);
-  await expect(samples.update((u) => [u["values"]!.push("x"), u["values"]!.pop(1)])).rejects.toThrow(/Conflicting/);
+  await expect(samples.where(all()).update((u) => [u["values"]!.push(["x"])])).rejects.toThrow();
+  await expect(samples.where(all()).update((u) => [u["values"]!.pop(0 as 1)])).rejects.toThrow(/pop/);
+  await expect(samples.where(all()).update(() => [{ operator: "$unset", field: "values" }])).rejects.toThrow(
+    /cannot be unset/
+  );
+  await expect(samples.where(all()).update((u) => [u["values"]!.push("x"), u["values"]!.pop(1)])).rejects.toThrow(
+    /Conflicting/
+  );
 });
 
 it("rejects invalid Json list pushes and prior elements that are no longer valid", async () => {
@@ -195,7 +218,7 @@ it("captures a Json list operand before a pending update reads the row", async (
   const { samples } = await fixture("Json");
   await samples.create({ id: "a", values: [] });
   const value: { nested: (number | undefined)[] } = { nested: [1] };
-  const pending = samples.update((u) => [u["values"]!.push(value)]);
+  const pending = samples.where(all()).update((u) => [u["values"]!.push(value)]);
   value.nested[0] = undefined;
   expect((await pending)?.["values"]).toEqual([{ nested: [1] }]);
 });
@@ -204,8 +227,10 @@ it("matches JSON list elements supplied from another realm", async () => {
   const { samples } = await fixture("Json");
   await samples.create({ id: "a", values: [{ nested: [-0] }] });
   const value: unknown = runInNewContext("({ nested: [-0] })");
-  expect((await samples.update((u) => [u["values"]!.addToSet(value)]))?.["values"]).toEqual([{ nested: [-0] }]);
-  expect((await samples.update((u) => [u["values"]!.pull(value)]))?.["values"]).toEqual([]);
+  expect((await samples.where(all()).update((u) => [u["values"]!.addToSet(value)]))?.["values"]).toEqual([
+    { nested: [-0] },
+  ]);
+  expect((await samples.where(all()).update((u) => [u["values"]!.pull(value)]))?.["values"]).toEqual([]);
 });
 
 it("refuses to compare an invalid legacy JSON list and allows replacing it", async () => {
@@ -219,9 +244,9 @@ it("refuses to compare an invalid legacy JSON list and allows replacing it", asy
       record: { id: "legacy", values: [cyclic], defaulted: [] },
     } as never)
   );
-  await expect(samples.update((u) => [u["values"]!.addToSet(2)])).rejects.toThrow(/JSON-compatible value/);
-  await expect(samples.update((u) => [u["values"]!.pull(2)])).rejects.toThrow(/JSON-compatible value/);
-  expect((await samples.update({ values: [2] }))?.["values"]).toEqual([2]);
+  await expect(samples.where(all()).update((u) => [u["values"]!.addToSet(2)])).rejects.toThrow(/JSON-compatible value/);
+  await expect(samples.where(all()).update((u) => [u["values"]!.pull(2)])).rejects.toThrow(/JSON-compatible value/);
+  expect((await samples.where(all()).update({ values: [2] }))?.["values"]).toEqual([2]);
 });
 
 it("does not reinterpret unmigrated missing lists as empty", async () => {
@@ -231,7 +256,7 @@ it("does not reinterpret unmigrated missing lists as empty", async () => {
   );
   expect(await samples.findUnique("old")).toEqual({ id: "old" });
   expect(await samples.where((m) => m["values"]!.eq([])).all()).toEqual([]);
-  await expect(samples.update((u) => [u["values"]!.push("x")])).rejects.toThrow(/migrate the store first/);
+  await expect(samples.where(all()).update((u) => [u["values"]!.push("x")])).rejects.toThrow(/migrate the store first/);
   expect(await samples.select("id").all()).toEqual([{ id: "old" }]);
 });
 
@@ -245,7 +270,7 @@ it("clones declared defaults and rolls back a bulk operation if a later stored l
   );
   await expect(
     samples
-      .where({})
+      .where(all())
       .updateAll((u) => [u["values"]!.push("x")])
       .toArray()
   ).rejects.toThrow(/migrate the store first/);

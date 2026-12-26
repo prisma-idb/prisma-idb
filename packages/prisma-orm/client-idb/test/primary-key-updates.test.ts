@@ -6,6 +6,7 @@ import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { fieldFilter as f } from "@prisma-idb/adapter-idb/runtime";
 import { createAutoMigratingIdbClient, type IdbClient } from "../src/exports/client-auto";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
+import { all } from "../src/exports/orm";
 
 const contract = defineContract({
   family: idbFamilyPack,
@@ -57,7 +58,7 @@ describe("primary-key updates", () => {
   }
 
   it("allows a patch that repeats the existing primary key", async () => {
-    expect(await client.orm["items"]!.where({}).updateAll(repeatedKeyPatch).toArray()).toEqual([
+    expect(await client.orm["items"]!.where(all()).updateAll(repeatedKeyPatch).toArray()).toEqual([
       { ...original, label: "y" },
     ]);
   });
@@ -66,7 +67,7 @@ describe("primary-key updates", () => {
     expect(await client.orm["items"]!.where({ id: "missing" }).updateAll(changedKeyPatch).toArray()).toEqual([]);
   });
   it("updateCount rejects a key change without writing", async () => {
-    await expect(client.orm["items"]!.where({}).updateCount(changedKeyPatch)).rejects.toMatchObject({
+    await expect(client.orm["items"]!.where(all()).updateCount(changedKeyPatch)).rejects.toMatchObject({
       code: "PRIMARY_KEY_CHANGE_UNSUPPORTED",
     });
     expect(await client.orm["items"]!.all().toArray()).toEqual([original]);
@@ -84,7 +85,7 @@ describe("primary-key updates", () => {
   it("updateAll rolls back an earlier match that repeated its own key", async () => {
     const second = { id: "i2", serial: 2, label: "x" };
     await client.orm["items"]!.create(second);
-    await expect(client.orm["items"]!.where({}).updateAll(repeatedKeyPatch).toArray()).rejects.toMatchObject({
+    await expect(client.orm["items"]!.where(all()).updateAll(repeatedKeyPatch).toArray()).rejects.toMatchObject({
       code: "PRIMARY_KEY_CHANGE_UNSUPPORTED",
     });
     expect(await client.orm["items"]!.all().toArray()).toEqual([original, second]);

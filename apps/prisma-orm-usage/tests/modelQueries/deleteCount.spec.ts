@@ -13,7 +13,7 @@ test.describe("deleteCount()", () => {
     await runner.run(
       `orm.users.create({ id: "u2", name: "Bob",   email: "b@x.com", bio: null, score: 20, active: true, joinedAt: new Date() })`
     );
-    const n = await runner.run(`orm.users.deleteCount()`);
+    const n = await runner.run(`orm.users.where(all()).deleteCount()`);
     expect(n).toBe(2);
   });
 
@@ -29,7 +29,7 @@ test.describe("deleteCount()", () => {
     await runner.run(
       `orm.users.create({ id: "u1", name: "Alice", email: "a@x.com", bio: null, score: 10, active: true, joinedAt: new Date() })`
     );
-    await runner.run(`orm.users.deleteCount()`);
+    await runner.run(`orm.users.where(all()).deleteCount()`);
     const remaining = (await runner.run(`orm.users.all()`)) as unknown[];
     expect(remaining).toHaveLength(0);
   });

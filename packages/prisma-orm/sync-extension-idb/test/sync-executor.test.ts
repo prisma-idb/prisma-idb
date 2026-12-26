@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
-import type { IdbContract, IdbQueryExecutor } from "@prisma-idb/client-idb/orm";
+import { all, type IdbContract, type IdbQueryExecutor } from "@prisma-idb/client-idb/orm";
 import { createSyncIdbClient, getNextBatch } from "../src/exports/client";
 import { SyncInterceptorExecutor } from "../src/core/sync-executor";
 import { asAccessors, createTestSyncClient, keyGet, scanAll, testContract, testDbName } from "./helpers";
@@ -456,7 +456,7 @@ describe("SyncInterceptorExecutor.transaction() — relational mutations", () =>
     await users.create({ id: "u3", name: "Carol" });
 
     await users.where({ name: "Alice" }).updateAll({ name: "Alicia" }).toArray();
-    await users.updateAll({ name: "Everyone" }).toArray(); // no filter — touches all 3
+    await users.where(all()).updateAll({ name: "Everyone" }).toArray(); // touches all 3
 
     const outbox = (await scanAll(client, "_idb_sync_outbox")) as {
       operation: string;
@@ -606,7 +606,7 @@ describe("SyncInterceptorExecutor — rejected primary-key changes", () => {
         const result =
           operation === "update"
             ? users.where({ id: "u1" }).update({ id: "u2" })
-            : users.updateAll({ id: "u2" }).toArray();
+            : users.where(all()).updateAll({ id: "u2" }).toArray();
         await expect(result).rejects.toMatchObject({ code: "PRIMARY_KEY_CHANGE_UNSUPPORTED" });
         expect(await scanAll(client, "users")).toEqual([{ id: "u1", name: "Alice" }]);
         expect(await scanAll(client, "_idb_sync_outbox")).toEqual(outbox);

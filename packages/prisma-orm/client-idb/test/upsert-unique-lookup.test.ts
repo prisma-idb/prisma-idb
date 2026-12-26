@@ -94,18 +94,22 @@ describe("upsert unique lookup validation", () => {
     db.close();
   });
 
-  it.each([
+  const notUnique = /upsert.*complete primary key or unique index/i;
+  const undefinedValue = /value for field "\w+" is undefined/;
+  const notAFilter = /expected an object of field values/;
+
+  it.each<[string, unknown, RegExp?]>([
     ["empty", {}],
-    ["missing filter", undefined],
-    ["null filter", null],
+    ["missing filter", undefined, notAFilter],
+    ["null filter", null, notAFilter],
     ["ambiguous nonunique index", { name: "shared" }],
     ["unmatched nonunique index", { name: "missing" }],
     ["single current match on nonunique index", { name: "shared", id: "m1" }],
     ["incomplete primary key", { orgId: "o1" }],
-    ["undefined primary key member", { orgId: "o1", id: undefined }],
+    ["undefined primary key member", { orgId: "o1", id: undefined }, undefinedValue],
     ["incomplete unique index", { code: "one" }],
     ["null unique key", { email: null }],
-    ["undefined unique key", { email: undefined }],
+    ["undefined unique key", { email: undefined }, undefinedValue],
     ["null compound unique member", { orgId: "o1", code: null }],
     ["empty multi-entry unique key", { tags: [] }],
     ["nonempty multi-entry unique key", { tags: ["new"] }],
@@ -114,12 +118,12 @@ describe("upsert unique lookup validation", () => {
     ["invalid date key", { email: new Date(NaN) }],
     ["inherited unique key", Object.create({ email: "one@example.com" })],
     ["non-enumerable unique key", Object.defineProperty({}, "email", { value: "one@example.com" })],
-  ])("rejects %s before opening a transaction or changing rows", async (_name, where) => {
+  ])("rejects %s before opening a transaction or changing rows", async (_name, where, message = notUnique) => {
     const before = await members.all().toArray();
     const transaction = vi.spyOn(executor, "transaction");
     const query = vi.spyOn(executor, "query");
     await expect(members.upsert({ where: where as never, create, update: { name: "updated" } })).rejects.toThrow(
-      /upsert.*complete primary key or unique index/i
+      message
     );
     expect(transaction).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();

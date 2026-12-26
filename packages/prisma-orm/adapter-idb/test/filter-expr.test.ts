@@ -176,9 +176,8 @@ describe("shorthandToFilterExpr", () => {
     expect(e).toEqual({ kind: "null-check", field: "bio", isNull: true });
   });
 
-  it("drops undefined entries entirely", () => {
-    const e = shorthandToFilterExpr({ name: "Alice", bio: undefined });
-    expect(e).toEqual({ kind: "field", field: "name", op: "eq", value: "Alice" });
+  it("keeps undefined entries, so that the ORM client can refuse them", () => {
+    expect(shorthandToFilterExpr({ bio: undefined })).toEqual(fieldFilter("bio", "eq", undefined));
   });
 });
 

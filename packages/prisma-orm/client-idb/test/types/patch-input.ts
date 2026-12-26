@@ -10,6 +10,7 @@ import type {
   MutationUpdateInput,
   PatchInput,
 } from "../../src/exports/orm";
+import { all } from "../../src/exports/orm";
 
 type KeyPaths = {
   Parent: "id";
@@ -93,7 +94,8 @@ type UpdateInputs<M extends keyof Rows> = {
     };
     const empty: UpdateInputs<"Parent"> = { update: {}, updateAll: {}, updateCount: {}, upsert: {} };
     // Compile actual calls without needing an accessor at runtime.
-    const call = (parent: Accessor<"Parent">) => parent.update({ children: (rel) => rel.connect({ id: "c1" }) });
+    const call = (parent: Accessor<"Parent">) =>
+      parent.where({ id: "p1" }).update({ children: (rel) => rel.connect({ id: "c1" }) });
     // @ts-expect-error — relation callbacks must not restore primary-key updates.
     const key: UpdateInputs<"Parent">["update"] = { id: "changed", ...connect };
     // @ts-expect-error — only declared relations accept callbacks.
@@ -299,9 +301,11 @@ type UpdateInputs<M extends keyof Rows> = {
     void filtered.updateAll({ title: "published" });
     void filtered.orderBy({ title: "asc" }).updateCount({ title: "published" });
     void filtered.select("id").deleteAll();
-    void items.where({}).deleteCount();
+    void items.where(all()).deleteCount();
     // A filtered accessor still fits where an unfiltered one is expected.
     const unfiltered: Accessor<"Single"> = filtered;
+    // @ts-expect-error — update needs a where() first.
+    void items.update({ title: "published" });
     // @ts-expect-error — updateAll needs a where() first.
     void items.updateAll({ title: "published" });
     // @ts-expect-error — updateCount needs a where() first.

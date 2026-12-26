@@ -13,8 +13,7 @@ import type {
   IdbFindUniqueAst,
   IdbQueryAst,
 } from "@prisma-idb/adapter-idb/runtime";
-import { shorthandToFilterExpr } from "@prisma-idb/adapter-idb/runtime";
-import { assertKnownFilterFields, snapshotFilterExpr } from "./filter-fields";
+import { assertValidFilter, filterFromObject, snapshotFilterExpr } from "./filter-fields";
 import {
   type CreateInput,
   type DefaultModelRow,
@@ -48,6 +47,7 @@ import {
   isIncludeScalar,
   mergeAccessorState,
 } from "./store-state";
+import { isAllRowsFilter, type IdbAllRowsFilter } from "./filters";
 import { combineFilterExprs } from "./query-shaping";
 import {
   assertValidAggregateSpec,
@@ -64,7 +64,11 @@ import { assertUniqueLookup, snapshotLookup } from "./unique-lookup";
 import { applyUpdateDefaults, completeCreateRecord, createMutationDefaultsCache } from "./mutation-defaults";
 import { loadRelation, storeNamesForRead } from "./relation-loader";
 import { OpenTransaction } from "./open-transaction";
-import { assertBulkWriteIgnoresNothing, assertRelationUpdateIgnoresNothing } from "./bulk-write-guard";
+import {
+  assertBulkWriteIgnoresNothing,
+  assertRelationUpdateIgnoresNothing,
+  assertWriteHasCondition,
+} from "./bulk-write-guard";
 import {
   applyReferentialActionsForRowOnUpdate,
   collectOnUpdateEnforcementStoreNames,
@@ -114,7 +118,7 @@ type FieldTuple<TContract, ModelName extends string> = readonly [
  */
 export interface IdbIncludeRefinementAccessor<TContract, ModelName extends string> {
   where(
-    filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName>
+    filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName> | IdbAllRowsFilter
   ): IdbIncludeRefinementAccessor<TContract, ModelName>;
   orderBy(spec: OrderBySpec<TContract, ModelName>): IdbIncludeRefinementAccessor<TContract, ModelName>;
   take(n: number): IdbIncludeRefinementAccessor<TContract, ModelName>;
@@ -175,9 +179,13 @@ export interface IdbStoreAccessor<
    *   typed model accessor proxy and returns an `IdbFilterExpr` built
    *   via the operator surface. Combinators (`and`, `or`, `not` from
    *   `@prisma-idb/client-idb/orm`) compose nodes.
+   * - **Every row**: `where(all())` says that a write changes every row on
+   *   purpose.
+   *
+   * Throws `IdbUndefinedFilterValueError` when a value is `undefined`.
    */
   where(
-    filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName>
+    filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName> | IdbAllRowsFilter
   ): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>;
 
   /** Set the sort order. Replaces any previous `.orderBy()` call. */
@@ -305,6 +313,9 @@ export interface IdbStoreAccessor<
    * row, as they do for `first()`, and `take(0)` matches none. Returns the
    * merged row, or `null` if no row matches.
    *
+   * Requires a `.where()` with a condition, or `.where(all())` to choose from
+   * every row; throws `IdbMissingFilterError` otherwise.
+   *
    * Relation fields accept `connect` or `disconnect` callbacks. When any
    * relation callback is present, all writes run in a single multi-store
    * IDB transaction (requires IdbRuntime). Such an update finds its row by
@@ -312,6 +323,7 @@ export interface IdbStoreAccessor<
    * with `orderBy()`, `skip()` or `take()`.
    */
   update(
+    this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>,
     patch: MutationUpdateInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<DefaultModelRow<TContract, ModelName> | null>;
 
@@ -319,7 +331,8 @@ export interface IdbStoreAccessor<
    * Update all rows matching the accumulated `.where()` filter and return
    * them as an `AsyncIterableResult` (also awaitable as `Row[]`).
    *
-   * Requires a prior `.where()`. Throws `IdbBulkWriteError` on a collection
+   * Requires a `.where()` with a condition, or `.where(all())`; throws
+   * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
    * with `skip()` or `take()`, which a bulk write can't apply.
    */
   updateAll(
@@ -331,7 +344,8 @@ export interface IdbStoreAccessor<
    * Update all rows matching the accumulated `.where()` filter.
    * Returns the count of updated rows.
    *
-   * Requires a prior `.where()`. Throws `IdbBulkWriteError` on a collection
+   * Requires a `.where()` with a condition, or `.where(all())`; throws
+   * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
    * with `skip()` or `take()`, which a bulk write can't apply.
    */
   updateCount(
@@ -372,7 +386,8 @@ export interface IdbStoreAccessor<
    * Delete all rows matching the accumulated `.where()` filter.
    * Returns the deleted rows as an `AsyncIterableResult`.
    *
-   * Requires a prior `.where()`. Throws `IdbBulkWriteError` on a collection
+   * Requires a `.where()` with a condition, or `.where(all())`; throws
+   * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
    * with `skip()` or `take()`, which a bulk write can't apply.
    */
   deleteAll(
@@ -383,7 +398,8 @@ export interface IdbStoreAccessor<
    * Delete all rows matching the accumulated `.where()` filter.
    * Returns the count of deleted rows.
    *
-   * Requires a prior `.where()`. Throws `IdbBulkWriteError` on a collection
+   * Requires a `.where()` with a condition, or `.where(all())`; throws
+   * `IdbMissingFilterError` otherwise. Throws `IdbBulkWriteError` on a collection
    * with `skip()` or `take()`, which a bulk write can't apply.
    */
   deleteCount(this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>): Promise<number>;
@@ -483,17 +499,18 @@ export class IdbStoreAccessorImpl<
 
   /** Add a callback or shorthand predicate to a new accessor without mutating this one. */
   where(
-    filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName>
+    filter: WhereFilter<TContract, ModelName> | WhereCallback<TContract, ModelName> | IdbAllRowsFilter
   ): IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true> {
+    if (isAllRowsFilter(filter)) return this.#clone<true>({ allRows: true });
     const expr =
       typeof filter === "function"
         ? snapshotFilterExpr(filter(createModelAccessor<TContract, ModelName>()))
-        : shorthandToFilterExpr(filter as Record<string, unknown>);
-    // An empty shorthand object (or one with only undefined values) lifts
-    // to `undefined` — keep the existing filter list untouched so chained
-    // `.where({})` calls don't produce noisy AND nodes.
+        : filterFromObject(this.#contract, this.#modelName, filter);
+    // An empty shorthand object lifts to `undefined` — keep the existing
+    // filter list untouched so chained `.where({})` calls don't produce noisy
+    // AND nodes.
     if (expr === undefined) return this.#clone<true>({});
-    assertKnownFilterFields(this.#contract, this.#modelName, expr);
+    if (typeof filter === "function") assertValidFilter(this.#contract, this.#modelName, expr);
     return this.#clone<true>({ filters: [...this.#state.filters, expr] });
   }
 
@@ -737,6 +754,7 @@ export class IdbStoreAccessorImpl<
   async update(
     patch: MutationUpdateInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<DefaultModelRow<TContract, ModelName> | null> {
+    assertWriteHasCondition(this.#state, this.#modelName, "update");
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, patch);
     const patchRecord = resolvedUpdates.patch;
 
@@ -804,6 +822,7 @@ export class IdbStoreAccessorImpl<
     patch: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): AsyncIterableResult<DefaultModelRow<TContract, ModelName>> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "updateAll");
+    assertWriteHasCondition(this.#state, this.#modelName, "updateAll");
     const contract = this.#contract;
     const modelName = this.#modelName;
     const filters = this.#state.filters;
@@ -829,6 +848,7 @@ export class IdbStoreAccessorImpl<
     patch: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
   ): Promise<number> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "updateCount");
+    assertWriteHasCondition(this.#state, this.#modelName, "updateCount");
     return (await this.updateAll(patch).toArray()).length;
   }
 
@@ -839,10 +859,9 @@ export class IdbStoreAccessorImpl<
     where: WhereFilter<TContract, ModelName>;
   }): Promise<DefaultModelRow<TContract, ModelName>> {
     const where = snapshotLookup(args.where as Record<string, unknown>);
+    const whereExpr = filterFromObject(this.#contract, this.#modelName, where);
     assertUniqueLookup(buildCatalog(this.#contract, this.#storeName, this.#modelName), where);
     const keyPath = getKeyPath(this.#contract, this.#modelName);
-    const whereExpr = shorthandToFilterExpr(where);
-    assertKnownFilterFields(this.#contract, this.#modelName, whereExpr);
     const meta = this.#planMeta(this.#newGroupingKey());
     const createRecord = snapshotJsonFields(this.#contract, this.#modelName, args.create as Record<string, unknown>);
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, args.update);
@@ -993,6 +1012,7 @@ export class IdbStoreAccessorImpl<
    */
   deleteAll(): AsyncIterableResult<DefaultModelRow<TContract, ModelName>> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "deleteAll");
+    assertWriteHasCondition(this.#state, this.#modelName, "deleteAll");
     const combined = this.#combinedFilterExpr();
     const contract = this.#contract;
     const modelName = this.#modelName;
@@ -1012,6 +1032,7 @@ export class IdbStoreAccessorImpl<
 
   async deleteCount(): Promise<number> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "deleteCount");
+    assertWriteHasCondition(this.#state, this.#modelName, "deleteCount");
     return (await this.deleteAll().toArray()).length;
   }
 

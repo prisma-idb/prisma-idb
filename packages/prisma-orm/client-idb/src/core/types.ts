@@ -478,7 +478,8 @@ export interface RelationMutationConnect {
 
 /**
  * Nested-disconnect descriptor: unlink related records by setting FK to null.
- * With no criteria, disconnects all child records from this parent.
+ * Without `criteria`, disconnects all child records from this parent. An empty
+ * list disconnects none.
  */
 export interface RelationMutationDisconnect {
   readonly kind: "disconnect";

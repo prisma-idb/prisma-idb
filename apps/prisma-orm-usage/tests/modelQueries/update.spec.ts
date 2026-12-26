@@ -45,7 +45,7 @@ test.describe("update()", () => {
     for (const line of seed.trim().split("\n").filter(Boolean)) {
       await runner.run(line.trim());
     }
-    await runner.run(`orm.users.update({ score: 999 })`);
+    await runner.run(`orm.users.where(all()).update({ score: 999 })`);
     const all = (await runner.run(`orm.users.all()`)) as Record<string, unknown>[];
     const withNewScore = all.filter((r) => r["score"] === 999);
     expect(withNewScore).toHaveLength(1);

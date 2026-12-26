@@ -11,4 +11,4 @@
 - An update with a relation callback, such as `posts: (p) => p.connect(...)`, finds its row by the filter alone. It now throws `IdbRelationUpdateError` if the chain has `orderBy()`, `skip()` or `take()`. To fix the error, remove those calls, even when the filter matches one row. To change a specific row, filter to it instead, such as by `id`.
 - On a chain with `orderBy()` or `skip()`, foreign keys are checked on the row the update picks, so a missing parent throws only when that row is written. A plain update still checks the foreign keys in its data first, so it can throw when no row matches.
 - `orderBy({})` sorts by nothing and counts as no order for every kind of update.
-- An update with a relation callback on an unfiltered chain, such as `where({})`, now changes the first row in key order. Before, it returned `null` and changed nothing.
+- An update with a relation callback on a chain that matches every row now changes the first row in key order. Before, it returned `null` and changed nothing.

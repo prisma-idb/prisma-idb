@@ -20,7 +20,7 @@ import { createIDBRuntimeDriver, IdbExecuteError } from "@prisma-idb/driver-idb/
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import { OpenTransaction } from "../src/core/open-transaction";
 import { createIdbClient, IdbTransactionCommittedEarlyError } from "../src/exports/client";
-import { IdbRecordValidationError, runOrmTransaction } from "../src/exports/orm";
+import { all, IdbRecordValidationError, runOrmTransaction, type IdbAllRowsFilter } from "../src/exports/orm";
 
 const contract = defineContract({
   family: idbFamilyPack,
@@ -57,8 +57,10 @@ type LooseAccessor = {
   findUnique(key: string): Promise<Row | null>;
   delete(key: string): Promise<Row>;
   all(): PromiseLike<Row[]> & { toArray(): Promise<Row[]> };
-  where(filter: Row): { all(): { toArray(): Promise<Row[]> } };
-  take(count: number): { update(data: Row): Promise<Row | null> };
+  where(filter: Row | IdbAllRowsFilter): {
+    all(): { toArray(): Promise<Row[]> };
+    take(count: number): { update(data: Row): Promise<Row | null> };
+  };
   include(relation: string): { all(): { toArray(): Promise<Row[]> } };
 };
 type LooseTx = Record<"users" | "posts" | "tags", LooseAccessor>;
@@ -423,11 +425,13 @@ describe("db.transaction()", () => {
 
     it("rejects a zero-limit update after the transaction callback has finished", async () => {
       const leaked = await db.transaction(["users"], async (tx) => {
-        expect(await tx.users.take(0).update({ name: "Skipped" })).toBeNull();
+        expect(await tx.users.where(all()).take(0).update({ name: "Skipped" })).toBeNull();
         return tx;
       });
 
-      await expect(leaked.users.take(0).update({ name: "Skipped" })).rejects.toThrow(/transaction has ended/);
+      await expect(leaked.users.where(all()).take(0).update({ name: "Skipped" })).rejects.toThrow(
+        /transaction has ended/
+      );
     });
 
     it("exposes only the listed models", async () => {
