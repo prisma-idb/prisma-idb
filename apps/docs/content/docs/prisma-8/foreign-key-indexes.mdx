@@ -20,10 +20,7 @@ const indexes = {
 } as const;
 ```
 
-The compound index doesn't help in these cases:
-
-- **A declared index on the first field alone comes before it.** Lookups then use that index. Declare the compound index first. Implicit indexes always come after declared ones.
-- **A `Decimal` field in the foreign key.** Lookups can't use a compound index that contains one.
+Declare the compound index before any index on the first field alone, because lookups use whichever comes first. Implicit indexes always come after declared ones.
 
 To keep a relation unindexed, add `index: false` to that relation in your `defineContract` input. For example, this property belongs in the `Todo` model's `relations` map:
 

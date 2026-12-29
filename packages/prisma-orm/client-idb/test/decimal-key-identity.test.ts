@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
-import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import { defineOlderContract } from "./_older-contract";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
@@ -14,7 +14,7 @@ let counter = 0;
 /** Exercise Decimal primary keys and a unique index through the real client and driver. */
 async function setup(compound: boolean, compoundUnique = false, decimalPrimary = true) {
   const keyPath = compound ? ["group", "id"] : "id";
-  const contract = defineContract({
+  const contract = defineOlderContract({
     family: idbFamilyPack,
     target: idbTargetPack,
     models: {

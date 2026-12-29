@@ -370,11 +370,30 @@ function validateKeys(model: IdbModelNode, report: Report): void {
       if (!isValidIdbKeyCodec(field.codecId))
         report(
           "IDB_INVALID_KEY_TYPE",
-          `Model "${model.modelName}" @id field "${name}" has type "${field.codecId}", which IndexedDB cannot use as a key. Every write would throw (DataError extracting the primary key). Use String, Int, Float, DateTime, Decimal, or Bytes instead.`,
+          `Model "${model.modelName}" @id field "${name}" has type "${field.codecId}", which IndexedDB cannot use as a key. Every write would throw (DataError extracting the primary key). Use String, Int, Float, DateTime, or Bytes instead.`,
           [...at, "fields", name]
         );
+      else if (isDecimal(field))
+        reportDecimalKey(`"${model.modelName}.${name}" in a primary key`, [...at, "fields", name], report);
     }
   }
+}
+
+/** Whether a field stores a `Decimal`. */
+function isDecimal(field: IdbFieldNode | undefined): boolean {
+  return field?.codecId === "idb/decimal@1";
+}
+
+/**
+ * Refuse a `Decimal` field where two rows are matched by key. IndexedDB compares the stored text, so
+ * `"1.0"` and `"1.00"` would be two keys for one number.
+ */
+function reportDecimalKey(use: string, at: IdbDefinitionPath, report: Report): void {
+  report(
+    "IDB_DECIMAL_KEY",
+    `Can't use Decimal field ${use}. IndexedDB compares the stored text, so "1.0" and "1.00" would be different keys for one number. Use a String or Int field instead.`,
+    at
+  );
 }
 
 /** Validate secondary indexes, including the IndexedDB multiEntry restriction. */
@@ -435,6 +454,8 @@ function validateIndexes(model: IdbModelNode, report: Report): void {
           `Model "${model.modelName}" index "${index.name}" is keyed on "${name}" (type "${field.codecId}"), which IndexedDB cannot use as an index key. Records are silently omitted from the index on write, and any query against it throws at runtime. Use String, Int, Float, DateTime, Decimal, or Bytes instead.`,
           [...at, "fields", name]
         );
+      } else if (index.unique && isDecimal(field)) {
+        reportDecimalKey(`"${model.modelName}.${name}" in unique index "${index.name}"`, indexAt, report);
       }
     }
   }
@@ -820,6 +841,22 @@ function validateRelations(model: IdbModelNode, definition: IdbContractDefinitio
       }
     }
     validateRelationForeignKey(model, relation, target, relationAt, report);
+    // The inverse of this relation joins on the same fields, so only the foreign-key side reports them.
+    if (relation.cardinality === "N:1") {
+      for (const [owner, names] of [
+        [model, relation.localFields],
+        [target, relation.targetFields],
+      ] as const) {
+        for (const name of names) {
+          if (!isDecimal(owner?.fields.find((field) => field.name === name))) continue;
+          reportDecimalKey(
+            `"${owner!.modelName}.${name}" to join relation "${model.modelName}.${relation.name}"`,
+            relationAt,
+            report
+          );
+        }
+      }
+    }
   }
 }
 

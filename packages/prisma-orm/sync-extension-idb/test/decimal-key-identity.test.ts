@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import { defineOlderContract } from "./_older-contract";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import type { IdbAtomicPlan } from "@prisma-idb/driver-idb/runtime";
@@ -16,7 +16,7 @@ import { OUTBOX_STORE, VERSION_META_STORE, openTestDb, scanAll, testDbName, chan
 /** Exercise native Decimal keys without changing application or sync store definitions. */
 async function setup(compound: boolean) {
   const keyPath = compound ? ["group", "id"] : "id";
-  const contract = defineContract({
+  const contract = defineOlderContract({
     family: idbFamilyPack,
     target: idbTargetPack,
     models: {
@@ -333,7 +333,7 @@ describe.each([false, true])("Decimal sync identity (compound: %s)", (compound) 
 });
 
 it("matches persisted compound metadata ids without flattening Date or Bytes identity", () => {
-  const contract = defineContract({
+  const contract = defineOlderContract({
     family: idbFamilyPack,
     target: idbTargetPack,
     models: {

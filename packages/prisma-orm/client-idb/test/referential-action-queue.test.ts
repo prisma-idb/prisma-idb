@@ -7,6 +7,7 @@
  *
  * Each case notes what Postgres does with the same schema.
  */
+import { defineOlderContract } from "./_older-contract";
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it } from "vitest";
 import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
@@ -1270,7 +1271,7 @@ describe("setDefault onto a unique value a deleted row holds", () => {
   it("matches a Decimal value the deleted row spells differently", async () => {
     // a holds prevRef "1.00", which equals the default 1 as a number, so b
     // can take it only once a is gone.
-    const contract = defineContract({
+    const contract = defineOlderContract({
       family: idbFamilyPack,
       target: idbTargetPack,
       models: {

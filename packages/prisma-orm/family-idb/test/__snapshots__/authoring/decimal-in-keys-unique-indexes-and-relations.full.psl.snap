@@ -1,0 +1,112 @@
+{
+  "contract": null,
+  "diagnostics": {
+    "interpretation": [
+      {
+        "code": "IDB_DECIMAL_KEY",
+        "message": "Can't use Decimal field \"Rate.amount\" in a primary key. IndexedDB compares the stored text, so \"1.0\" and \"1.00\" would be different keys for one number. Use a String or Int field instead.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 28,
+            "line": 3,
+            "offset": 47
+          },
+          "start": {
+            "column": 9,
+            "line": 3,
+            "offset": 28
+          }
+        }
+      },
+      {
+        "code": "IDB_DECIMAL_KEY",
+        "message": "Can't use Decimal field \"Entry.code\" in a primary key. IndexedDB compares the stored text, so \"1.0\" and \"1.00\" would be different keys for one number. Use a String or Int field instead.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 27,
+            "line": 8,
+            "offset": 152
+          },
+          "start": {
+            "column": 9,
+            "line": 8,
+            "offset": 134
+          }
+        }
+      },
+      {
+        "code": "IDB_DECIMAL_KEY",
+        "message": "Can't use Decimal field \"Entry.serial\" in unique index \"region_serial_unique\". IndexedDB compares the stored text, so \"1.0\" and \"1.00\" would be different keys for one number. Use a String or Int field instead.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 35,
+            "line": 14,
+            "offset": 360
+          },
+          "start": {
+            "column": 9,
+            "line": 14,
+            "offset": 334
+          }
+        }
+      },
+      {
+        "code": "IDB_DECIMAL_KEY",
+        "message": "Can't use Decimal field \"Entry.serial\" in unique index \"serial_unique\". IndexedDB compares the stored text, so \"1.0\" and \"1.00\" would be different keys for one number. Use a String or Int field instead.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 35,
+            "line": 9,
+            "offset": 187
+          },
+          "start": {
+            "column": 28,
+            "line": 9,
+            "offset": 180
+          }
+        }
+      },
+      {
+        "code": "IDB_DECIMAL_KEY",
+        "message": "Can't use Decimal field \"Entry.rateAmount\" to join relation \"Entry.rate\". IndexedDB compares the stored text, so \"1.0\" and \"1.00\" would be different keys for one number. Use a String or Int field instead.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 81,
+            "line": 11,
+            "offset": 295
+          },
+          "start": {
+            "column": 9,
+            "line": 11,
+            "offset": 223
+          }
+        }
+      },
+      {
+        "code": "IDB_DECIMAL_KEY",
+        "message": "Can't use Decimal field \"Rate.amount\" to join relation \"Entry.rate\". IndexedDB compares the stored text, so \"1.0\" and \"1.00\" would be different keys for one number. Use a String or Int field instead.",
+        "sourceId": "authoring.prisma",
+        "span": {
+          "end": {
+            "column": 81,
+            "line": 11,
+            "offset": 295
+          },
+          "start": {
+            "column": 9,
+            "line": 11,
+            "offset": 223
+          }
+        }
+      }
+    ],
+    "parse": [],
+    "symbols": []
+  },
+  "hashes": null
+}

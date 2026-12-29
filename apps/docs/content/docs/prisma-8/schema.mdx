@@ -30,7 +30,7 @@ The scalar type determines the JavaScript value and eligibility for keys and ind
 | `Boolean`   | `boolean`        | No                 |
 | `DateTime`  | `Date`           | Yes                |
 | `BigInt`    | `bigint`         | No                 |
-| `Decimal`   | `string`         | Yes                |
+| `Decimal`   | `string`         | Non-unique index   |
 | `Json`      | A JSON value     | No                 |
 | `Bytes`     | `Uint8Array`     | Yes                |
 | Enum        | `string`         | Yes                |
@@ -86,7 +86,7 @@ Every model needs a primary key. Each key field must be required and use a [key 
 
 ## Indexes
 
-Indexes use the same [field types](#scalar-types) as primary keys.
+Indexes use the same [field types](#scalar-types) as primary keys. A non-unique index can also use `Decimal`.
 
 | Attribute          | Index                    |
 | ------------------ | ------------------------ |
@@ -208,26 +208,19 @@ Decimal fields preserve the supplied text. Accepted strings include `"-12.50"`, 
 
 Decimal comparisons use exact numeric values without converting to JavaScript numbers. For example, `"10"`, `"10.00"`, and `"1e1"` compare equal.
 
-| Operation                                          | Numeric behavior                                                   |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| Equality, membership, range filters, and `orderBy` | Filter and sort by numeric value                                   |
-| Primary keys and unique indexes                    | Compare Decimal components numerically, including in compound keys |
-| Relation includes                                  | Match numerically equal foreign and referenced keys                |
-| `groupBy` on a scalar                              | Put numerically equal values in the same group                     |
-| `groupBy` on a list                                | Compare elements in order and group only lists of the same length  |
+| Operation                                          | Numeric behavior                                                  |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| Equality, membership, range filters, and `orderBy` | Filter and sort by numeric value                                  |
+| `groupBy` on a scalar                              | Put numerically equal values in the same group                    |
+| `groupBy` on a list                                | Compare elements in order and group only lists of the same length |
 
-A Decimal list group keeps the first matching row's stored spellings. Changing a referenced key from `"5"` to `"5.0"` keeps its numeric value. `Restrict` allows the update, and `Cascade` skips the child rows.
+A Decimal list group keeps the first matching row's stored spellings.
 
-### Primary keys and uniqueness
+### Keys, unique constraints and relations
 
-If the stored Decimal primary key is `"10"`, `findUnique("10.00")` returns that row. The same numeric match applies to updates, deletes, and upserts.
+A Decimal field can't be part of `@id`, `@@id`, `@unique` or `@@unique`, or be used in a relation's `fields` or `references`. Contract emission fails with `IDB_DECIMAL_KEY` and names the field.
 
-- **Duplicate keys.** Creating another row with key `"1e1"` fails the uniqueness check. An update that supplies an equivalent spelling for the same primary key keeps the stored spelling.
-- **Lookup cost.** A Decimal primary-key lookup tries an exact match first, then scans for equivalent values even after an exact hit. Decimal unique checks also scan rows. Keys without Decimal fields use native IndexedDB lookups and uniqueness checks.
-- **Transactions.** Numeric key checks run inside the write transaction. Writes to models with Decimal primary or unique keys require a transaction-capable executor, such as the standard IndexedDB runtime.
-- **Conflicting stored keys.** If existing rows share a numeric primary or unique key, a lookup or write that encounters the conflict throws `IdbDecimalIdentityConflictError` with code `DECIMAL_IDENTITY_CONFLICT`. A keyed lookup or delete throws before choosing or removing a row with a conflicting primary key. Resolve the conflict manually before retrying.
-
-Sync also compares Decimal keys numerically for pending changes, staleness checks, and rejected-write reconciliation. Numeric matching preserves the storage schema, wire format, stored key spellings, and metadata references. The SQL sync server supports single-field primary keys.
+IndexedDB compares the stored text of a key, so `"1.0"` and `"1.00"` would be two keys for one number. Use a `String` or `Int` field instead, such as an `Int` amount in cents. A non-unique `@@index` on a Decimal field is allowed.
 
 ## Attributes in a schema shared with a SQL server
 

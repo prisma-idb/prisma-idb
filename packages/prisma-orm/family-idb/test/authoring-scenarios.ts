@@ -802,6 +802,47 @@ export const authoringScenarios: AuthoringScenario[] = [
     },
   },
   {
+    name: "Decimal in keys, unique indexes and relations",
+    psl: `
+      model Rate {
+        amount  Decimal @id
+        entries Entry[]
+      }
+      model Entry {
+        region     String
+        code       Decimal
+        serial     Decimal @unique
+        rateAmount Decimal
+        rate       Rate    @relation(fields: [rateAmount], references: [amount])
+
+        @@id([region, code])
+        @@unique([region, serial])
+      }
+    `,
+    ts: {
+      models: {
+        Rate: {
+          store: "rate",
+          key: "amount",
+          fields: { amount: "Decimal" },
+          relations: {
+            entries: { to: "Entry", cardinality: "1:N", on: { local: ["amount"], target: ["rateAmount"] } },
+          },
+        },
+        Entry: {
+          store: "entry",
+          key: ["region", "code"],
+          fields: { region: "String", code: "Decimal", serial: "Decimal", rateAmount: "Decimal" },
+          indexes: {
+            region_serial_unique: { keyPath: ["region", "serial"], unique: true },
+            serial_unique: { keyPath: "serial", unique: true },
+          },
+          relations: { rate: { to: "Rate", cardinality: "N:1", on: { local: ["rateAmount"], target: ["amount"] } } },
+        },
+      },
+    },
+  },
+  {
     name: "to-one nullability and SetNull refusals",
     psl: `
       model User {

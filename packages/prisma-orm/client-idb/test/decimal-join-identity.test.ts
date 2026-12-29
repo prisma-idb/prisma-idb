@@ -4,14 +4,14 @@
  */
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import { defineOlderContract } from "./_older-contract";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
 import type { IdbStoreAccessor } from "../src/exports/orm";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
 
-const contract = defineContract({
+const contract = defineOlderContract({
   family: idbFamilyPack,
   target: idbTargetPack,
   models: {
@@ -105,7 +105,7 @@ describe("Decimal join and group identity", () => {
   });
 });
 
-const compoundContract = defineContract({
+const compoundContract = defineOlderContract({
   family: idbFamilyPack,
   target: idbTargetPack,
   models: {

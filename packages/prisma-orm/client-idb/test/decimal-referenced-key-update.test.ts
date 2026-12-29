@@ -5,7 +5,7 @@
  */
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import { defineOlderContract } from "./_older-contract";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
@@ -14,7 +14,7 @@ import { buildContractSpaceFixture } from "./_contract-space-fixture";
 import { all } from "../src/exports/orm";
 
 function contractWith(onUpdate: "restrict" | "cascade") {
-  return defineContract({
+  return defineOlderContract({
     family: idbFamilyPack,
     target: idbTargetPack,
     models: {
