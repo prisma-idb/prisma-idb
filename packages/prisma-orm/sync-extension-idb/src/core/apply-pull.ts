@@ -48,6 +48,9 @@
  * ownership chain was reassigned to someone else since it was last synced.
  * That's applied as a local delete, same as an explicit `delete` op: an
  * unauthorized record has to stop existing locally, not just stop updating.
+ * The record is also `null` when the row was deleted after that change.
+ * Unlike a `delete` log, it isn't refused by a `restrict` or `noAction`
+ * child: that child's own log may come later in the changelog.
  */
 
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
@@ -191,7 +194,12 @@ async function applyLog<TContract extends IdbContract>(
       const identity = await resolvePullIdentity(scope, contract, log, key, record, meta);
       if (isDelete) {
         if (identity.row) {
-          await deleteRowWithReferentialActions(scope, contract, log.model, identity.row);
+          // A null record on a create or update means the row is gone on the server, or no longer visible to
+          // this client. Children that restrict its delete can still be here: their own logs come later, or
+          // never. Waiting for them would halt this log on every pull.
+          await deleteRowWithReferentialActions(scope, contract, log.model, identity.row, {
+            keepReferences: log.operation !== "delete",
+          });
         }
       } else {
         await putRecord(scope, storeName, identity.record!);

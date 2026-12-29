@@ -1737,12 +1737,16 @@ type DeleteEvent =
  *
  * The order matters. A `restrict` that runs before a cascade removes the
  * child it checks rejects the delete, and one that runs after passes.
+ *
+ * With `keepReferences`, a child that still references a deleted row doesn't
+ * reject the delete and stays as it is.
  */
 async function runDeleteActions(
   scope: IdbTransactionScope,
   contract: IdbContract,
   modelName: string,
-  rows: readonly Record<string, unknown>[]
+  rows: readonly Record<string, unknown>[],
+  keepReferences = false
 ): Promise<DeletedRows> {
   const deleted = new DeletedRows();
   const writes = new ActionWrites();
@@ -1781,6 +1785,7 @@ async function runDeleteActions(
         case "noAction":
         case "restrict": {
           if (
+            !keepReferences &&
             (await liveChildExists(scope, contract, edge, row, deleted)) &&
             !(edge.onDelete === "noAction" && (await referencedValuesHeld(scope, contract, model, edge, row, deleted)))
           ) {
@@ -1816,6 +1821,7 @@ async function runDeleteActions(
           // A default equal to the deleted row's values leaves the children referencing it. Postgres
           // runs its NO ACTION check right after the action, before any later action can delete them.
           if (
+            !keepReferences &&
             (await liveChildExists(scope, contract, edge, row, deleted)) &&
             !(await referencedValuesHeld(scope, contract, model, edge, row, deleted))
           ) {
@@ -2017,14 +2023,19 @@ async function deleteFoundRows(scope: IdbTransactionScope, contract: IdbContract
  * Deletes `row` of `modelName` inside `scope` and runs its `onDelete`
  * actions, as {@link executeDeleteWithReferentialActions} does. For callers
  * that already hold a transaction, such as sync pull.
+ *
+ * With `keepReferences`, `restrict` and `noAction` don't reject the delete,
+ * and the children they protect keep their foreign keys. The other actions
+ * run as usual.
  */
 export async function deleteRowWithReferentialActions(
   scope: IdbTransactionScope,
   contract: IdbContract,
   modelName: string,
-  row: Record<string, unknown>
+  row: Record<string, unknown>,
+  { keepReferences = false }: { keepReferences?: boolean } = {}
 ): Promise<void> {
-  await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, [row]));
+  await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, [row], keepReferences));
 }
 
 /** Delete a keyed row with its child actions atomically, or throw `P2025` before committing if missing. */

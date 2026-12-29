@@ -695,6 +695,31 @@ describe("applyPull with a foreign key whose parent declares no inverse relation
     expect(await scanAll(client, "users")).toHaveLength(1);
     expect(await scanAll(client, "posts")).toHaveLength(1);
   });
+
+  it("removes a row the server no longer returns before the log that deletes the child restricting it", async () => {
+    const client = await createOneSidedClient("restrict");
+
+    // On the server: rename u1, delete its post, delete u1. The rename has no record, because u1 is gone.
+    const result = await applyPull(client, [
+      log({ changelogId: "c3", operation: "update", record: null }),
+      log({ changelogId: "c4", model: "Post", keyPath: "p1", operation: "delete", record: null }),
+      log({ changelogId: "c5", operation: "delete", record: null }),
+    ]);
+
+    expect(result).toMatchObject({ applied: 3, halted: false, lastChangelogId: "c5" });
+    expect(await scanAll(client, "users")).toEqual([]);
+    expect(await scanAll(client, "posts")).toEqual([]);
+  });
+
+  it("keeps a restricting child when access to its parent is revoked", async () => {
+    const client = await createOneSidedClient("restrict");
+
+    const result = await applyPull(client, [log({ changelogId: "c3", operation: "update", record: null })]);
+
+    expect(result).toMatchObject({ applied: 1, halted: false });
+    expect(await scanAll(client, "users")).toEqual([]);
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", title: "Hi", authorId: "u1" }]);
+  });
 });
 
 describe("applyPull with a setNull whose child is referenced in turn", () => {
