@@ -696,6 +696,100 @@ describe("applyPull with a foreign key whose parent declares no inverse relation
   });
 });
 
+describe("applyPull with a setNull whose child is referenced in turn", () => {
+  // Post.author resets to null on delete, and the author is part of the key
+  // comments reference, so the reset runs the comments' own onUpdate action.
+  async function createChainClient(commentOnUpdate: "cascade" | "restrict") {
+    const name = testDbName();
+    const bootstrapDb = await openTestDb(name, [
+      USERS_STORE,
+      {
+        name: "posts",
+        keyPath: "id",
+        indexes: [
+          { name: "authorId", keyPath: "authorId" },
+          { name: "byAuthorSlug", keyPath: ["authorId", "slug"], unique: true },
+        ],
+      },
+      { name: "comments", keyPath: "id" },
+      OUTBOX_STORE,
+      VERSION_META_STORE,
+      SYNC_META_STORE,
+    ]);
+    bootstrapDb.close();
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: { store: "users", key: "id", fields: { id: "String", name: "String" } },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String?", slug: "String" },
+          indexes: { byAuthorSlug: { keyPath: ["authorId", "slug"], unique: true } },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setNull",
+            },
+          },
+        },
+        Comment: {
+          store: "comments",
+          key: "id",
+          fields: { id: "String", postAuthor: "String?", postSlug: "String" },
+          relations: {
+            post: {
+              to: "Post",
+              cardinality: "N:1",
+              on: { local: ["postAuthor", "postSlug"], target: ["authorId", "slug"] },
+              onUpdate: commentOnUpdate,
+              index: false,
+            },
+          },
+        },
+      },
+    }) as unknown as IdbContract;
+    const client = createSyncIdbClient({ contract, dbName: name, trackedModels: "*" });
+    await applyPull(client, [
+      log({ changelogId: "c1", operation: "create" }),
+      log({
+        changelogId: "c2",
+        model: "Post",
+        keyPath: "p1",
+        operation: "create",
+        record: { id: "p1", authorId: "u1", slug: "hello" },
+      }),
+      log({
+        changelogId: "c3",
+        model: "Comment",
+        keyPath: "k1",
+        operation: "create",
+        record: { id: "k1", postAuthor: "u1", postSlug: "hello" },
+      }),
+    ]);
+    return client;
+  }
+
+  it("runs the child's own onUpdate cascade for a pulled delete", async () => {
+    const client = await createChainClient("cascade");
+    const result = await applyPull(client, [log({ changelogId: "c4", operation: "delete", record: null })]);
+    expect(result).toMatchObject({ applied: 1, halted: false, lastChangelogId: "c4" });
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", authorId: null, slug: "hello" }]);
+    expect(await scanAll(client, "comments")).toEqual([{ id: "k1", postAuthor: null, postSlug: "hello" }]);
+  });
+
+  it("halts at a pulled delete whose reset the child's own onUpdate restricts", async () => {
+    const client = await createChainClient("restrict");
+    const result = await applyPull(client, [log({ changelogId: "c4", operation: "delete", record: null })]);
+    expect(result).toMatchObject({ applied: 0, halted: true });
+    expect(await scanAll(client, "users")).toHaveLength(1);
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", authorId: "u1", slug: "hello" }]);
+  });
+});
+
 describe("applyPull with a compound key", () => {
   async function createMembershipClient() {
     const name = testDbName();
