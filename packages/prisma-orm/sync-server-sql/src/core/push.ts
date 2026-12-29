@@ -183,16 +183,129 @@ export async function applyPushEvent(
   return applyPushEventDecoded(db, contract, getKeyField, decoded, check, scopeKey);
 }
 
+/** A decoded event with the parents its write must check, prepared before any transaction opens. */
+interface PreparedEvent {
+  readonly event: SyncPushEvent;
+  readonly check: Exclude<PushCheck, RejectedCheck>;
+  readonly parents: ReturnType<typeof prepareParentReferenceChecks>;
+}
+
+/** Validates everything about an event that needs no database read. Returns its rejection if it can never apply. */
+function prepareEvent(
+  contract: SyncServerContract,
+  getKeyField: GetKeyField,
+  event: SyncPushEvent,
+  check: PushCheck
+): PreparedEvent | { readonly rejection: SqlPushResult } {
+  if (isRejected(check)) return { rejection: rejectedResult(event.id, check) };
+  // The write targets the event's key, so it must be the key `check` authorized.
+  if (!Object.is(event.wireKey, check.key)) {
+    return { rejection: { id: event.id, success: false, error: "KEYPATH_VALIDATION_FAILURE", retryable: false } };
+  }
+  if (check.kind === "scoped" && event.operation === "delete") {
+    // A delete has no candidate parents, but its ownership walk still reads each parent by key.
+    // `check` comes from the caller, so validate its joins here as well as in `validatePush`.
+    assertParentJoinsTargetKeys(contract, getKeyField, event.model, check);
+  }
+  const parents =
+    check.kind === "scoped" && event.operation !== "delete"
+      ? prepareParentReferenceChecks(contract, getKeyField, event.model, check)
+      : [];
+  return { event, check, parents };
+}
+
 /**
- * Authorizes, then applies, one decoded outbox event: writes the model row +
- * a stamped `Changelog` row, atomically. Idempotent on the event's id.
+ * `hidden` is an update or delete whose row doesn't exist or isn't the caller's. The two are one
+ * outcome, so nothing built on it can tell a caller that someone else's row exists. `refused` is a
+ * write that would put a row outside the caller's scope or under a parent they can't reach.
+ */
+type WriteOutcome = "written" | "hidden" | "refused";
+
+/**
+ * Authorizes, then writes, one event's model row inside `tx`.
  *
  * On Postgres, locks the target FOR UPDATE, then reads each ownership and
  * candidate-parent hop under FOR SHARE, from child to root. Locks are held
  * until commit. Each ORM read follows its locking statement so it sees any
- * ownership change committed while waiting. The event's advisory lock is
- * first, so a retried event waits for its first request to finish; the scope
- * advisory lock is last.
+ * ownership change committed while waiting.
+ */
+async function writeEvent(
+  db: unknown,
+  tx: unknown,
+  contract: SyncServerContract,
+  getKeyField: GetKeyField,
+  { event, check, parents }: PreparedEvent
+): Promise<WriteOutcome> {
+  const { model } = event;
+  // The decoded payload carries the key; for an update, everything else is the patch.
+  const keyField = getKeyField(contract, model);
+  const { [keyField]: nativeKey, ...patch } = event.payload;
+  const plainReadRow = plainRowReader(tx, contract, getKeyField);
+  const readRow = lockingRowReader(db, tx, contract, getKeyField);
+  const isAuthorized = (row: Record<string, unknown> | null) =>
+    checkAuthorization(readRow, contract, model, check, row);
+
+  // Lock the target before walking either its stored or candidate parents.
+  if (event.operation !== "create") await lockRow(db, tx, contract, model, nativeKey, "update");
+  const startRow = event.operation === "create" ? event.payload : await plainReadRow(model, nativeKey);
+  if (!(await isAuthorized(startRow))) return event.operation === "create" ? "refused" : "hidden";
+
+  if (event.operation !== "delete") {
+    const candidate = event.operation === "create" ? event.payload : { ...startRow, ...patch };
+    if (event.operation === "update" && !(await isAuthorized(candidate))) return "refused";
+    if (
+      check.kind === "scoped" &&
+      !(await checkParentReferences(readRow, contract, model, check, candidate, parents))
+    ) {
+      return "refused";
+    }
+  }
+
+  const root = ormRootFor(tx, model);
+  if (event.operation === "create") {
+    await root.select(keyField).create(ormWriteValues(contract, model, event.payload));
+  } else if (event.operation === "update") {
+    await root
+      .select(keyField)
+      .where({ [keyField]: nativeKey })
+      .updateFirst(ormWriteValues(contract, model, patch));
+  } else if (event.operation === "delete") {
+    await root.where({ [keyField]: nativeKey }).deleteFirst();
+  } else {
+    throw new Error(`Unsupported operation "${event.operation}"`);
+  }
+  return "written";
+}
+
+/** Appends the changelog row of an event `writeEvent` wrote. Takes the scope lock, so it must be the transaction's last lock. */
+async function logEvent(db: unknown, tx: unknown, scopeKey: string, { event, check }: PreparedEvent): Promise<void> {
+  await appendChangelogRow(db, tx, scopeKey, {
+    model: event.model,
+    keyPath: check.key,
+    operation: event.operation,
+    outboxEventId: event.id,
+  });
+}
+
+const scopeViolation = (id: string): SqlPushResult => ({
+  id,
+  success: false,
+  error: "SCOPE_VIOLATION",
+  retryable: false,
+});
+
+/** The transaction surface of the app's Prisma client. Its scope works like the client itself, so both stay opaque. */
+interface TransactionalDb {
+  transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T>;
+}
+
+/**
+ * Authorizes, then applies, one decoded outbox event: writes the model row +
+ * a stamped `Changelog` row, atomically. Idempotent on the event's id.
+ *
+ * The event's advisory lock is first, so a retried event waits for its first
+ * request to finish; `writeEvent` takes the row locks, and the scope advisory
+ * lock is last.
  *
  * `db` must expose `.transaction(fn)`, calling `fn` with a scope whose
  * `.orm.public` works the same way `db.orm.public` does — the same
@@ -206,79 +319,16 @@ export async function applyPushEventDecoded(
   check: PushCheck,
   scopeKey: string
 ): Promise<SqlPushResult> {
-  if (isRejected(check)) return rejectedResult(event.id, check);
-  // The write targets the event's key, so it must be the key `check` authorized.
-  if (!Object.is(event.wireKey, check.key)) {
-    return { id: event.id, success: false, error: "KEYPATH_VALIDATION_FAILURE", retryable: false };
-  }
-  const { model } = event;
-  if (check.kind === "scoped" && event.operation === "delete") {
-    // A delete has no candidate parents, but its ownership walk still reads each parent by key.
-    // `check` comes from the caller, so validate its joins here as well as in `validatePush`.
-    assertParentJoinsTargetKeys(contract, getKeyField, model, check);
-  }
-  const parents =
-    check.kind === "scoped" && event.operation !== "delete"
-      ? prepareParentReferenceChecks(contract, getKeyField, model, check)
-      : [];
+  const prepared = prepareEvent(contract, getKeyField, event, check);
+  if ("rejection" in prepared) return prepared.rejection;
 
   try {
-    return await (db as { transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> }).transaction(async (tx) => {
+    return await (db as TransactionalDb).transaction(async (tx) => {
       // Wait for any other request for this event, so the check below sees its commit.
       await lockEvent(db, tx, event.id);
       if (await isEventApplied(tx, event.id)) return { id: event.id, success: true };
-
-      // The decoded payload carries the key; for an update, everything else is the patch.
-      const keyField = getKeyField(contract, model);
-      const { [keyField]: nativeKey, ...patch } = event.payload;
-      const plainReadRow = plainRowReader(tx, contract, getKeyField);
-      const readRow = lockingRowReader(db, tx, contract, getKeyField);
-      const isAuthorized = (row: Record<string, unknown> | null) =>
-        checkAuthorization(readRow, contract, model, check, row);
-      const scopeViolation: SqlPushResult = {
-        id: event.id,
-        success: false,
-        error: "SCOPE_VIOLATION",
-        retryable: false,
-      };
-
-      // Lock the target before walking either its stored or candidate parents.
-      if (event.operation !== "create") await lockRow(db, tx, contract, model, nativeKey, "update");
-      const startRow = event.operation === "create" ? event.payload : await plainReadRow(model, nativeKey);
-      if (!(await isAuthorized(startRow))) return scopeViolation;
-
-      if (event.operation !== "delete") {
-        const candidate = event.operation === "create" ? event.payload : { ...startRow, ...patch };
-        if (event.operation === "update" && !(await isAuthorized(candidate))) return scopeViolation;
-        if (
-          check.kind === "scoped" &&
-          !(await checkParentReferences(readRow, contract, model, check, candidate, parents))
-        ) {
-          return scopeViolation;
-        }
-      }
-
-      const root = ormRootFor(tx, model);
-      if (event.operation === "create") {
-        await root.select(keyField).create(ormWriteValues(contract, model, event.payload));
-      } else if (event.operation === "update") {
-        await root
-          .select(keyField)
-          .where({ [keyField]: nativeKey })
-          .updateFirst(ormWriteValues(contract, model, patch));
-      } else if (event.operation === "delete") {
-        await root.where({ [keyField]: nativeKey }).deleteFirst();
-      } else {
-        throw new Error(`Unsupported operation "${event.operation}"`);
-      }
-
-      await appendChangelogRow(db, tx, scopeKey, {
-        model,
-        keyPath: check.key,
-        operation: event.operation,
-        outboxEventId: event.id,
-      });
-
+      if ((await writeEvent(db, tx, contract, getKeyField, prepared)) !== "written") return scopeViolation(event.id);
+      await logEvent(db, tx, scopeKey, prepared);
       return { id: event.id, success: true };
     });
   } catch (err) {
@@ -294,12 +344,131 @@ export async function applyPushEventDecoded(
       if (applied === true) return { id: event.id, success: true };
       if (applied === undefined) retryable = true;
     }
-    return {
-      id: event.id,
-      success: false,
-      error: `Failed to apply event ${event.id}`,
-      retryable,
-    };
+    return applyFailure(event.id, retryable);
+  }
+}
+
+const applyFailure = (id: string, retryable: boolean): SqlPushResult => ({
+  id,
+  success: false,
+  error: `Failed to apply event ${id}`,
+  retryable,
+});
+
+/** The error of an event that is rejected only because another event of its group was. */
+export const GROUP_REJECTED = "GROUP_REJECTED";
+
+/** One event of a group: decoded with its check, or already failed because it could not be decoded. */
+export type GroupedEvent =
+  { readonly event: SyncPushEvent; readonly check: PushCheck } | { readonly failure: SqlPushResult };
+
+/** Aborts a group's transaction with the result of the event that failed. */
+class GroupFailure extends Error {
+  constructor(
+    readonly result: SqlPushResult,
+    options?: ErrorOptions
+  ) {
+    super(`Push event ${result.id} failed`, options);
+    this.name = "GroupFailure";
+  }
+}
+
+/**
+ * Applies the events one local transaction queued, in one database
+ * transaction: every event applies, or none does. Without this, a client
+ * delete that cascades could delete the children on the server and then have
+ * its parent's delete rejected.
+ *
+ * If an event fails, it gets its own result and every other event of the group
+ * fails with `GROUP_REJECTED` and the same `retryable`. One case does not fail
+ * the group: an update or delete whose row is gone or isn't the caller's, for
+ * example because another device deleted it. As under row-level security, that
+ * statement matches no row and the transaction continues, so only that event
+ * is rejected.
+ *
+ * That event is logged too. Otherwise a retry would run it again, and a delete
+ * could then remove a row that a later event of the group created. The logged
+ * entry makes the next pull remove the client's copy.
+ *
+ * Every event's lock is taken first, in id order, so requests that share events
+ * can't deadlock on them. Changelog rows are written after every model row, so
+ * the scope lock stays the last lock taken, as in `applyPushEventDecoded`.
+ */
+export async function applyPushGroup(
+  db: unknown,
+  contract: SyncServerContract,
+  getKeyField: GetKeyField,
+  groupId: string,
+  group: readonly GroupedEvent[],
+  scopeKey: string
+): Promise<SqlPushResult[]> {
+  const ids = group.map((member) => ("failure" in member ? member.failure.id : member.event.id));
+  const rejectAll = (failed: SqlPushResult): SqlPushResult[] =>
+    ids.map((id) =>
+      id === failed.id ? failed : { id, success: false, error: GROUP_REJECTED, retryable: failed.retryable ?? false }
+    );
+
+  const prepared: PreparedEvent[] = [];
+  for (const member of group) {
+    if ("failure" in member) return rejectAll(member.failure);
+    const next = prepareEvent(contract, getKeyField, member.event, member.check);
+    if ("rejection" in next) return rejectAll(next.rejection);
+    prepared.push(next);
+  }
+
+  try {
+    return await (db as TransactionalDb).transaction(async (tx) => {
+      for (const id of [...ids].sort()) await lockEvent(db, tx, id);
+      const applied = new Set<string>();
+      let lastApplied = -1;
+      for (const [index, id] of ids.entries()) {
+        if (!(await isEventApplied(tx, id))) continue;
+        applied.add(id);
+        lastApplied = index;
+      }
+      const results: SqlPushResult[] = [];
+      const settled: PreparedEvent[] = [];
+      const failWith = (id: string, cause: unknown) =>
+        new GroupFailure(applyFailure(id, !isDeterministicWriteFailure(cause)), { cause });
+      for (const [index, next] of prepared.entries()) {
+        const { id } = next.event;
+        if (applied.has(id)) {
+          results.push({ id, success: true });
+          continue;
+        }
+        // A server without groups refused this event for good and then applied a later one. Running it now could
+        // undo the later one, such as a delete of a row that was then created again.
+        if (index < lastApplied) {
+          results.push(applyFailure(id, false));
+          continue;
+        }
+        let outcome: WriteOutcome;
+        try {
+          outcome = await writeEvent(db, tx, contract, getKeyField, next);
+        } catch (cause) {
+          throw failWith(id, cause);
+        }
+        if (outcome === "refused") throw new GroupFailure(scopeViolation(id));
+        settled.push(next);
+        results.push(outcome === "hidden" ? scopeViolation(id) : { id, success: true });
+      }
+      for (const next of settled) {
+        try {
+          await logEvent(db, tx, scopeKey, next);
+        } catch (cause) {
+          throw failWith(next.event.id, cause);
+        }
+      }
+      return results;
+    });
+  } catch (err) {
+    if (err instanceof GroupFailure && err.cause === undefined) return rejectAll(err.result);
+    console.error(`push apply failed for event group ${groupId}`, err);
+    if (!(err instanceof GroupFailure)) return rejectAll(applyFailure(ids[0]!, !isDeterministicWriteFailure(err)));
+    // As for a single event: a server without these locks may have applied the event meanwhile. Retry, so the
+    // changelog check finds it.
+    const maybeApplied = sqlState(err.cause) === "23505" && (await wasApplied(db, err.result.id)) !== false;
+    return rejectAll(maybeApplied ? { ...err.result, retryable: true } : err.result);
   }
 }
 

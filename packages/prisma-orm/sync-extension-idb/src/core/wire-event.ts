@@ -42,6 +42,22 @@ export function toWireEvent(contract: IdbContract, event: OutboxEvent): OutboxEv
   }
 }
 
+/**
+ * An event `toWireEvent` could not encode, in a form the server always rejects
+ * as malformed, with the rest of its group. An update keeps its row's key, so
+ * the server can return the row to restore. Any other payload is `null`,
+ * because a create or delete that holds only a key can be valid.
+ */
+export function toMalformedWireEvent(contract: IdbContract, event: OutboxEvent): OutboxEvent {
+  if (event.operation !== "update") return { ...event, payload: null };
+  try {
+    const { key } = event.payload as Record<string, unknown>;
+    return { ...event, payload: { key: encodeKey(contract, event.entityType, key) } };
+  } catch {
+    return { ...event, payload: null };
+  }
+}
+
 function encodeEvent(contract: IdbContract, event: OutboxEvent): OutboxEvent {
   const model = event.entityType;
   if (!Object.hasOwn(domainModelsAtDefaultNamespace(contract.domain), model) || !isRecord(event.payload)) return event;

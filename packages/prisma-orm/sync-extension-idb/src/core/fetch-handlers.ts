@@ -1,6 +1,6 @@
 import { pullResponseSchema, pushResultSchema } from "../schemas";
 import { ContractMismatchError } from "./contract-mismatch-error";
-import { toWireEvent, WireEncodeError } from "./wire-event";
+import { toMalformedWireEvent, toWireEvent, WireEncodeError } from "./wire-event";
 import type { SyncWorkerOptions } from "./sync-worker";
 import type { OutboxEvent, PushResult } from "../types";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
@@ -46,13 +46,20 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
       // An event that can't be encoded fails on its own, without a request, so the rest of the batch still syncs.
       const wireEvents: string[] = [];
       const unencodable: PushResult[] = [];
+      const encodeErrors = new Map<string, { readonly error: string; readonly operation: string }>();
       for (const event of events) {
         try {
           // Serialize here too, so a value the encoder let through fails this event and not the whole call.
           wireEvents.push(serializeEvent(toWireEvent(context.contract, event), event));
         } catch (error) {
           if (!(error instanceof WireEncodeError)) throw error;
-          unencodable.push({ id: event.id, success: false, error: error.message, retryable: false });
+          if (event.groupId == null) {
+            unencodable.push({ id: event.id, success: false, error: error.message, retryable: false });
+            continue;
+          }
+          // The rest of its group must fail with it, so let the server reject the group and return the rows to restore.
+          encodeErrors.set(event.id, { error: error.message, operation: event.operation });
+          wireEvents.push(JSON.stringify(toMalformedWireEvent(context.contract, event)));
         }
       }
       if (events.length > 0 && wireEvents.length === 0) return unencodable;
@@ -66,16 +73,19 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
         body: `{"storageHash":${JSON.stringify(context.storageHash)},"events":[${wireEvents.join(",")}]}`,
         signal,
       });
-      const results = pushResultSchema
-        .array()
-        .parse(await readResponse(response, "Push"))
-        .map(({ id, success, error, retryable, record }) => ({
+      const answers = pushResultSchema.array().parse(await readResponse(response, "Push"));
+      const recordOfCreate = createRecords(events, answers);
+      const results = answers.map(({ id, success, error, retryable, record: sentRecord }) => {
+        const encodeError = encodeErrors.get(id);
+        const record = encodeError?.operation === "create" && !success ? recordOfCreate(id) : sentRecord;
+        return {
           id,
           success,
-          ...(error === undefined ? {} : { error }),
+          ...(error === undefined ? {} : { error: encodeError?.error ?? error }),
           ...(retryable === undefined ? {} : { retryable }),
           ...(record === undefined ? {} : { record }),
-        }));
+        };
+      });
       return [...unencodable, ...results];
     },
     async pullHandler(fromChangelogId, signal, context) {
@@ -92,5 +102,23 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
       });
       return pullResponseSchema.parse(await readResponse(response, "Pull"));
     },
+  };
+}
+
+/**
+ * Finds the server's row for a rejected create that went out without its key, so the server could not
+ * look it up. It has no such row, unless the same transaction also changed that row earlier, for
+ * example by deleting it first. That event's own answer then says what the server has.
+ */
+function createRecords(
+  events: readonly OutboxEvent[],
+  answers: readonly { readonly id: string; readonly record?: PushResult["record"] | undefined }[]
+): (id: string) => PushResult["record"] {
+  return (id) => {
+    const rowId = events.find((event) => event.id === id)?.versionMetaId;
+    if (rowId == null) return undefined;
+    const others = new Set(events.filter((event) => event.id !== id && event.versionMetaId === rowId).map((e) => e.id));
+    if (others.size === 0) return null;
+    return answers.find((answer) => others.has(answer.id) && answer.record !== undefined)?.record;
   };
 }
