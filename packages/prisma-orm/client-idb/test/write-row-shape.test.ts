@@ -4,11 +4,12 @@
  */
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createAutoMigratingIdbClient } from "../src/exports/client-auto";
-import { all, type IdbContract } from "../src/exports/orm";
+import { all, idbOrm, type IdbContract } from "../src/exports/orm";
 import { buildContractSpaceFixture } from "./_contract-space-fixture";
 
 const contract = defineContract({
@@ -155,6 +156,17 @@ describe("include() on a write", () => {
     expect(await users.where(all()).include("posts").deleteAll().toArray()).toEqual([{ ...ann, posts: [post("p1")] }]);
   });
 
+  it("returns every row a delete removed when another operation of the transaction adds one meanwhile", async () => {
+    await client.transaction(["users", "posts"], async (tx) => {
+      const [deleted] = await Promise.all([
+        tx.posts.where(all()).include("author").deleteAll().toArray(),
+        tx.posts.create({ id: "p3", title: "Late" }),
+      ]);
+      const left = await tx.posts.all().toArray();
+      expect([...deleted, ...left].map((row) => row["id"]).sort()).toEqual(["p1", "p2", "p3"]);
+    });
+  });
+
   it("undoes the write when a relation can't be read", async () => {
     for (const { prototype } of [IDBObjectStore, IDBIndex]) {
       for (const method of ["getAll", "openCursor"] as const) {
@@ -201,10 +213,44 @@ describe("select() on a write", () => {
     expect(await posts.where({ id: "p2" }).select("id").deleteAll().toArray()).toEqual([{ id: "p2" }]);
   });
 
-  it("does not change what the counting writes return", async () => {
+  it("does not load relations for the counting writes", async () => {
+    const opened = vi.spyOn(IDBDatabase.prototype, "transaction");
     const shaped = posts.where(all()).select("id").include("author");
-    expect(await shaped.createAndCount([post("p3")])).toBe(1);
+
+    expect(await shaped.createAndCount([{ id: "p3", title: "t" }])).toBe(1);
     expect(await shaped.updateAndCount({ title: "x" })).toBe(3);
     expect(await shaped.deleteAndCount()).toBe(3);
+
+    const stores = opened.mock.calls.map(([names]) => [names].flat());
+    expect(stores.length).toBeGreaterThanOrEqual(3);
+    expect(stores.flat()).not.toContain("users");
+  });
+});
+
+describe("a write without include()", () => {
+  it("streams the rows of createAll()", async () => {
+    const seen: string[] = [];
+    const executor = {
+      query: () =>
+        new AsyncIterableResult(
+          (async function* () {
+            for (const id of ["u2", "u3"]) {
+              seen.push(id);
+              yield { id, slug: id };
+            }
+          })()
+        ),
+    };
+    const orm = idbOrm({ contract, executor: executor as never }) as unknown as Orm;
+
+    for await (const row of orm.users.select("id").createAll([
+      { id: "u2", slug: "u2" },
+      { id: "u3", slug: "u3" },
+    ]) as unknown as AsyncIterable<Row>) {
+      expect(row).toEqual({ id: "u2" });
+      break;
+    }
+
+    expect(seen).toEqual(["u2"]);
   });
 });

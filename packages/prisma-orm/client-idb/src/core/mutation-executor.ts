@@ -2027,14 +2027,18 @@ export async function deleteRowWithReferentialActions(
   await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, [row]));
 }
 
+/** Receives exactly the rows a delete is about to remove, in its transaction and before any of its writes. */
+export type BeforeDelete = (rows: Record<string, unknown>[]) => Promise<void>;
+
 /** Delete a keyed row with its child actions atomically, or throw `P2025` before committing if missing. */
 export async function executeDeleteWithReferentialActions(options: {
   executor: IdbQueryExecutorWithTransaction;
   contract: IdbContract;
   modelName: string;
   key: IDBValidKey;
+  beforeDelete?: BeforeDelete;
 }): Promise<Record<string, unknown>> {
-  const { executor, contract, modelName, key } = options;
+  const { executor, contract, modelName, key, beforeDelete } = options;
   const storeNames = collectDeleteStoreNames(contract, modelName);
   return withMutationScope(executor, storeNames, async (scope) => {
     const keyPath = getKeyPath(contract, modelName);
@@ -2044,6 +2048,7 @@ export async function executeDeleteWithReferentialActions(options: {
     const rows = await readMutationRows(scope, contract, modelName, where, 1);
     const row = rows[0];
     if (!row) throw deleteRecordNotFound(modelName);
+    await beforeDelete?.(rows);
     await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, rows));
     return row;
   });
@@ -2059,11 +2064,12 @@ export async function executeDeleteAllWithReferentialActions(options: {
   contract: IdbContract;
   modelName: string;
   where?: IdbFilterExpr;
+  beforeDelete?: BeforeDelete;
 }): Promise<Record<string, unknown>[]> {
-  const { executor, contract, modelName, where } = options;
+  const { executor, contract, modelName, where, beforeDelete } = options;
   const storeNames = collectDeleteStoreNames(contract, modelName);
   return withMutationScope(executor, storeNames, async (scope) => {
-    if (!hasEnforceableChildRelations(contract, modelName)) {
+    if (beforeDelete === undefined && !hasEnforceableChildRelations(contract, modelName)) {
       const deleted = await writeMutationRows(scope, contract, modelName, {
         write: "delete",
         ...(where === undefined ? {} : { where }),
@@ -2071,6 +2077,7 @@ export async function executeDeleteAllWithReferentialActions(options: {
       return deleted.map(absentAsNull(contract, modelName));
     }
     const rows = await readMutationRows(scope, contract, modelName, where);
+    await beforeDelete?.(rows);
     await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, rows));
     return rows;
   });

@@ -72,10 +72,10 @@ import {
 } from "./bulk-write-guard";
 import {
   applyOnUpdateActions,
-  collectDeleteStoreNames,
   collectOnUpdateEnforcementStoreNames,
   collectScalarFkStoreNames,
   executeBulkUpdateWithFkValidation,
+  type BeforeDelete,
   executeDeleteAllWithReferentialActions,
   executeDeleteWithReferentialActions,
   executeNestedCreateMutation,
@@ -743,23 +743,24 @@ export class IdbStoreAccessorImpl<
 
   /** Return a deleted row after applying child actions, or throw `P2025` if it is missing. */
   async delete(key: KeyType<TContract, ModelName>): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
-    const [row] = await this.#returnRows(
-      async (executor) => [await this.#deleteRow(executor, key)],
-      async (scope) => {
-        const row = await resolveDecimalKey(scope, this.#contract, this.#modelName, key);
-        return row === undefined ? [] : [row];
-      }
-    );
+    const [row] = await this.#returnRows(async (executor, beforeDelete) => [
+      await this.#deleteRow(executor, key, beforeDelete),
+    ]);
     return row!;
   }
 
-  async #deleteRow(executor: IdbQueryExecutor, key: KeyType<TContract, ModelName>): Promise<Record<string, unknown>> {
-    if (hasEnforceableChildRelations(this.#contract, this.#modelName)) {
+  async #deleteRow(
+    executor: IdbQueryExecutor,
+    key: KeyType<TContract, ModelName>,
+    beforeDelete: BeforeDelete | undefined
+  ): Promise<Record<string, unknown>> {
+    if (beforeDelete !== undefined || hasEnforceableChildRelations(this.#contract, this.#modelName)) {
       const row = await executeDeleteWithReferentialActions({
         executor: requireTransactionExecutor(executor),
         contract: this.#contract,
         modelName: this.#modelName,
         key: key as IDBValidKey,
+        ...(beforeDelete === undefined ? {} : { beforeDelete }),
       });
       return row;
     }
@@ -902,6 +903,7 @@ export class IdbStoreAccessorImpl<
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, args.update);
     const patchRecord = resolvedUpdates.patch;
     const storeName = this.#storeName;
+    requireTransactionExecutor(this.#executor);
     const executionDefaults = this.#contract.execution?.mutations.defaults;
 
     // Runs the find-then-write in a single readwrite transaction so there is
@@ -1025,14 +1027,22 @@ export class IdbStoreAccessorImpl<
     };
     const contract = this.#contract;
     const modelName = this.#modelName;
+    type Returned = SelectedRow<TContract, ModelName, TIncludes, TSelected>;
+    const hasIncludes = Object.keys(this.#state.includes).length > 0;
+    const executorQuery = this.#executor.query.bind(this.#executor);
+    const projectRows = this.#projectRows.bind(this);
     return new AsyncIterableResult(
-      (async function* (): AsyncGenerator<SelectedRow<TContract, ModelName, TIncludes, TSelected>, void, unknown> {
+      (async function* (): AsyncGenerator<Returned, void, unknown> {
         // The foreign-key path above checks enums per row in `insertSingleRow`.
         for (const record of records) {
           assertEnumValues(contract, modelName, record);
           assertValidRecord(contract, modelName, "create", record);
         }
-        yield* await returnRows((executor) => executor.query(plan).toArray());
+        if (hasIncludes) {
+          yield* await returnRows((executor) => executor.query(plan).toArray());
+          return;
+        }
+        for await (const row of executorQuery(plan)) yield* projectRows([row]) as Returned[];
       })()
     );
   }
@@ -1061,15 +1071,14 @@ export class IdbStoreAccessorImpl<
     const returnRows = this.#returnRows.bind(this);
     return new AsyncIterableResult(
       (async function* (): AsyncGenerator<SelectedRow<TContract, ModelName, TIncludes, TSelected>, void, unknown> {
-        yield* await returnRows(
-          (executor) =>
-            executeDeleteAllWithReferentialActions({
-              executor: requireTransactionExecutor(executor),
-              contract,
-              modelName,
-              ...(combined === undefined ? {} : { where: combined }),
-            }),
-          (scope) => readMutationRows(scope, contract, modelName, combined)
+        yield* await returnRows((executor, beforeDelete) =>
+          executeDeleteAllWithReferentialActions({
+            executor: requireTransactionExecutor(executor),
+            contract,
+            modelName,
+            ...(combined === undefined ? {} : { where: combined }),
+            ...(beforeDelete === undefined ? {} : { beforeDelete }),
+          })
         );
       })()
     );
@@ -1206,12 +1215,11 @@ export class IdbStoreAccessorImpl<
    * Runs a write and returns its rows in the shape `select()` and `include()` ask for, as a read does.
    *
    * With `include()`, the relations are loaded in the write's transaction. The rows of a create or update are
-   * read again first, because a referential action of the same write can change them. The rows of a delete and
-   * their relations are read by `readDeleted` before the write removes them.
+   * read again first, because a referential action of the same write can change them. A delete passes the
+   * rows it is about to remove to `beforeDelete`, which loads their relations while they still exist.
    */
   async #returnRows(
-    write: (executor: IdbQueryExecutor) => Promise<Record<string, unknown>[]>,
-    readDeleted?: (scope: OpenTransaction) => Promise<Record<string, unknown>[]>
+    write: (executor: IdbQueryExecutor, beforeDelete?: BeforeDelete) => Promise<Record<string, unknown>[]>
   ): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>[]> {
     type Returned = SelectedRow<TContract, ModelName, TIncludes, TSelected>[];
     const relNames = Object.keys(this.#state.includes);
@@ -1229,24 +1237,22 @@ export class IdbStoreAccessorImpl<
     const load = async (scope: OpenTransaction, rows: Record<string, unknown>[]) =>
       this.#applyIncludes(rows.map(absentAsNull(contract, modelName)), this.#newGroupingKey(), scope);
     try {
-      let rows: Record<string, unknown>[];
-      if (readDeleted) {
-        const scope = await held.transaction(collectDeleteStoreNames(contract, modelName));
-        rows = await load(scope, await readDeleted(scope));
-        await write(held);
-      } else {
-        rows = await write(held);
-        if (rows.length > 0) {
-          const scope = await held.transaction([this.#storeName]);
-          const keyPath = getKeyPath(contract, modelName);
-          const current: Record<string, unknown>[] = [];
-          for (const row of rows) {
-            const key = extractKeyFromRow(row, keyPath);
-            const [stored] = await scope.execute({ meta, kind: "key-get", storeName: this.#storeName, key });
-            current.push(stored ?? row);
-          }
-          rows = await load(scope, current);
+      let deleted: Record<string, unknown>[] | undefined;
+      let rows = await write(held, async (found) => {
+        deleted = await load(await held.transaction([this.#storeName]), found);
+      });
+      if (deleted !== undefined) {
+        rows = deleted;
+      } else if (rows.length > 0) {
+        const scope = await held.transaction([this.#storeName]);
+        const keyPath = getKeyPath(contract, modelName);
+        const current: Record<string, unknown>[] = [];
+        for (const row of rows) {
+          const key = extractKeyFromRow(row, keyPath);
+          const [stored] = await scope.execute({ meta, kind: "key-get", storeName: this.#storeName, key });
+          current.push(stored ?? row);
         }
+        rows = await load(scope, current);
       }
       await held.commit();
       return this.#projectRows(rows) as Returned;
