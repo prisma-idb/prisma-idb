@@ -1,7 +1,7 @@
 import type { GetKeyField, SyncServer, SyncPushEvent, SyncServerContract } from "@prisma-idb/sync-server";
 import type { ContractMismatchOutcome } from "./contract-check-gate";
-import { applyPushEventDecoded, decodeFailureResult, decodeWireEvent } from "./push";
-import type { SqlPushResult } from "./push";
+import { applyPushEventDecoded, applyPushGroup, decodeFailureResult, decodeWireEvent } from "./push";
+import type { GroupedEvent, SqlPushResult } from "./push";
 import type { ModelWritePolicies } from "./write-policy";
 import { violatesWritePolicy } from "./write-policy";
 import { withCurrentRecord } from "./rejected-record";
@@ -23,6 +23,8 @@ export interface SqlPushWireEvent {
   readonly entityType: string;
   readonly operation: "create" | "update" | "delete";
   readonly payload: unknown;
+  /** Set by a client whose local transaction queued several events. They are applied or rejected as one. */
+  readonly groupId?: string | null | undefined;
 }
 
 /** A push batch with its authenticated scope, contract identity, and optional size limit. */
@@ -55,8 +57,13 @@ export type ApplyPushOutcome =
 
 /**
  * Validates and applies a whole push batch, one call. Results are returned in
- * `events` order: an unknown entity type or unsupported
- * operation fails only that event (non-retryable), never the batch.
+ * the order the events are applied, which is `events` order when each group's
+ * events are next to each other, as the sync worker sends them. An unknown
+ * entity type or unsupported operation fails only that event and its group
+ * (non-retryable), never the batch.
+ *
+ * Events with the same `groupId` were written by one local transaction, so
+ * they are applied in one database transaction (see `applyPushGroup`).
  * A non-retryable failure also carries `record`, the row's current state for
  * the caller (see `SqlPushResult.record`).
  *
@@ -104,17 +111,49 @@ export async function applyPush(
   );
   const decodedById = new Map(pushEvents.map((event) => [event.id, event]));
   const results: SqlPushResult[] = [];
-  for (const event of events) {
-    let result = resolved.get(event.id);
-    if (!result) {
-      const { check } = checksById.get(event.id)!;
-      result = await applyPushEventDecoded(db, contract, getKeyField, decodedById.get(event.id)!, check, scopeKey);
+  const prepared = (event: SqlPushWireEvent): GroupedEvent => {
+    const failure = resolved.get(event.id);
+    return failure ? { failure } : { event: decodedById.get(event.id)!, check: checksById.get(event.id)!.check };
+  };
+  for (const unit of groupEvents(events)) {
+    const [first] = unit;
+    let unitResults: readonly SqlPushResult[];
+    if (unit.length > 1) {
+      unitResults = await applyPushGroup(db, contract, getKeyField, first.groupId!, unit.map(prepared), scopeKey);
+    } else {
+      const single = prepared(first);
+      unitResults = [
+        "failure" in single
+          ? single.failure
+          : await applyPushEventDecoded(db, contract, getKeyField, single.event, single.check, scopeKey),
+      ];
     }
-    results.push(await withCurrentRecord(db, syncServer, contract, getKeyField, scopeKey, event, result));
-    if (!result.success && result.retryable) break;
+    for (const [index, event] of unit.entries()) {
+      results.push(
+        await withCurrentRecord(db, syncServer, contract, getKeyField, scopeKey, event, unitResults[index]!)
+      );
+    }
+    if (unitResults.some((result) => !result.success && result.retryable)) break;
   }
 
   return { ok: true, results };
+}
+
+/** Splits a batch into the units that apply together: each group's events, in the place of its first, or one event. */
+function groupEvents(events: readonly SqlPushWireEvent[]): [SqlPushWireEvent, ...SqlPushWireEvent[]][] {
+  const units: [SqlPushWireEvent, ...SqlPushWireEvent[]][] = [];
+  const byGroup = new Map<string, [SqlPushWireEvent, ...SqlPushWireEvent[]]>();
+  for (const event of events) {
+    const group = event.groupId == null ? undefined : byGroup.get(event.groupId);
+    if (group) {
+      group.push(event);
+      continue;
+    }
+    const unit: [SqlPushWireEvent, ...SqlPushWireEvent[]] = [event];
+    units.push(unit);
+    if (event.groupId != null) byGroup.set(event.groupId, unit);
+  }
+  return units;
 }
 
 /**

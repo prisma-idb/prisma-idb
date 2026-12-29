@@ -37,6 +37,13 @@
                   "kind": "scalar"
                 }
               },
+              "groupId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "idb/string@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -199,7 +206,7 @@
         "id": "unbound"
       }
     },
-    "storageHash": "7bb69c20bcdf55be1b3c51cfef7b87c22403956943fd5e4f7dfd7950a4f930d4",
+    "storageHash": "1e046c52040ea99e4893428d7100e997a3287b17d57895f25c6b47d925b131b4",
     "stores": {
       "_idb_sync_meta": {
         "keyPath": "id",
@@ -241,6 +248,13 @@
             },
             "entityType": {
               "nullable": false,
+              "type": {
+                "codecId": "idb/string@1",
+                "kind": "scalar"
+              }
+            },
+            "groupId": {
+              "nullable": true,
               "type": {
                 "codecId": "idb/string@1",
                 "kind": "scalar"

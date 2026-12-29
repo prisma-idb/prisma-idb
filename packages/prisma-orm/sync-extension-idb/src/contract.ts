@@ -23,6 +23,7 @@ export const syncContract = defineContract({
         migrationError: "String?",
         retryable: "Boolean",
         versionMetaId: "String?",
+        groupId: "String?",
       },
       indexes: {
         byCreatedAt: { keyPath: "createdAt", unique: false },

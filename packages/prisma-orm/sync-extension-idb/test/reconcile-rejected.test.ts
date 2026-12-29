@@ -363,3 +363,89 @@ describe("a rejected edit of a Bytes-key row that an older version queued", () =
     }
   });
 });
+
+describe("a rejected transaction that moved a unique value between rows", () => {
+  async function boardClient(keyType: "String" | "Bytes" = "String", id: unknown = "a"): Promise<TestClient> {
+    const dbName = testDbName();
+    const boards = { name: "boards", keyPath: "id", indexes: [{ name: "bySlug", keyPath: "slug", unique: true }] };
+    (await openTestDb(dbName, [boards, OUTBOX_STORE, VERSION_META_STORE, SYNC_META_STORE])).close();
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Board: {
+          store: "boards",
+          key: "id",
+          fields: { id: keyType, slug: "String" },
+          indexes: { bySlug: { keyPath: "slug", unique: true } },
+        },
+      },
+    }) as unknown as IdbContract;
+    const client = createSyncIdbClient({ contract, dbName });
+    await client.withoutTracking((orm) => asAccessors(orm)["boards"]!.create({ id, slug: "home" }));
+    return client as unknown as TestClient;
+  }
+
+  it("restores both rows instead of failing on the unique index", async () => {
+    const client = await boardClient();
+    try {
+      await client.transaction(["boards"], async (tx) => {
+        const accessor = asAccessors(tx)["boards"]!;
+        await accessor.delete("a");
+        await accessor.create({ id: "b", slug: "home" });
+      });
+
+      const [push] = await syncOnce(client, (event) =>
+        reject(event.operation === "delete" ? { id: "a", slug: "home" } : null)(event)
+      );
+
+      expect(push).toMatchObject({ failed: 2, unreconciled: 0, pullBlocked: false });
+      expect(await scanAll(client, "boards")).toEqual([{ id: "a", slug: "home" }]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("leaves a row alone, and still records the results, while a newer edit keeps its value on another row", async () => {
+    const client = await boardClient();
+    try {
+      await client.transaction(["boards"], async (tx) => {
+        const accessor = asAccessors(tx)["boards"]!;
+        await accessor.where({ id: "a" }).updateFirst({ slug: "old" });
+        await accessor.create({ id: "b", slug: "home" });
+      });
+      await asAccessors(client.orm)["boards"]!.where({ id: "b" }).updateFirst({ slug: "home" });
+
+      // The first request carries the group, and the second the newer edit of a row the server doesn't have.
+      let edits = 0;
+      const [push] = await syncOnce(
+        client,
+        (event) => {
+          if (event.operation === "create") return reject(null)(event);
+          return edits++ === 0 ? reject({ id: "a", slug: "home" })(event) : reject(null)(event);
+        },
+        { batchSize: 1 }
+      );
+
+      expect(push).toMatchObject({ failed: 3, unreconciled: 1, pullBlocked: false });
+      expect(await scanAll(client, "boards")).toEqual([{ id: "a", slug: "old" }]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("restores a row with a Bytes key that already holds the unique value itself", async () => {
+    const id = new Uint8Array([1, 2]);
+    const client = await boardClient("Bytes", id);
+    try {
+      await asAccessors(client.orm)["boards"]!.where({ slug: "home" }).updateFirst({ slug: "home" });
+
+      const [push] = await syncOnce(client, reject({ id: "AQI=", slug: "home" }));
+
+      expect(push).toMatchObject({ failed: 1, unreconciled: 0 });
+      expect(await scanAll(client, "boards")).toEqual([{ id, slug: "home" }]);
+    } finally {
+      await client.close();
+    }
+  });
+});

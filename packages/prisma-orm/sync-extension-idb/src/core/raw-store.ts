@@ -30,6 +30,18 @@ export async function getRecord<T extends object = Record<string, unknown>>(
   return rows[0] as T | undefined;
 }
 
+/** The primary key of the first record under `value` in the index, or `undefined` if there is none. */
+export async function getIndexedKey(
+  scope: IdbTransactionScope,
+  storeName: string,
+  indexName: string,
+  value: IDBValidKey
+): Promise<IDBValidKey | undefined> {
+  const plan = { kind: "keys", storeName, indexName, range: { kind: "only", key: value }, take: 1 };
+  const rows = await scope.execute(plan as unknown as IdbAtomicPlan);
+  return rows[0]?.["key"] as IDBValidKey | undefined;
+}
+
 /** Writes `record`, replacing any record with the same key. */
 export async function putRecord(scope: IdbTransactionScope, storeName: string, record: object): Promise<void> {
   await scope.execute({ kind: "put", storeName, record } as unknown as IdbAtomicPlan);

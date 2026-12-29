@@ -632,6 +632,7 @@ describe("SyncWorker — push/pull correctness (real client)", () => {
           migrationError: null,
           retryable: true,
           versionMetaId: null,
+          groupId: null,
         };
         await scope.execute({ kind: "put", storeName: "_idb_sync_outbox", record: event } as never);
       }
@@ -921,6 +922,7 @@ describe("SyncWorker — push/pull correctness (real client)", () => {
       migrationError: null,
       retryable: true,
       versionMetaId: null,
+      groupId: null,
     };
     await client.withTransaction(["_idb_sync_outbox"], async (scope) => {
       await scope.execute({ kind: "add", storeName: "_idb_sync_outbox", record: queued } as never);

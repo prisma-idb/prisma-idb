@@ -12,7 +12,7 @@ import type {
 } from "@prisma-idb/target-idb/contract-types";
 import type { CodecTypes as IdbCodecTypes, IdbContractWithTypeMaps, IdbTypeMaps } from "@prisma-idb/target-idb/pack";
 
-export type StorageHash = StorageHashBase<"7bb69c20bcdf55be1b3c51cfef7b87c22403956943fd5e4f7dfd7950a4f930d4">;
+export type StorageHash = StorageHashBase<"1e046c52040ea99e4893428d7100e997a3287b17d57895f25c6b47d925b131b4">;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash = ProfileHashBase<"67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589">;
 
@@ -42,6 +42,7 @@ export namespace Models {
   export type unbound_OutboxEvent = {
     createdAt: FieldOutputTypes["unbound"]["OutboxEvent"]["createdAt"];
     entityType: FieldOutputTypes["unbound"]["OutboxEvent"]["entityType"];
+    groupId: FieldOutputTypes["unbound"]["OutboxEvent"]["groupId"];
     id: FieldOutputTypes["unbound"]["OutboxEvent"]["id"];
     lastAttemptedAt: FieldOutputTypes["unbound"]["OutboxEvent"]["lastAttemptedAt"];
     lastError: FieldOutputTypes["unbound"]["OutboxEvent"]["lastError"];
@@ -110,6 +111,10 @@ type ContractBase = Omit<
             };
             readonly entityType: {
               readonly nullable: false;
+              readonly type: { readonly codecId: "idb/string@1"; readonly kind: "scalar" };
+            };
+            readonly groupId: {
+              readonly nullable: true;
               readonly type: { readonly codecId: "idb/string@1"; readonly kind: "scalar" };
             };
             readonly id: {
@@ -228,6 +233,10 @@ type ContractBase = Omit<
               };
               readonly entityType: {
                 readonly nullable: false;
+                readonly type: { readonly kind: "scalar"; readonly codecId: "idb/string@1" };
+              };
+              readonly groupId: {
+                readonly nullable: true;
                 readonly type: { readonly kind: "scalar"; readonly codecId: "idb/string@1" };
               };
               readonly id: {

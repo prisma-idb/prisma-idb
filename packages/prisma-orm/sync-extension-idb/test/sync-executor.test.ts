@@ -9,6 +9,9 @@ import { IDBKeyRange as FakeIDBKeyRange } from "fake-indexeddb";
 import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { all, type IdbContract, type IdbQueryExecutor } from "@prisma-idb/client-idb/orm";
+import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import idbFamilyPack from "@prisma-idb/family-idb/pack";
+import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createSyncIdbClient, getNextBatch } from "../src/exports/client";
 import { SyncInterceptorExecutor } from "../src/core/sync-executor";
 import {
@@ -682,5 +685,56 @@ describe("tracked writes with include()", () => {
       "delete Post",
       "delete User",
     ]);
+  });
+});
+
+describe("SyncInterceptorExecutor — event groups", () => {
+  it("gives the events of one transaction one group id, and each transaction its own", async () => {
+    const { client } = await createTestSyncClient();
+    const accessors = asAccessors(client.orm);
+    const [users, posts] = [accessors["users"]!, accessors["posts"]!];
+    await users.create({ id: "u1", name: "Ann" });
+    await posts
+      .createAll([
+        { id: "p1", title: "One", authorId: "u1" },
+        { id: "p2", title: "Two", authorId: "u1" },
+      ])
+      .toArray();
+    await users.delete("u1");
+
+    const events = await getNextBatch(client.rawClient, { limit: 20 });
+    const groupOf = (operation: string, id: string) =>
+      events.find((event) => {
+        const { id: created, key } = event.payload as { id?: string; key?: string };
+        return event.operation === operation && (created ?? key) === id;
+      })!.groupId;
+    expect(events).toHaveLength(6);
+    expect(groupOf("create", "p1")).toEqual(expect.any(String));
+    expect(groupOf("create", "p2")).toBe(groupOf("create", "p1"));
+    expect(groupOf("delete", "u1")).toEqual(expect.any(String));
+    expect(groupOf("delete", "p1")).toBe(groupOf("delete", "u1"));
+    expect(groupOf("delete", "p2")).toBe(groupOf("delete", "u1"));
+    expect(new Set([groupOf("create", "u1"), groupOf("create", "p1"), groupOf("delete", "u1")]).size).toBe(3);
+  });
+
+  it("groups a bulk create of a model without relations, which runs as one batch", async () => {
+    const dbName = testDbName();
+    (
+      await openTestDb(dbName, [{ name: "notes", keyPath: "id" }, OUTBOX_STORE, SYNC_META_STORE, VERSION_META_STORE])
+    ).close();
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: { Note: { store: "notes", key: "id", fields: { id: "String" } } },
+    }) as unknown as IdbContract;
+    const client = createSyncIdbClient({ contract, dbName });
+    const notes = asAccessors(client.orm)["notes"]!;
+    await notes.create({ id: "n1" });
+    await notes.createAll([{ id: "n2" }, { id: "n3" }]).toArray();
+
+    const [single, first, second] = await getNextBatch(client.rawClient, { limit: 20 });
+    expect(single!.groupId).toBeNull();
+    expect(first!.groupId).toEqual(expect.any(String));
+    expect(second!.groupId).toBe(first!.groupId);
   });
 });

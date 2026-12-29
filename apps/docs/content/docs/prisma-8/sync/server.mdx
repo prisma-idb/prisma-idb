@@ -287,6 +287,13 @@ This needs every server that writes to the database to take the lock. During a r
 - A create that hits a unique key of its first request returns `success: true`.
 - A delete or ownership change can return `SCOPE_VIOLATION` with `record: null`, even though its first request committed. The client marks the event failed.
 
+### Events of one transaction apply together
+
+Events with the same `groupId` were queued by one local transaction. `applyPush` applies them in one database transaction. If one fails, none of them applies: that event keeps its own error, and the others fail with `GROUP_REJECTED` and the same `retryable` value.
+
+- **Rows the user can't reach.** An update or delete whose row is gone or belongs to another user is skipped with `SCOPE_VIOLATION`, and the rest of the group still applies.
+- **Custom push handlers.** Send each event's `groupId`. Without it, events are applied one by one, and a rejected delete can leave its cascaded children deleted.
+
 ### Rejected events carry the server's row
 
 `applyPush` adds a `record` field to a non-retryable failure when it can read the row's current state for `scopeKey`, as `pull` would return it. The server runs the same ownership check as `pull`, so `record` never exposes a row the caller could not already pull. The client replaces its rejected local write with `record`. Serialize it the same way you serialize pulled records.

@@ -53,6 +53,7 @@ function event(entityType: string, operation: string, payload: unknown): OutboxE
     migrationError: null,
     retryable: true,
     versionMetaId: null,
+    groupId: null,
   };
 }
 
