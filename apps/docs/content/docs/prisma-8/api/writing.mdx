@@ -211,13 +211,13 @@ This applies to `create`, `createAll`, `updateFirst`, `updateAll`, both branches
 
 When you delete a row, or update a field that other rows refer to, each relation's `onDelete` or `onUpdate` action decides what happens to the rows that point at it:
 
-| Action               | Children                                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `NoAction` (default) | The write fails while any child exists, unless another row now holds the values the children reference. |
-| `Restrict`           | The write fails while any child exists.                                                                 |
-| `Cascade`            | Deleted too, or updated to the new value. Continues to their own children.                              |
-| `SetNull`            | Their foreign key is set to `null`. The field must be optional.                                         |
-| `SetDefault`         | Their foreign key is set to its `@default` value, which must point at a row that exists.                |
+| Action               | Children                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `NoAction` (default) | The write fails while any child exists, unless another row now holds the values the children reference.             |
+| `Restrict`           | The write fails while any child exists.                                                                             |
+| `Cascade`            | Deleted too, or updated to the new value. Continues to their own children.                                          |
+| `SetNull`            | Their foreign key is set to `null`. The field must be optional.                                                     |
+| `SetDefault`         | Their foreign key is set to its `@default`, which must match a row. An optional field without one is set to `null`. |
 
 A parent with a null value in any referenced field has no children, as in SQL. Deleting it, changing its referenced key or calling nested `disconnect()` on it leaves rows with null foreign keys alone.
 

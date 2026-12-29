@@ -1058,7 +1058,7 @@ describe("setDefault checks", () => {
     expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "system" }]);
   });
 
-  it("skips building the default patch when no child matches, including for a null referenced tuple", async () => {
+  it("resets a nullable foreign key without a default to null, as Postgres does", async () => {
     const noDefaultContract = defineContract({
       family: idbFamilyPack,
       target: idbTargetPack,
@@ -1082,6 +1082,7 @@ describe("setDefault checks", () => {
               cardinality: "N:1",
               on: { local: ["authorCode"], target: ["code"] },
               onDelete: "setDefault",
+              onUpdate: "setDefault",
             },
           },
         },
@@ -1094,14 +1095,50 @@ describe("setDefault checks", () => {
     await env.orm["users"]!.create({ id: "u-used", code: "used" });
     await env.orm["posts"]!.create({ id: "p1", authorCode: "used" });
 
-    // Postgres accepts both deletes because no child references either user.
+    // No child references either of these users.
     await env.orm["users"]!.delete("u-null");
     await env.orm["users"]!.delete("u-empty");
-    // A matching child still requires a declared literal default.
-    await expect(env.orm["users"]!.delete("u-used")).rejects.toThrow(/no default is registered/i);
-
-    expect(await getAllRows(env.db, "users")).toEqual([{ id: "u-used", code: "used" }]);
     expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorCode: "used" }]);
+
+    await env.orm["users"]!.where({ id: "u-used" }).updateFirst({ code: "changed" });
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorCode: null }]);
+
+    await env.orm["posts"]!.where({ id: "p1" }).updateFirst({ authorCode: "changed" });
+    await env.orm["users"]!.delete("u-used");
+    expect(await getAllRows(env.db, "users")).toEqual([]);
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", authorCode: null }]);
+  });
+
+  it("finds no default for a foreign key named like an inherited object property", async () => {
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: { store: "users", key: "id", fields: { id: "String" } },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", title: "String", toString: "String?" },
+          fieldDefaults: { title: "Untitled" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["toString"], target: ["id"] },
+              onDelete: "setDefault",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["users"]!.create({ id: "u1" });
+    await env.orm["posts"]!.create({ id: "p1", title: "Untitled", toString: "u1" });
+
+    await env.orm["users"]!.delete("u1");
+
+    expect(await getAllRows(env.db, "posts")).toEqual([{ id: "p1", title: "Untitled", toString: null }]);
   });
 });
 

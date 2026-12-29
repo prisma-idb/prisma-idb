@@ -19,7 +19,13 @@ import idbTargetPack from "@prisma-idb/target-idb/pack";
 import { createIDBRuntimeDriver, type IdbRuntimeDriverInstance } from "@prisma-idb/driver-idb/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { all, idbOrm, IdbRecordValidationError } from "../src/exports/orm";
-import type { IdbAllRowsFilter, IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
+import type {
+  IdbAllRowsFilter,
+  IdbContract,
+  IdbQueryExecutor,
+  IdbQueryExecutorWithTransaction,
+} from "../src/exports/orm";
+import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/types";
 
 /** Untyped view of an accessor, for fixtures whose rows aren't worth typing. */
 type LooseAccessor = {
@@ -531,8 +537,12 @@ describe("delete — setDefault", () => {
     expect(posts[0]?.["authorId"]).toBe("u1");
   });
 
-  it("throws when the target field has no declared default", async () => {
-    const orm = idbOrm({ contract: setDefaultNoDefaultContract, executor });
+  it("throws when a required target field has no declared default", async () => {
+    const contract = structuredClone(setDefaultNoDefaultContract) as unknown as IdbContract;
+    // Authoring refuses this shape, so only a contract from another source can have it.
+    const { fields } = domainModelsAtDefaultNamespace(contract.domain)["Post"]!;
+    Object.assign(fields["authorId"]!, { nullable: false });
+    const orm = idbOrm({ contract, executor });
     await orm["users"]!.create({ id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
     await expect(orm["users"]!.delete("u1" as never)).rejects.toThrow(/no default is registered/i);
