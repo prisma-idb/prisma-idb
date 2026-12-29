@@ -126,7 +126,7 @@ PostgreSQL reads the changelog page, records and ownership chains in one `REPEAT
 
 The live re-check is needed because ownership can change after the push. For example, Alice creates a todo on her board, and the changelog row is stored with `scopeKey: "alice"`. The board is then given to Bob. Alice's next pull still matches the stored `scopeKey`, but the live check now leads to Bob, so Alice's query finds nothing. Without step 2, Alice would still receive the todo.
 
-When a record fails the live check, the server sends it with `record: null`. On the client, `applyPull` treats a `null` record as a delete, including cascades, rather than skipping it. A record the client may no longer see has to disappear locally. A `restrict` or `noAction` child doesn't block this removal, because the server also sends `null` for a row it deleted later, and the logs that remove its children can come after this one.
+When a record fails the live check, the server sends it with `record: null`. On the client, `applyPull` treats a `null` record as a delete, including cascades, rather than skipping it. A record the client may no longer see has to disappear locally. No child blocks this removal, because the server also sends `null` for a row it deleted later, and the logs that remove its children can come after this one.
 
 ### Why access accepts any matching path
 

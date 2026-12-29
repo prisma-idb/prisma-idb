@@ -1713,6 +1713,18 @@ type DeleteEvent =
   | RowCheck;
 
 /**
+ * How a delete treats the children of the rows it removes:
+ *
+ * - `enforce` runs every `onDelete` action, as Postgres does.
+ * - `keepReferences` does the same, but `restrict` and `noAction` don't reject
+ *   the delete. The children they protect keep their foreign keys. A
+ *   `setNull` or `setDefault` can still fail.
+ * - `cascadeOnly` deletes cascaded children and leaves every other child as it
+ *   is, so nothing but storage can make it fail.
+ */
+export type DeleteMode = "enforce" | "keepReferences" | "cascadeOnly";
+
+/**
  * Runs the `onDelete` actions for `rows` of `modelName`, which one delete
  * statement removes, the way Postgres runs them. Returns the rows the
  * statement removes, `rows` first; nothing is deleted from a store yet.
@@ -1738,15 +1750,15 @@ type DeleteEvent =
  * The order matters. A `restrict` that runs before a cascade removes the
  * child it checks rejects the delete, and one that runs after passes.
  *
- * With `keepReferences`, a child that still references a deleted row doesn't
- * reject the delete and stays as it is.
+ * With a `mode` other than `enforce`, a child that still references a deleted
+ * row doesn't reject the delete and stays as it is.
  */
 async function runDeleteActions(
   scope: IdbTransactionScope,
   contract: IdbContract,
   modelName: string,
   rows: readonly Record<string, unknown>[],
-  keepReferences = false
+  mode: DeleteMode = "enforce"
 ): Promise<DeletedRows> {
   const deleted = new DeletedRows();
   const writes = new ActionWrites();
@@ -1781,11 +1793,12 @@ async function runDeleteActions(
     const { modelName: model, row, index } = event;
     const edges = getChildEnforcementEdges(contract, model);
     for (const [edgePosition, edge] of edges.entries()) {
-      switch (edge.onDelete) {
+      const action = mode === "cascadeOnly" && edge.onDelete !== "cascade" ? "noAction" : edge.onDelete;
+      switch (action) {
         case "noAction":
         case "restrict": {
           if (
-            !keepReferences &&
+            mode === "enforce" &&
             (await liveChildExists(scope, contract, edge, row, deleted)) &&
             !(edge.onDelete === "noAction" && (await referencedValuesHeld(scope, contract, model, edge, row, deleted)))
           ) {
@@ -1821,7 +1834,7 @@ async function runDeleteActions(
           // A default equal to the deleted row's values leaves the children referencing it. Postgres
           // runs its NO ACTION check right after the action, before any later action can delete them.
           if (
-            !keepReferences &&
+            mode === "enforce" &&
             (await liveChildExists(scope, contract, edge, row, deleted)) &&
             !(await referencedValuesHeld(scope, contract, model, edge, row, deleted))
           ) {
@@ -2023,19 +2036,15 @@ async function deleteFoundRows(scope: IdbTransactionScope, contract: IdbContract
  * Deletes `row` of `modelName` inside `scope` and runs its `onDelete`
  * actions, as {@link executeDeleteWithReferentialActions} does. For callers
  * that already hold a transaction, such as sync pull.
- *
- * With `keepReferences`, `restrict` and `noAction` don't reject the delete,
- * and the children they protect keep their foreign keys. The other actions
- * run as usual.
  */
 export async function deleteRowWithReferentialActions(
   scope: IdbTransactionScope,
   contract: IdbContract,
   modelName: string,
   row: Record<string, unknown>,
-  { keepReferences = false }: { keepReferences?: boolean } = {}
+  mode: DeleteMode = "enforce"
 ): Promise<void> {
-  await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, [row], keepReferences));
+  await deleteFoundRows(scope, contract, await runDeleteActions(scope, contract, modelName, [row], mode));
 }
 
 /** Delete a keyed row with its child actions atomically, or throw `P2025` before committing if missing. */
