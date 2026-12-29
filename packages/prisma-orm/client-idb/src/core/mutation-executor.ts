@@ -227,7 +227,8 @@ export async function executeNestedUpdateMutation(options: {
  * Every store a nested write may touch: the model's own store, each related
  * store a relation callback writes to, and the parent stores that foreign-key
  * checks read, for the model and for each related model. An update also
- * declares the stores its `onUpdate` referential actions may touch.
+ * declares the stores of the `onUpdate` referential actions that its scalar
+ * fields and its own foreign keys can run.
  *
  * Parent stores are declared for every foreign key, not only the ones `data`
  * sets, because a nested write can set foreign keys through `connect()` or
@@ -240,32 +241,44 @@ function collectStoreNames(
   kind: "create" | "update"
 ): string[] {
   const stores = new Set([getStoreName(contract, modelName), ...fkParentStoreNames(contract, modelName)]);
-  for (const { relation } of parsed.relationMutations) {
-    stores.add(relation.relatedStoreName);
-    for (const store of fkParentStoreNames(contract, relation.relatedModelName)) stores.add(store);
-    // Connect and disconnect can also write onUpdate defaults on the children.
-    if (!isChildEnforcementRelation(contract, modelName, relation)) continue;
-    const childPatch = applyUpdateDefaults(
-      contract.execution?.mutations.defaults,
-      relation.relatedStoreName,
-      Object.fromEntries(relation.targetFields.map((field) => [field, null])),
-      createMutationDefaultsCache()
-    );
-    for (const store of collectOnUpdateEnforcementStoreNames(contract, relation.relatedModelName, childPatch)
-      .storeNames) {
-      stores.add(store);
-    }
-  }
+  for (const { relation } of parsed.relationMutations) addNestedWriteStores(contract, relation, stores);
   if (kind === "update") {
+    // Connect, create and disconnect through an N:1 relation write the model's own foreign key.
+    const foreignKeys = partitionByOwnership(parsed.relationMutations).parentOwned.flatMap(
+      ({ relation }) => relation.localFields
+    );
     const patch = applyUpdateDefaults(
       contract.execution?.mutations.defaults,
       getStoreName(contract, modelName),
-      parsed.scalarData,
+      { ...parsed.scalarData, ...Object.fromEntries(foreignKeys.map((field) => [field, null])) },
       createMutationDefaultsCache()
     );
     for (const store of collectOnUpdateEnforcementStoreNames(contract, modelName, patch).storeNames) stores.add(store);
   }
   return [...stores];
+}
+
+/**
+ * Adds every store a nested create, connect or disconnect through `relation`
+ * may touch: the related store, and the parent stores its foreign-key checks
+ * read. Connect and disconnect also write the foreign key of a child-owned
+ * relation and the child's `onUpdate` defaults, so the stores of the `onUpdate`
+ * actions those fields can run are added too.
+ */
+function addNestedWriteStores(contract: IdbContract, relation: RelationDefinition, stores: Set<string>): void {
+  stores.add(relation.relatedStoreName);
+  for (const store of fkParentStoreNames(contract, relation.relatedModelName)) stores.add(store);
+  if (relation.cardinality === "N:1") return;
+  const childPatch = applyUpdateDefaults(
+    contract.execution?.mutations.defaults,
+    relation.relatedStoreName,
+    Object.fromEntries(relation.targetFields.map((field) => [field, null])),
+    createMutationDefaultsCache()
+  );
+  for (const store of collectOnUpdateEnforcementStoreNames(contract, relation.relatedModelName, childPatch)
+    .storeNames) {
+    stores.add(store);
+  }
 }
 
 /** The stores of every parent `modelName` has a foreign key to. */
@@ -810,9 +823,32 @@ interface ChildEnforcementEdge extends RelationDefinition {
 const childEdgesCache = new WeakMap<object, Map<string, ChildEnforcementEdge[]>>();
 
 /**
+ * `true` when two joins pair the same fields, in any order. A parent-side
+ * relation can list a compound join's fields in another order than the
+ * foreign key does.
+ */
+function sameJoinPairs(
+  leftLocal: readonly string[],
+  leftTarget: readonly string[],
+  rightLocal: readonly string[],
+  rightTarget: readonly string[]
+): boolean {
+  if (leftLocal.length !== rightLocal.length || leftLocal.length !== leftTarget.length) return false;
+  const pairs = new Map(leftLocal.map((field, index) => [field, leftTarget[index]]));
+  return pairs.size === leftLocal.length && rightLocal.every((field, index) => pairs.get(field) === rightTarget[index]);
+}
+
+/**
  * Returns the child references to enforce when a row of `modelName` is
  * deleted or a referenced value changes, in the order Postgres runs their
  * actions.
+ *
+ * Actions live only on the `"N:1"` relation that holds the foreign key, as in
+ * Prisma, so every such relation that points at this model becomes an edge
+ * with its own actions, whether or not this model declares the inverse
+ * relation. Postgres enforces the foreign key either way. An edge takes the
+ * name of the parent-side relation when one is declared, so errors name the
+ * relation the parent sees; otherwise it is named `Child.relation`.
  *
  * Postgres runs the foreign-key actions on a row in the order the constraints
  * were created. The order decides, for example, whether a cascade through one
@@ -821,10 +857,9 @@ const childEdgesCache = new WeakMap<object, Map<string, ChildEnforcementEdge[]>>
  * relations are declared. The edges follow the same order: child tables by
  * name, then each child's foreign keys in declaration order.
  *
- * Actions live only on the `"N:1"` relation that holds the foreign key, as in
- * Prisma, so each edge takes its actions from the matching `"N:1"` relation
- * on the child. A parent-side relation without one has no constraint in
- * Postgres, so it runs last, with the default actions.
+ * A parent-side relation with no matching foreign key, such as a one-to-many
+ * declared only on the parent, has no constraint in Postgres, so it runs
+ * last, with the default actions.
  */
 function getChildEnforcementEdges(contract: IdbContract, modelName: string): ChildEnforcementEdge[] {
   let perContract = childEdgesCache.get(contract);
@@ -835,30 +870,41 @@ function getChildEnforcementEdges(contract: IdbContract, modelName: string): Chi
   const cached = perContract.get(modelName);
   if (cached) return cached;
 
-  const ranked: Array<{ edge: ChildEnforcementEdge; table: string; index: number }> = [];
-  const unranked: ChildEnforcementEdge[] = [];
-  for (const def of getRelationDefinitions(contract, modelName)) {
-    if (!isChildEnforcementRelation(contract, modelName, def)) continue;
-    const foreignKeys = getForeignKeysInOrder(contract, def.relatedModelName);
-    const index = foreignKeys.findIndex(
-      ({ def: fk }) =>
-        fk.relatedModelName === modelName &&
-        sameFields(fk.localFields, def.targetFields) &&
-        sameFields(fk.targetFields, def.localFields)
-    );
-    if (index === -1) {
-      unranked.push({ ...def, onDelete: "noAction", onUpdate: "noAction" });
-      continue;
+  // Any parent-side relation can name a foreign key's edge. Only the ones that
+  // hold no foreign key themselves get a default edge when nothing matches.
+  const parentSide = getRelationDefinitions(contract, modelName).filter((def) => def.cardinality !== "N:1");
+  const declared = parentSide.filter((def) => isChildEnforcementRelation(contract, modelName, def));
+  const matched = new Set<RelationDefinition>();
+  const edges: ChildEnforcementEdge[] = [];
+  const childModels = Object.keys(domainModelsAtDefaultNamespace(contract.domain))
+    .map((name) => ({ name, table: sqlTableName(contract, name) }))
+    .sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : 0));
+  for (const { name: childModelName } of childModels) {
+    for (const { def: fk, storage } of getForeignKeysInOrder(contract, childModelName)) {
+      if (fk.relatedModelName !== modelName) continue;
+      // More than one parent-side relation can describe the same join.
+      const inverses = parentSide.filter(
+        (def) =>
+          def.relatedModelName === childModelName &&
+          sameJoinPairs(def.localFields, def.targetFields, fk.targetFields, fk.localFields)
+      );
+      for (const inverse of inverses) matched.add(inverse);
+      const named = inverses[0];
+      edges.push({
+        relationName: named?.relationName ?? `${childModelName}.${fk.relationName}`,
+        relatedModelName: childModelName,
+        relatedStoreName: getStoreName(contract, childModelName),
+        cardinality: named?.cardinality ?? "1:N",
+        localFields: fk.targetFields,
+        targetFields: fk.localFields,
+        onDelete: storage.onDelete ?? "noAction",
+        onUpdate: storage.onUpdate ?? "noAction",
+      });
     }
-    const { storage } = foreignKeys[index]!;
-    ranked.push({
-      edge: { ...def, onDelete: storage.onDelete ?? "noAction", onUpdate: storage.onUpdate ?? "noAction" },
-      table: sqlTableName(contract, def.relatedModelName),
-      index,
-    });
   }
-  ranked.sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : a.index - b.index));
-  const edges = [...ranked.map(({ edge }) => edge), ...unranked];
+  for (const def of declared) {
+    if (!matched.has(def)) edges.push({ ...def, onDelete: "noAction", onUpdate: "noAction" });
+  }
 
   perContract.set(modelName, edges);
   return edges;
@@ -1561,10 +1607,15 @@ export function hasEnforceableChildRelations(contract: IdbContract, modelName: s
   return getChildEnforcementEdges(contract, modelName).length > 0;
 }
 
-/** The store of `modelName` plus the store of every model it has a relation to, in either direction. */
+/**
+ * The store of `modelName`, the store of every model it has a relation to, in
+ * either direction, and the stores a nested write through each relation may
+ * touch. It leaves out stores no nested write can reach, since an open
+ * transaction blocks other writes to every store it holds.
+ */
 export function collectRelatedStoreNames(contract: IdbContract, modelName: string): string[] {
   const stores = new Set([getStoreName(contract, modelName)]);
-  for (const def of getRelationDefinitions(contract, modelName)) stores.add(def.relatedStoreName);
+  for (const def of getRelationDefinitions(contract, modelName)) addNestedWriteStores(contract, def, stores);
   return [...stores];
 }
 
