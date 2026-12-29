@@ -321,8 +321,37 @@ function withGeneratedKey(
   return { ...record, [store.keyPath]: key };
 }
 
-/** Insert without overwriting, then echo any generated inline key. */
+/**
+ * The latest date given to an `afterNewestIn` add, per transaction and then per store and index.
+ * Adds issued together each read the index before any of them is stored, so the index alone would
+ * give them all the same date.
+ */
+const lastAddedDates = new WeakMap<IDBTransaction, Map<string, number>>();
+
+/** Insert without overwriting, dating the record after the newest one in the `afterNewestIn` index if the plan names it. */
 function execAdd(store: IDBObjectStore, plan: IdbAddPlan, onComplete: OnComplete, onError: OnError): void {
+  if (plan.afterNewestIn === undefined) return addRecord(store, plan, onComplete, onError);
+  const index = store.index(plan.afterNewestIn);
+  const req = index.openKeyCursor(null, "prev");
+  req.onsuccess = guardCallback(plan, "ADD_FAILED", "add", onError, () => {
+    const field = index.keyPath as string;
+    const date = plan.record[field];
+    if (!(date instanceof Date)) return addRecord(store, plan, onComplete, onError);
+
+    const dates = lastAddedDates.get(store.transaction) ?? new Map<string, number>();
+    lastAddedDates.set(store.transaction, dates);
+    const target = JSON.stringify([store.name, index.name]);
+    const stored = req.result?.key;
+    const newest = Math.max(stored instanceof Date ? stored.getTime() : -Infinity, dates.get(target) ?? -Infinity);
+    const time = Math.max(date.getTime(), newest + 1);
+    dates.set(target, time);
+    addRecord(store, { ...plan, record: { ...plan.record, [field]: new Date(time) } }, onComplete, onError);
+  });
+  req.onerror = () => onError(opError("ADD_FAILED", plan, "add", req.error));
+}
+
+/** Add the record as given, then echo any generated inline key. */
+function addRecord(store: IDBObjectStore, plan: IdbAddPlan, onComplete: OnComplete, onError: OnError): void {
   // Use the optional out-of-line key when provided; otherwise IDB derives the
   // key from the record via the store's keyPath.
   const req = plan.key !== undefined ? store.add(plan.record, plan.key) : store.add(plan.record);

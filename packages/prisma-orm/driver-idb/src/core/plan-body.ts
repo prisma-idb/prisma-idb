@@ -147,12 +147,19 @@ export interface IdbGetAllPlan extends ExecutionPlan {
  * contract expected by callers.
  *
  * `key` is only needed for out-of-line key stores (`keyPath: null`).
+ *
+ * `afterNewestIn` names an index over a single `Date` field. The driver reads
+ * that index's newest key in the same transaction, and moves the record's date
+ * to one millisecond past it unless the date is already later. Records added
+ * this way sort in the order they were written, even if the device clock moves
+ * back or one transaction issues several at once.
  */
 export interface IdbAddPlan extends ExecutionPlan {
   readonly kind: "add";
   readonly storeName: string;
   readonly record: Record<string, unknown>;
   readonly key?: IDBValidKey;
+  readonly afterNewestIn?: string;
 }
 
 /**

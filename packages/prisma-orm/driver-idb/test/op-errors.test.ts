@@ -37,6 +37,7 @@ function stubStore() {
     getKey: request,
     count: request,
     openCursor: request,
+    openKeyCursor: request,
   };
   const store = { ...source, get: request, add: request, put: request, index: () => source };
   return { store: store as unknown as IDBObjectStore, requests, cursor };
@@ -143,6 +144,13 @@ const cases: ReadonlyArray<{
   {
     name: "add",
     plan: { meta: META, kind: "add", storeName: "users", record: { id: "u1" } },
+    fail: failFirst,
+    code: "ADD_FAILED",
+    message: 'IDB add failed on store "users": Error: boom',
+  },
+  {
+    name: "add (reading the newest date)",
+    plan: { meta: META, kind: "add", storeName: "users", record: { id: "u1" }, afterNewestIn: "by_date" },
     fail: failFirst,
     code: "ADD_FAILED",
     message: 'IDB add failed on store "users": Error: boom',

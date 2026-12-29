@@ -520,6 +520,48 @@ describe("add", () => {
   });
 });
 
+describe("add — dated after the newest record in an index", () => {
+  const EVENTS_STORE: StoreSpec = { name: "events", keyPath: "id", indexes: [{ name: "by_at", keyPath: "at" }] };
+  let db: IDBDatabase;
+
+  beforeEach(async () => {
+    db = await openTestDb(dbName(), [EVENTS_STORE]);
+  });
+  afterEach(() => db.close());
+
+  const addAt = (id: string, at: number): IdbAddPlan => ({
+    meta: META,
+    kind: "add",
+    storeName: "events",
+    record: { id, at: new Date(at) },
+    afterNewestIn: "by_at",
+  });
+
+  it("keeps a later date and moves an equal or earlier one past the newest", async () => {
+    expect(await executeIdbPlan(db, addAt("first", 1000))).toEqual([{ id: "first", at: new Date(1000) }]);
+    expect(await executeIdbPlan(db, addAt("later", 2000))).toEqual([{ id: "later", at: new Date(2000) }]);
+    expect(await executeIdbPlan(db, addAt("equal", 2000))).toEqual([{ id: "equal", at: new Date(2001) }]);
+    expect(await executeIdbPlan(db, addAt("earlier", 500))).toEqual([{ id: "earlier", at: new Date(2002) }]);
+
+    const stored = await executeIdbPlan(db, { meta: META, kind: "get-all", storeName: "events", indexName: "by_at" });
+    expect(stored.map((row) => row["id"])).toEqual(["first", "later", "equal", "earlier"]);
+  });
+
+  it("orders records added by one batch", async () => {
+    await executeIdbPlan(db, addAt("seed", 5000));
+    const batch: IdbBatchPlan = {
+      meta: META,
+      kind: "batch",
+      storeNames: ["events"],
+      ops: [addAt("b", 1000), addAt("a", 1000)],
+    };
+    await executeIdbPlan(db, batch);
+
+    const stored = await executeIdbPlan(db, { meta: META, kind: "get-all", storeName: "events", indexName: "by_at" });
+    expect(stored.map((row) => row["id"])).toEqual(["seed", "b", "a"]);
+  });
+});
+
 describe("add/put — autoIncrement store", () => {
   let db: IDBDatabase;
   const COUNTERS_STORE: StoreSpec = { name: "counters", keyPath: "id", autoIncrement: true };

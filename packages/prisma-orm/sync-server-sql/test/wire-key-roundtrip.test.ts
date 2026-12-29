@@ -30,7 +30,8 @@ async function openSyncClient(contract: IdbContract, stores: readonly string[]) 
     const request = indexedDB.open(dbName, 1);
     request.onupgradeneeded = () => {
       for (const store of [...stores, "_idb_sync_outbox", "_idb_sync_version_meta"]) {
-        request.result.createObjectStore(store, { keyPath: "id" });
+        const objectStore = request.result.createObjectStore(store, { keyPath: "id" });
+        if (store === "_idb_sync_outbox") objectStore.createIndex("byCreatedAt", "createdAt");
       }
     };
     request.onsuccess = () => {

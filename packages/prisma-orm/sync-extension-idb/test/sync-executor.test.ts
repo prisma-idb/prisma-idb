@@ -11,6 +11,9 @@ import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { all, type IdbContract, type IdbQueryExecutor } from "@prisma-idb/client-idb/orm";
 import { createSyncIdbClient, getNextBatch } from "../src/exports/client";
 import { SyncInterceptorExecutor } from "../src/core/sync-executor";
+import { defineContract } from "@prisma-idb/family-idb/contract-ts";
+import idbFamilyPack from "@prisma-idb/family-idb/pack";
+import idbTargetPack from "@prisma-idb/target-idb/pack";
 import {
   OUTBOX_STORE,
   SYNC_META_STORE,
@@ -23,6 +26,8 @@ import {
   testContract,
   testDbName,
 } from "./helpers";
+import type { TestStoreAccessor } from "./helpers";
+import type { IdbMiddleware } from "@prisma-idb/runtime-idb/runtime";
 
 /** `testContract()` with the `users` store switched to `autoIncrement`. */
 function autoIncrementUsersContract(): IdbContract {
@@ -660,5 +665,108 @@ describe("a sync client with an injected key range and no global one", () => {
       vi.unstubAllGlobals();
       await client.close();
     }
+  });
+});
+
+describe("SyncInterceptorExecutor — outbox order after the clock moves back", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  const contract = defineContract({
+    family: idbFamilyPack,
+    target: idbTargetPack,
+    models: { Note: { store: "notes", key: "id", fields: { id: "String", text: "String" } } },
+  }) as unknown as IdbContract;
+
+  /** A client whose outbox holds an event stamped one day from now, as another page load left it. */
+  async function clientWithLaterEvent(middleware: readonly IdbMiddleware[] = []) {
+    const dbName = testDbName();
+    (
+      await openTestDb(dbName, [{ name: "notes", keyPath: "id" }, OUTBOX_STORE, SYNC_META_STORE, VERSION_META_STORE])
+    ).close();
+    const client = createSyncIdbClient({ contract, dbName, middleware });
+    const earlier = {
+      id: "earlier",
+      entityType: "Note",
+      operation: "create",
+      payload: { id: "n0", text: "earlier" },
+      createdAt: new Date(Date.now() + DAY_MS),
+      synced: false,
+      syncedAt: null,
+      lastAttemptedAt: null,
+      tries: 0,
+      lastError: null,
+      migrationError: null,
+      retryable: true,
+      versionMetaId: null,
+    };
+    await client.withTransaction([OUTBOX_STORE.name], (scope) =>
+      scope.execute({ kind: "add", storeName: OUTBOX_STORE.name, record: earlier } as never)
+    );
+    return client;
+  }
+
+  it.each([
+    ["a create", (notes: TestStoreAccessor) => notes.create({ id: "n1", text: "a" }), ["n1"]],
+    [
+      "a bulk create",
+      (notes: TestStoreAccessor) =>
+        notes
+          .createAll([
+            { id: "n1", text: "a" },
+            { id: "n2", text: "b" },
+          ])
+          .toArray(),
+      ["n1", "n2"],
+    ],
+    [
+      "writes in one transaction",
+      (notes: TestStoreAccessor) =>
+        notes.upsert({ where: { id: "n1" }, create: { id: "n1", text: "a" }, update: { text: "b" } }),
+      ["n1"],
+    ],
+  ] as const)("queues %s after an event with a later timestamp", async (_name, write, ids) => {
+    const client = await clientWithLaterEvent();
+
+    await write(asAccessors(client.orm)["notes"]!);
+
+    const batch = await getNextBatch(client.rawClient, { limit: 20 });
+    expect(batch.map((event) => (event.payload as { id: string }).id)).toEqual(["n0", ...ids]);
+  });
+
+  it("queues writes issued together in one transaction in order", async () => {
+    const client = await clientWithLaterEvent();
+    const ids = Array.from({ length: 8 }, (_, i) => `n${i + 1}`);
+
+    await client.transaction(["notes"], async (tx) => {
+      const notes = asAccessors(tx)["notes"]!;
+      await Promise.all(ids.map((id) => notes.create({ id, text: id })));
+    });
+
+    const batch = await getNextBatch(client.rawClient, { limit: 20 });
+    expect(batch.map((event) => (event.payload as { id: string }).id)).toEqual(["n0", ...ids]);
+    expect(new Set(batch.map((event) => event.createdAt.getTime())).size).toBe(batch.length);
+  });
+
+  it("queues a delete after the create of the row it removed, when that commits just before the delete runs", async () => {
+    let upserts = 0;
+    const client = await clientWithLaterEvent([
+      {
+        name: "create-before-delete",
+        // Awaited after the delete's plan is built and before its transaction opens.
+        async beforeEncode(plan) {
+          if (plan.kind !== "batch" || !plan.ops.some((op) => op.kind === "delete")) return;
+          upserts++;
+          await notes.upsert({ where: { id: "n1" }, create: { id: "n1", text: "a" }, update: { text: "b" } });
+        },
+      },
+    ]);
+    const notes = asAccessors(client.orm)["notes"]!;
+
+    await notes.delete("n1");
+
+    expect(upserts).toBe(1);
+    expect(await notes.count()).toBe(0);
+    const batch = await getNextBatch(client.rawClient, { limit: 20 });
+    expect(batch.slice(1).map((event) => event.operation)).toEqual(["create", "delete"]);
   });
 });

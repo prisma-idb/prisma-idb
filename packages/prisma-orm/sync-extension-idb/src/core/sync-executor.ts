@@ -77,31 +77,6 @@ function isMutationAst(ast: IdbQueryAst): ast is MutationAst {
 
 // ── Outbox record builders ────────────────────────────────────────────────────
 
-/**
- * `getNextBatch` sorts outbox events by `createdAt` ascending for FIFO push
- * order — load-bearing for cascades: a delete with referential actions writes
- * a child row's outbox event (e.g. a cascade-deleted Todo) before its
- * parent's (the Board being deleted), and the server-side ownership check
- * for that child's delete walks Todo→Board→User, which only resolves while
- * the Board row still exists. Pushed out of order, the child's delete would
- * fail authorization once the parent is already gone.
- *
- * Plain `new Date()` has millisecond resolution; every op in one cascade
- * (or one batch plan) runs synchronously and can easily land in the same
- * millisecond, making `createdAt` ties resolve by IndexedDB cursor order
- * (the store's `id` keyPath — a random UUID, unrelated to write order) —
- * not the guarantee the sort claims. Monotonically bumping ensures each
- * successive call this session gets a strictly later timestamp than the
- * last, regardless of wall-clock resolution.
- */
-let lastOutboxTimestampMs = 0;
-/** Advances the session’s outbox timestamp so dependent writes retain their order. */
-function nextOutboxTimestamp(): Date {
-  const now = Date.now();
-  lastOutboxTimestampMs = now > lastOutboxTimestampMs ? now : lastOutboxTimestampMs + 1;
-  return new Date(lastOutboxTimestampMs);
-}
-
 /** Builds a new pending event linked to its version metadata when its key is known. */
 function buildOutboxRecord(
   modelName: string,
@@ -114,7 +89,7 @@ function buildOutboxRecord(
     entityType: modelName,
     operation,
     payload,
-    createdAt: nextOutboxTimestamp(),
+    createdAt: new Date(),
     synced: false,
     syncedAt: null,
     lastAttemptedAt: null,
@@ -126,7 +101,15 @@ function buildOutboxRecord(
   };
 }
 
-/** Builds the atomic driver operation that appends one tracked event. */
+/**
+ * Builds the atomic driver operation that appends one tracked event.
+ *
+ * `getNextBatch` pushes events in `createdAt` order, and the server depends on
+ * it. For example, a cascading delete queues a todo's event before its board's,
+ * because the server checks who owns the todo through the board. `afterNewestIn`
+ * gives each event a later timestamp than every event already committed, whatever
+ * the clock says and whichever tab wrote them.
+ */
 function outboxAddOp(
   modelName: string,
   operation: string,
@@ -139,6 +122,7 @@ function outboxAddOp(
     kind: "add",
     storeName: OUTBOX_STORE,
     record: buildOutboxRecord(modelName, operation, payload, versionMetaId) as unknown as Record<string, unknown>,
+    afterNewestIn: "byCreatedAt",
   };
 }
 
