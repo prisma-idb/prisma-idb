@@ -1,5 +1,251 @@
 # @prisma-idb/client-idb
 
+## 0.18.0
+
+### Minor Changes
+
+- [#417](https://github.com/prisma-idb/prisma-idb/pull/417) [`142b1c8`](https://github.com/prisma-idb/prisma-idb/commit/142b1c898035f68bfe0b96cc41c7e630ef021f14) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `Float` aggregates accept infinite operands.
+
+  - **`sum` and `avg`.** One infinity sign propagates to the result. Mixed signs return `NaN`.
+  - **`min` and `max`.** The infinities sort at the extremes.
+  - **PostgreSQL.** It returns the same results when no finite input overflows its accumulator first.
+  - **`NaN` and overflow.** A stored `NaN` throws a `TypeError`. A total of finite values that overflows throws a `RangeError`.
+
+- [#401](https://github.com/prisma-idb/prisma-idb/pull/401) [`587cdff`](https://github.com/prisma-idb/prisma-idb/commit/587cdff582b6b4580d3bb1c072375266858e7185) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - PSL schemas take `@onCreate(fn())` and `@onUpdate(fn())`, as in upstream Prisma 8. The client runs the generator function when a record is created or updated. The functions are `now()` on `DateTime` fields, and `uuid()`, `uuid(7)`, `cuid(2)`, `ulid()`, `nanoid(size?)` and `ksuid()` on `String` fields. Generated values may now sit on optional fields; an explicit `null` still wins.
+
+  Breaking: Prisma 8 removed some Prisma 6 forms, and `contract emit` now refuses them, naming what to write instead:
+
+  - `@default(uuid())` and `@default(cuid())`: write `@onCreate(uuid())` and `@onCreate(cuid(2))` (`PSL_GENERATOR_IN_DEFAULT`).
+  - `@updatedAt` and the `temporal.updatedAt()` type: write `DateTime @onCreate(now()) @onUpdate(now())`.
+
+  TypeScript contracts write the same generators with upstream's `gen` helpers, from `@prisma-idb/family-idb/contract-ts`: `defaults: { id: { onCreate: gen.uuid(7) }, updatedAt: { onCreate: gen.now(), onUpdate: gen.now() } }`. Each call resolves through the same functions as PSL. Breaking: `uuidv4()`, `uuidv7()`, `cuid2()` and `updatedAt()` are removed; write `{ onCreate: gen.uuid() }`, `{ onCreate: gen.uuid(7) }`, `{ onCreate: gen.cuid(2) }` and `{ onCreate: gen.now(), onUpdate: gen.now() }`. `now()` and `autoincrement()` are unchanged.
+
+  A primary key never changes, so any `@onUpdate(...)` on a key field is refused. The code `IDB_TEMPORAL_UPDATED_AT_ON_KEY_FIELD` is renamed `IDB_ON_UPDATE_ON_KEY_FIELD`.
+
+  The rewritten schema or contract emits the same contract, so existing databases need no migration. A schema shared with a SQL sync server now means the same thing on both sides. `@default(now())` and `@default(autoincrement())` are unchanged.
+
+- [#413](https://github.com/prisma-idb/prisma-idb/pull/413) [`5df822e`](https://github.com/prisma-idb/prisma-idb/commit/5df822e176381eae26d04ced9aae0b6a39de8ba0) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createAutoMigratingIdbClient` now chooses each contract space's migration path by the invariants the head requires, and records the invariants it provided on the marker. Before, it compared hashes only, ignored a head's required invariants, and took an arbitrary migration when two ended at the same contract.
+
+  - It takes the shortest path from the marker to the head whose migrations provide every required invariant the marker lacks. The marker keeps the invariants it already had and adds the new ones, including for a path that has no operations.
+  - A database already at the head hash runs a path when the head requires an invariant its marker lacks, for example a data fix from the head to itself. A space whose head requires invariants refuses a database at the head hash whose marker doesn't record them, unless a migration from the head provides them. The error says how to fix that without deleting data, and names deleting the local database as a last resort.
+  - If no path reaches the head or provides a required invariant, the client throws before it applies anything. The error names the space and the missing invariant, and names the cycle when the migrations form one.
+  - A bundle that has two migration packages with the same name is refused, for every space, including one already at its head. The client applies the exact package chosen for each step, even when two packages store the same hash.
+  - Migrations planned by `prisma-idb` record no invariants unless an operation in `migration.ts` carries an `invariantId`.
+
+- [#414](https://github.com/prisma-idb/prisma-idb/pull/414) [`613616a`](https://github.com/prisma-idb/prisma-idb/commit/613616a95d3210bbdb086e75a71bb6cbe9fbd32b) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Middleware now observes statements inside transactions: `db.transaction()` and the scoped reads and writes of nested, cascading and foreign-key-checked mutations. Before, those statements bypassed middleware, so a cache was never told about a transactional write.
+
+  - The transaction is an activity with `ctx.scope === "transaction"`, and each statement is an activity beneath it. Their `activityStarted`, `beforeEncode`, `onRow` and `activityEnded` hooks are called but not awaited, because IndexedDB commits a transaction that waits. An async `beforeEncode` logs one `IDB.MIDDLEWARE_ASYNC_IN_TRANSACTION` warning per client.
+  - A synchronous throw from `activityStarted` or `beforeEncode` fails the statement and aborts the transaction, as in upstream Prisma. Any other hook error, including a rejected hook promise, is logged to `ctx.log` as `{ event, middleware, error }` and doesn't fail the statement; errors from the transaction's own `activityEnded` hooks are the exception, logging as `{ event, error }` without `middleware`, because the framework reports them together. An error from the transaction's own `activityStarted` rejects before the transaction opens.
+  - `onRow` runs for statements that return rows, not for writes. `intercept` hooks are skipped, so a cache never answers a read inside a transaction.
+  - When IndexedDB commits or aborts, every statement and then the transaction get `activityFinalized` with `committed`, `rolled-back` or `unknown`. `commit()` settles after those hooks, also when it rejects. A hook that throws after the commit is logged and doesn't fail `commit()`, where upstream would rethrow.
+  - Without a `ctx` passed to `createIdbRuntime`, which the client factories never do, `ctx.log.warn` and `ctx.log.error` now write to the console. Before they were silent, so a middleware's existing `warn` and `error` calls now print.
+  - `createAutoMigratingIdbClient` accepts `middleware`, like `createIdbClient`.
+
+- [#545](https://github.com/prisma-idb/prisma-idb/pull/545) [`e6a8db4`](https://github.com/prisma-idb/prisma-idb/commit/e6a8db43470c1023a3ae77a94e12d8341fd64d7d) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Support Prisma ORM 8.0.1. The packages accept `^8.0.1` instead of one exact release candidate.
+
+  To upgrade an app:
+
+  1. Install `prisma` and every `@prisma/orm-*` package at `^8.0.1`, and `@prisma/cli-engine` at `0.12.5`, together with the `@prisma-idb` packages. With an older engine, `prisma contract emit` fails with `CLI.SECOND_PACKAGE_COPY`.
+  2. Run `prisma-idb contract emit`, then `prisma-idb migration plan --name prisma_8_0_1`, and commit the result. Contract hashes change once, and this migration moves databases already in browsers to the new hash. It has no operations, so it keeps their rows. Until you plan it, the app fails to load with `MIGRATION.FORMAT_VERSION_MISSING`.
+  3. If you sync to Postgres, upgrade the server database. See "Upgrade a database to Prisma 8.0.1" in the sync server docs.
+  4. Deploy the sync server and its client together. An upgraded server refuses clients that still run the old build, with HTTP 409. Their queued edits stay in the browser and sync after the client updates.
+
+  What else changed:
+
+  - **The unbound namespace is named `unbound`**, not `__unbound__`. Rename it where your code reads enums, as in `db.enums.unbound.Role`, or `contract.domain.namespaces`.
+  - **The Postgres sync config takes `requiredCapabilities`.** Leave it out if the schema has a `capabilities` block. With neither, the contract needs what PostgreSQL 15 has.
+  - **The sync server's schema helpers read a plain `Decimal` as text**, as before. On its own, Prisma 8.0.1 reads it as a `BigNumber`.
+  - **Published extension spaces:** plan the migration before you import the space, and pass its `spaceId` to `contractSpaceFromJson`.
+  - **Renamed types and methods.** `@prisma-idb/family-idb/config-types` exports `PrismaConfig` in place of `PrismaNextConfig`, and the family instance has `readSignature` and `readAllSignatures` in place of `readMarker` and `readAllMarkers`.
+
+- [#398](https://github.com/prisma-idb/prisma-idb/pull/398) [`d5e1761`](https://github.com/prisma-idb/prisma-idb/commit/d5e176191e3d219451e981af380ce07ba3cb0d4a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Follow the API changes Prisma made up to `8.0.0-rc.24`.
+
+  - IDB codecs follow the new codec model: each data type reads and spells its own JSON form, and `codecValueToJson` and `codecValueFromJson` from `@prisma-idb/target-idb/runtime` replace a codec's `encodeJson` and `decodeJson`.
+  - Value objects live in storage, as Prisma now stores them. `decodeJsonRecord` takes the whole contract instead of its domain.
+  - The CLI migration runner refuses with `MIGRATION.IDB_CLI_UNSUPPORTED`, replacing `IDB-RUNNER-CLI-UNSUPPORTED`.
+  - The Postgres sync config uses Prisma's own `DateTime`, which is now `timestamptz(3)` read as a JavaScript `Date`. An existing server database needs a one-time migration of each `DateTime` column to `timestamptz(3)`; see "Upgrade a database created before 0.10" in the sync server docs. The injected `Changelog.id` uses `@onCreate(uuid(7))`, because SQL `@default` now sets database defaults only.
+  - Postgres clients take `contract: contractFromJson<Contract>(json)` in place of `contractJson`.
+
+### Patch Changes
+
+- [#520](https://github.com/prisma-idb/prisma-idb/pull/520) [`c20ef69`](https://github.com/prisma-idb/prisma-idb/commit/c20ef6934e570fc7f99cf28f9728b167f7dd4fc3) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Only the relation that holds the foreign key can declare referential actions, as in Prisma.
+
+  - **TypeScript (breaking).** `onDelete` and `onUpdate` are allowed only on a `"N:1"` relation. The `RelationDef` type rejects them on `"1:N"` and `"1:1"`, and contract validation reports `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY`. Move each action to the child's `"N:1"` relation, and add that relation if it is missing. For a one-to-one relation, declare the side that holds the foreign key as `"N:1"`.
+  - **PSL back-relation lists (breaking).** `posts Post[] @relation(onDelete: Cascade)` fails with `IDB_RELATION_ACTION_NOT_ON_FOREIGN_KEY`, and `fields` or `references` on a list fails with `IDB_INVALID_RELATION`. Before, they were dropped without a warning.
+  - **Removed diagnostic.** `IDB_CONFLICTING_RELATION_ACTIONS` is gone, because only one side can declare an action.
+  - **Contract format (breaking).** Model storage lists every `"N:1"` relation and its actions in `storage.foreignKeys`, in declaration order. It replaces the `storage.relations` map, and `IdbForeignKeyStorage` replaces `IdbRelationStorage`. Re-emit contracts: the client ignores actions in a `contract.json` emitted by an older version and applies `Restrict`.
+
+- [#500](https://github.com/prisma-idb/prisma-idb/pull/500) [`89f37da`](https://github.com/prisma-idb/prisma-idb/commit/89f37da3fcf610ab24eaa2b512ec522bab8e9da2) Thanks [@kryyo1441](https://github.com/kryyo1441)! - `new IdbAdapter()` no longer takes a codec lookup.
+
+  - The adapter never read the lookup, so query plans and results are the same as before.
+  - If you construct `IdbAdapter` yourself, remove the argument: `new IdbAdapter(idbCodecLookup)` becomes `new IdbAdapter()`. TypeScript reports the old call as an error.
+
+- [#362](https://github.com/prisma-idb/prisma-idb/pull/362) [`f50b91a`](https://github.com/prisma-idb/prisma-idb/commit/f50b91a5681688ba795951a6d2a412e0735b24a0) Thanks [@whyash-paperclip](https://github.com/whyash-paperclip)! - Decode codec-backed literal defaults when creating records so tagged date defaults produce fresh native Date values after contract JSON serialization.
+
+- [#423](https://github.com/prisma-idb/prisma-idb/pull/423) [`a704570`](https://github.com/prisma-idb/prisma-idb/commit/a7045700eddf6b4341b42dccbc60d0d622984c65) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Relation includes and `groupBy` now treat numerically equal `Decimal` spellings as one value, as foreign-key checks, filters and unique constraints already did. Before, a child with foreign key `"1.00"` passed the foreign-key check against parent `"1"` but its include returned `null`, and grouping `"1"`, `"1.0"` and `"1e0"` gave three groups. `@prisma-idb/target-idb/runtime` exports `decimalIdentityToken`, which gives each Decimal value one spelling for use as a key.
+
+  `groupBy` compares Decimal lists element by element, preserving their order and length. The group key keeps the first matching row's stored spellings.
+
+  Updating a referenced `Decimal` field to a numerically equal spelling, such as `"5"` to `"5.0"`, is no longer treated as a change to the key. Before, `onUpdate: Restrict` refused it when children existed and `onUpdate: Cascade` rewrote the children. Comparing very long Decimal text with long runs of zeros is also linear instead of quadratic.
+
+- [#537](https://github.com/prisma-idb/prisma-idb/pull/537) [`fb4b41b`](https://github.com/prisma-idb/prisma-idb/commit/fb4b41b9a17c061da674ae35ebe7a4a1da6ed5ac) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A delete-side `SetDefault` can take a unique value that another row removed by the same delete holds, as in Postgres.
+
+  - **Freed values.** The holding row leaves its store early, after the rows that reference it, so the child's update doesn't fail with a `ConstraintError`. Removing a node from a linked list whose unique `prevId` resets to a default works. Decimal values match by number, so a row holding `"1.00"` frees the value `1`. `-0` and `0` also count as the same value.
+  - **Known difference.** When a row still references the holding row, or a deleted row below it, through an action that hasn't run yet, the delete fails with an error that names the row whose references you need to change or delete first. Postgres accepts some of these deletes, for example when a `SetNull` action or a `Cascade` handles that reference.
+  - **Rollback under `fake-indexeddb`.** When a write inside a transaction scope fails after an earlier write, `fake-indexeddb` no longer throws a second, unhandled `ConstraintError` while it undoes the transaction. Browsers roll back as before.
+
+- [#440](https://github.com/prisma-idb/prisma-idb/pull/440) [`c5497d2`](https://github.com/prisma-idb/prisma-idb/commit/c5497d28ed9617a09deb964d6863161bef944f54) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - The driver compares primary keys using its IndexedDB factory. Pass the matching `IDBKeyRange` constructor as `keyRange` when the global constructor is missing or comes from a different IndexedDB implementation. The driver uses that constructor for query ranges. You can set it on `createIDBRuntimeDriver`, `createIdbClient`, `createAutoMigratingIdbClient`, `createSyncIdbClient` or `createAutoMigratingSyncIdbClient`.
+
+- [#424](https://github.com/prisma-idb/prisma-idb/pull/424) [`e3990c8`](https://github.com/prisma-idb/prisma-idb/commit/e3990c87ad3400f678d34f5273ef060ba0903b8e) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `db.transaction()` confirms that IndexedDB committed before reporting `IdbTransactionCommittedEarlyError`. If validation fails after an early commit, the error retains the validation failure as its cause even if the callback caught it. The runner waits on the transaction scope's commit once, so commit hooks run once.
+
+  The sync client emits `outboxwrite` for tracked writes that persisted before a later failure. Both raw transaction APIs also emit `outboxchange` when `markSynced` or `markFailed` commits before the callback throws.
+
+- [#421](https://github.com/prisma-idb/prisma-idb/pull/421) [`82fb82f`](https://github.com/prisma-idb/prisma-idb/commit/82fb82f18469cd9cacd0c766ecea93af6ac5ec4a) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - The client enforces referential actions on every many-to-one foreign key, including ones whose parent model omits the inverse relation, as Postgres does.
+
+  - **One-sided relations (behavior change).** Before, deleting a parent or changing a field its children reference succeeded when the parent declared no inverse, and left the children's foreign keys dangling. In PSL this covers a one-to-one relation declared only on the side that holds the foreign key. Now the default `NoAction` rejects the change while children reference the row. Remove or update those children first, or declare `onDelete`/`onUpdate` as `Cascade`, `SetNull` or `SetDefault`.
+  - **Error names.** An error names the parent's relation when the parent declares it, and `Child.relation` when it doesn't.
+  - **Compound inverses and aliases.** A parent relation that lists a compound join's field pairs in another order still counts as the inverse. Every parent relation that describes the same join takes the foreign key's action.
+  - **One-to-one relations in TypeScript.** Actions come from the `"N:1"` relation that holds the foreign key. Declare that side of a one-to-one as `"N:1"`; the parent's `"1:1"` relation only names the errors.
+  - **Nested connect and disconnect through a one-to-one.** Connecting or disconnecting a child through the parent's `"1:1"` relation runs the child's own `onUpdate` actions, also inside a `db.transaction()` that opens only the parent. Before, it could fail with "store not found" when the relation joined on a unique field other than the parent's primary key.
+  - **Nested writes to a relation the row itself holds.** Updating a row with `connect()`, `create()` or `disconnect()` on its own foreign key runs the `onUpdate` actions of rows that reference that foreign key. Before, the update failed with "store not found".
+  - **Nested writes inside `db.transaction()`.** A nested write to a child that has another parent no longer fails when the callback opens only the first parent. For example, `db.transaction(["users"], …)` can connect a post that also belongs to a category.
+  - **Pulled deletes.** A pulled delete runs the referential actions of one-sided foreign keys too, and stops the pull when the default `NoAction` rejects it.
+
+- [#443](https://github.com/prisma-idb/prisma-idb/pull/443) [`b14c595`](https://github.com/prisma-idb/prisma-idb/commit/b14c595e8fed19dda4974c038993f047e8452818) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Clients now check the database's contract marker before their first query or transaction, as Prisma 8's SQL runtime does, and warn when it is missing or names another contract.
+
+  - A missing marker logs `CONTRACT.MARKER_MISSING`, a marker for another contract logs `CONTRACT.MARKER_MISMATCH`, and a marker the client can't read logs `CONTRACT.MARKER_UNREADABLE`. Warnings go to `console.warn`, and the operation still runs.
+  - When the driver reconnects after another connection upgraded the database, the next query or transaction checks the marker again. If the driver refuses to reconnect because a contract marker changed or can't be read, the check logs `CONTRACT.MARKER_UNREADABLE` and the operation also fails with the driver's error.
+  - The check runs before a middleware can answer a query from its cache.
+  - `createIdbClient` and `createSyncIdbClient` warn on a database that you migrated without prisma-idb. Pass `verifyMarker: false` to `createIdbClient`, `createSyncIdbClient` or `createIdbRuntime` to skip the check.
+  - The check compares the `"app"` marker. Extension spaces, such as the sync stores, keep their own marker rows and aren't compared.
+
+- [#447](https://github.com/prisma-idb/prisma-idb/pull/447) [`125fa58`](https://github.com/prisma-idb/prisma-idb/commit/125fa5809f08b73343e70db7b4e5248a378f6fa6) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Nested `disconnect()` no longer touches child rows when the parent's referenced key contains a null field.
+
+  A null key field matches no child, as in SQL. Before, a null component matched children that carried the same null, and `disconnect()` set their foreign keys to null, detaching rows that were never attached to the parent.
+
+- [#438](https://github.com/prisma-idb/prisma-idb/pull/438) [`ef8bf29`](https://github.com/prisma-idb/prisma-idb/commit/ef8bf29bfe1363ba83d6f4469967fc373a127c4b) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - IndexedDB writes and sync now reject non-JSON values in `Json` fields, including `Json[]` elements.
+
+  - **Object properties.** Omit properties with `undefined` values. Use plain objects with enumerable string-keyed data properties.
+  - **Arrays.** Supply a JSON value at every index. Remove extra properties, including `toJSON`.
+  - **Other JavaScript types.** Convert values such as `Date`, `bigint`, and `Uint8Array` to your application's JSON representation before writing them.
+  - **Depth and shared references.** Keep nesting within 1,000 arrays or objects. Shared references can add up to 1,000,000 units of repeated JSON data, counting values, object properties, and UTF-16 code units in strings and property names.
+  - **Existing `Json[]` data.** If a stored list has invalid elements, replace the whole list with valid JSON values before calling `push()`, `addToSet()`, or `pull()`.
+  - **Pending writes.** The ORM captures JSON input when it prepares the write. Later edits to your input object leave the captured value intact.
+
+- [#487](https://github.com/prisma-idb/prisma-idb/pull/487) [`b4495c5`](https://github.com/prisma-idb/prisma-idb/commit/b4495c5285b83d8b116563c72246d9d05e3e513b) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createAutoMigratingIdbClient` now finishes migrating when a tab with an older build upgrades the database at the same moment, for example during a deploy. Before, the client could open with the older build's schema, and queries on new stores or indexes failed.
+
+  The client reads all migration markers in one transaction. After each upgrade, it reads them again and applies whatever is still pending. If other tabs keep upgrading the database, it stops with an error that asks you to close them.
+
+- [#410](https://github.com/prisma-idb/prisma-idb/pull/410) [`24ce30b`](https://github.com/prisma-idb/prisma-idb/commit/24ce30b17656090d1233f83ee749ea2837290e6f) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - List fields accept nonempty literal defaults, as upstream Prisma does: `tags String[] @default(["new", "unverified"])` in PSL, or `defaults: { tags: ["new", "unverified"] }` in a TypeScript model.
+
+  - Each element must be a value a scalar default of the element type accepts: a String, Int, Float, Decimal or Boolean literal, or an enum member. A Float element must be finite, since the contract stores defaults as JSON. PSL reads an Int element from its digits as written, so `2147483647.00000001` is refused instead of rounded.
+  - Each created row gets its own copy, and a migration that adds the field backfills existing rows with the default.
+  - BigInt, DateTime, Bytes and Json lists still default only to `[]`.
+  - `IDB_LIST_DEFAULT_UNSUPPORTED` now only reports a list field listed in `fieldDefaults`.
+  - An invalid TypeScript default element, such as a `bigint` or a cyclic object, is reported as `IDB_INVALID_DEFAULT_VALUE` instead of throwing a `TypeError`.
+
+  Creates and updates now apply the default of a field named like an inherited object member, such as `toString` or `constructor`. Before, the client read the inherited member and left the field unset.
+
+- [#488](https://github.com/prisma-idb/prisma-idb/pull/488) [`05fb7d2`](https://github.com/prisma-idb/prisma-idb/commit/05fb7d2bf717c258fd847630ce2f002c0ea4a2d5) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `createAutoMigratingIdbClient` now refuses to open when the app and an extension, or two extensions, use the same store name. This includes an upgrade in which one space drops a store and another creates a store with the same name. Before, one space's migration could drop or rewrite the other's store. Extension migrations also can't change the `_prisma_next_marker` store, which holds every space's migration marker.
+
+  The error names the store and both contract spaces. The client checks this each time it opens, against the extensions you pass and their pending migrations, before it creates or changes any store. It keeps no record of earlier owners, so it can't protect the stores of an extension you no longer pass.
+
+- [#431](https://github.com/prisma-idb/prisma-idb/pull/431) [`2807f86`](https://github.com/prisma-idb/prisma-idb/commit/2807f86a9bbb583f697b2baf49a77b9f655e4af6) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `prisma-idb migration plan --rename Old:New` now plans a model rename that keeps its object store, and the sync extension moves queued edits to the new model name.
+
+  - The migration records both names in `renameModel`. In the upgrade transaction, unsynced outbox events and their version metadata move to the new name, including on devices that skip releases.
+  - The upgrade stops if the new name already has outbox events or version metadata. Use a fresh model name, or recover pending edits and clear the retired model's sync history first.
+  - Planning refuses a model name change on an existing store without `--rename`, and refuses a rename that moves the model to a different store.
+  - Rename the model on the server in the same release. The server classifies earlier changelog rows under the old name as `unknown-model` during pulls, so devices behind on pulls can miss those changes.
+  - `openAndUpgrade` passes the operation's position in `ops` to `onTransformRecords` as a fourth argument, because the callback receives a copy of the operation.
+
+- [#549](https://github.com/prisma-idb/prisma-idb/pull/549) [`9e9cb29`](https://github.com/prisma-idb/prisma-idb/commit/9e9cb290e155fd2af100ded2a0b0a93f78edd7d9) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Query methods have the names Prisma 8 uses in its SQL and MongoDB clients. The old names are gone, so rename each call:
+
+  | Before               | Now                     |
+  | -------------------- | ----------------------- |
+  | `take(n)`            | `limit(n)`              |
+  | `skip(n)`            | `offset(n)`             |
+  | `update(patch)`      | `updateFirst(patch)`    |
+  | `createCount(rows)`  | `createAndCount(rows)`  |
+  | `updateCount(patch)` | `updateAndCount(patch)` |
+  | `deleteCount()`      | `deleteAndCount()`      |
+  - `limit()` and `offset()` also replace `take()` and `skip()` inside `include()` callbacks.
+  - `IdbBulkWriteError` and `IdbRelationUpdateError` have `offset` and `limit` properties in place of `skip` and `take`.
+  - The `method` property of `IdbBulkWriteError` holds the new names, so compare it with `"deleteAndCount"` instead of `"deleteCount"`.
+  - Middleware is unaffected. The query and plan objects it receives keep `skip` and `take`.
+
+- [#449](https://github.com/prisma-idb/prisma-idb/pull/449) [`0175d23`](https://github.com/prisma-idb/prisma-idb/commit/0175d237ec8173cb49bc50f6d07cfb850d594c8b) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `SetNull` and `SetDefault` now run the children's own `onUpdate` actions, as Postgres does.
+
+  When the foreign key an action resets is part of a key other rows reference, those rows cascade, reset or restrict in turn. Before, the chain stopped at the reset child, and a grandchild kept pointing at the old value.
+
+  - **Order.** The child's actions run after the actions already queued, like those of a row a cascade updates. Each written child's actions are queued before its foreign-key check, one child at a time, so the first failing row is the one reported.
+  - **Restrictions (behavior change).** A `Restrict` or `NoAction` further down the chain rejects the whole delete or update, and the error names the child row that would change. Because `NoAction` is the default, a write that used to leave a grandchild on the old value now fails unless the grandchild's relation declares `onUpdate` as `Cascade`, `SetNull` or `SetDefault`.
+  - **Unique values.** A cascade that runs inside a delete can take a unique value that a row removed by the same delete holds, as a `SetDefault` already could. The sync server can't replay such a delete: its database cascades the parent's update before the outbox removes the row that holds the value.
+  - **Pulled deletes.** A pulled delete runs the same actions and stops the pull when one of them is rejected.
+
+- [#527](https://github.com/prisma-idb/prisma-idb/pull/527) [`d54ccd3`](https://github.com/prisma-idb/prisma-idb/commit/d54ccd3770718721da672aa475c397b2b7a15b81) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Queue `onDelete` referential actions in Postgres's statement order, treating all rows removed by one delete as deleted together.
+
+  - **FIFO cascades.** Rows a cascade reaches have their own actions run after everything already queued, rather than finishing each subtree first.
+  - **Rows deleted together.** A row that the same delete removes no longer blocks it. `deleteAll()` can delete a self-referencing tree with the default `Restrict`, and rows that reference each other are deleted together. The sync server can't replay the delete of such a cycle one event at a time.
+  - **Sync order.** Deleted rows leave their stores children first, so the outbox holds a child's delete before its parent's. A child that `SetDefault` resets to a missing row, before a later action of the same delete removes or changes it again, still reaches the outbox as its own update, which the sync server rejects.
+  - **Child foreign-key checks.** After `SetNull` or `SetDefault` writes a child, the foreign keys whose values changed are checked once earlier queued actions have run. The check uses the child's latest values and is skipped if a later action deletes the child.
+  - **`SetDefault` (behavior change).** A delete-side `SetDefault` with no child rows no longer builds or checks its default. A default equal to the deleted row's own value now fails with the `Restrict` error.
+  - **Known difference.** When one delete changes a child twice, Postgres checks all of its foreign keys, and the client checks only the changed ones.
+
+- [#522](https://github.com/prisma-idb/prisma-idb/pull/522) [`9233600`](https://github.com/prisma-idb/prisma-idb/commit/9233600ce9b5a7cf580ed92549fd5db9941b96ce) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Order a row's referential actions by child table name and foreign-key declaration order, matching Postgres's constraint creation order, and skip them when the row's referenced fields contain null.
+
+  - A `@@map` that only lowercases the model name's first letter (such as `@@map("comment")` on `Comment`) orders as the model name, because the client only knows the store name.
+  - Deleting or updating a row whose referenced fields contain null, such as an optional `@unique` field, no longer runs actions on children whose foreign key is also null. Before, a `Cascade` deleted every such child, `SetNull` and `SetDefault` rewrote them, and `Restrict` rejected the change. Postgres treats a null in the key as matching nothing (`MATCH SIMPLE`).
+
+- [#528](https://github.com/prisma-idb/prisma-idb/pull/528) [`20fd8e5`](https://github.com/prisma-idb/prisma-idb/commit/20fd8e50c6c99e4bead6ebfbe1430baf87b9aaaf) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Queue `onUpdate` referential actions after an update writes its rows, following Postgres's statement order.
+
+  - **Write order.** An update writes the changed row before the child rows its `Cascade`, `SetNull` or `SetDefault` changes, and `updateAll()` writes every row before it runs any action. Each child row is written on its own.
+  - **Child foreign-key checks.** A child that an update's action writes has its changed foreign keys checked as on delete: once earlier queued actions have run, against its latest values.
+  - **Returned rows.** An update returns the row it wrote, as Postgres's `RETURNING` does. A self-referencing cascade shows in the store but not in the returned row; nested child writes still see the cascaded values.
+  - **`SetDefault` (behavior change).** An update-side `SetDefault` with no child rows no longer builds or checks its default. A default equal to the old referenced value now fails with the `Restrict` error, unless another row now holds that value.
+  - **`NoAction` (the default).** An update no longer fails when an earlier action of the same update gave another row the values the children reference, as Postgres's `NO ACTION` check allows. `Restrict` still fails.
+  - **Errors.** A primary-key change on a row that other rows reference now fails with the primary-key error instead of the `Restrict` error. The `Restrict` error on update now says that child records still reference the old values.
+  - **Sync limitation.** A child that `SetDefault` resets to a missing row, before a later action of the same update changes it again, still reaches the outbox as its own update, which the sync server rejects.
+
+- [#548](https://github.com/prisma-idb/prisma-idb/pull/548) [`2684f32`](https://github.com/prisma-idb/prisma-idb/commit/2684f3274ab389fb763b863a51c438b63cc785ea) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A filter value of `undefined` no longer widens a query, and a write with no filter condition no longer changes every row.
+
+  - `where()` throws `IdbUndefinedFilterValueError` when a value is `undefined`. Before, it left the condition out, so `where({ id: undefined }).deleteAll()` deleted every row. If a filter is optional, call `where()` only when the value is set. To match rows that have no value, pass `null`.
+  - The same rule applies to operators such as `eq()` and `in()`, to `upsert()` filters, and to the `connect()` and `disconnect()` criteria that a nested write uses. When the row you write holds the foreign key, `connect()` uses only the first criterion, and `disconnect()` clears the key without checking its criteria.
+  - `where()` also throws a `TypeError` for an argument that is not a filter, such as `false`, a list or a promise. Before, it added no condition.
+  - `updateFirst()`, `updateAll()`, `updateAndCount()`, `deleteAll()` and `deleteAndCount()` throw `IdbMissingFilterError` when the filter has no condition, such as after `where({})`. `updateFirst()` without `where()` is now a type error, as the bulk writes already were.
+  - To change every row on purpose, replace `where({})` with `where(all())`. Import `all` from `@prisma-idb/client-idb/orm`.
+  - In a nested write, `disconnect([])` unlinks no row, and `disconnect(undefined)` throws. Before, both unlinked every related row. To unlink every related row, call `disconnect()` without an argument.
+  - `shorthandToFilterExpr()` in `@prisma-idb/adapter-idb/runtime` keeps `undefined` values instead of dropping them.
+
+- [#538](https://github.com/prisma-idb/prisma-idb/pull/538) [`359c4dc`](https://github.com/prisma-idb/prisma-idb/commit/359c4dcc7707df1333b2e0a5aa025845e75f5432) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - Contract validation refuses a `"1:1"` or `"1:N"` relation that no `"N:1"` relation pairs with, so every relation has a foreign key that the client checks.
+
+  - **Breaking: unpaired relations.** In TypeScript, a `"1:1"` or `"1:N"` relation must pair with an `"N:1"` relation on the other model that points back over the same fields, as a backrelation must in PSL. Without one it fails with `IDB_UNRESOLVED_BACKRELATION`. This includes a `"1:1"` written on the side that holds the foreign key, and two relations that point at each other without an `"N:1"`. Before, such a contract built, but the client checked no writes to the foreign key. Declare the foreign key on one side with cardinality `"N:1"`.
+  - **Breaking: undeclared fields.** A `"1:N"` relation whose `on.target` names a field the other model doesn't declare now fails with `IDB_INVALID_RELATION`, as a `"1:1"` does.
+  - **Breaking: one code for PSL and TypeScript.** A PSL singular backrelation without `@relation` that no relation points back at now reports `IDB_UNRESOLVED_BACKRELATION`, as a list backrelation does. Before, it reported `IDB_MISSING_RELATION_ATTRIBUTE`, which is removed.
+  - **Messages.** The `IDB_UNRESOLVED_BACKRELATION` message now shows the fix in both PSL and TypeScript. The messages for a required `"1:1"`, for a non-unique reference and for `onDelete` or `onUpdate` on a `"1:1"` no longer suggest turning the `"1:1"` into the side that holds the foreign key, since a `"1:1"` now always pairs with one.
+  - **Client.** The client no longer runs default `NoAction` checks for an unpaired relation, since authoring no longer emits one. A contract emitted before this release still loads without those checks, so deleting a parent, or changing a field its children point at, leaves the children unchanged. Emit the contract again to see the error, and declare the `"N:1"` side.
+
+- [#422](https://github.com/prisma-idb/prisma-idb/pull/422) [`e052e44`](https://github.com/prisma-idb/prisma-idb/commit/e052e4429fe932015e61f6c2f486702301f67d66) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A predicate on an unknown field throws `Model "<Model>" has no field "<field>"` in `where()`, a unique `upsert()` lookup, and criteria used by nested relation writes. The query builder copies callback filter nodes so later edits to the original nodes cannot change which fields it tests.
+
+  **Breaking:** Nested writes require a non-empty filter for each criterion they use. For N:1 relations, `disconnect()` ignores the criteria in a non-empty list and clears the foreign key, while `connect()` uses and validates only the first criterion. For 1:N relations, `disconnect()` without an argument detaches all related rows.
+
+- [#404](https://github.com/prisma-idb/prisma-idb/pull/404) [`c1d3b91`](https://github.com/prisma-idb/prisma-idb/commit/c1d3b916c871807af6519266faad874fca5a7578) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `updateFirst()` now changes the row that `first()` would return for the same chain. Before, it ignored `orderBy()`, `offset()` and `limit()` and changed the first row in key order.
+
+  - `orderBy()` and `offset()` choose the row. For example, `orderBy({ serial: "desc" }).updateFirst(...)` changes the row with the highest `serial`.
+  - `orderBy()` rejects unknown fields and directions other than `"asc"` and `"desc"`.
+  - After `limit(0)`, no row changes and `updateFirst()` returns `null`. Before, it changed a row. It still validates the data and throws `IdbRecordValidationError` for an invalid patch. Foreign-key and `onUpdate` checks run only when a row is picked.
+  - `limit(0).updateFirst()` rejects if you use a transaction accessor after its callback ends.
+  - An update with a relation callback, such as `posts: (p) => p.connect(...)`, finds its row by the filter alone. It now throws `IdbRelationUpdateError` if the chain has `orderBy()`, `offset()` or `limit()`. To fix the error, remove those calls, even when the filter matches one row. To change a specific row, filter to it instead, such as by `id`.
+  - On a chain with `orderBy()` or `offset()`, foreign keys are checked on the row the update picks, so a missing parent throws only when that row is written. A plain update still checks the foreign keys in its data first, so it can throw when no row matches.
+  - `orderBy({})` sorts by nothing and counts as no order for every kind of update.
+  - An update with a relation callback on a chain that matches every row now changes the first row in key order. Before, it returned `null` and changed nothing.
+
+- [#422](https://github.com/prisma-idb/prisma-idb/pull/422) [`6afa10f`](https://github.com/prisma-idb/prisma-idb/commit/6afa10fb07d028e6a508d1b2674fff0dba9957ae) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `limit()` and `offset()` now throw a `RangeError` unless the value is an integer from 0 to `Number.MAX_SAFE_INTEGER`, using the same numeric bounds as Prisma 8 SQL. The error is also a `RangeError` for nonnumeric JavaScript inputs. Before, a negative value gave different results depending on the access path: `take(-1)` returned no rows from a scan and two rows from a primary-key lookup.
+- Updated dependencies [[`c20ef69`](https://github.com/prisma-idb/prisma-idb/commit/c20ef6934e570fc7f99cf28f9728b167f7dd4fc3), [`89f37da`](https://github.com/prisma-idb/prisma-idb/commit/89f37da3fcf610ab24eaa2b512ec522bab8e9da2), [`ea12f85`](https://github.com/prisma-idb/prisma-idb/commit/ea12f851c39ebbbc4b0ae6ea4ec35834a138cdda), [`a704570`](https://github.com/prisma-idb/prisma-idb/commit/a7045700eddf6b4341b42dccbc60d0d622984c65), [`fb4b41b`](https://github.com/prisma-idb/prisma-idb/commit/fb4b41b9a17c061da674ae35ebe7a4a1da6ed5ac), [`c5497d2`](https://github.com/prisma-idb/prisma-idb/commit/c5497d28ed9617a09deb964d6863161bef944f54), [`8002946`](https://github.com/prisma-idb/prisma-idb/commit/8002946a5c744528156003c0a8baa5c7fd7f7ec0), [`cb03796`](https://github.com/prisma-idb/prisma-idb/commit/cb03796c0e4805729e8447a485cb359ed6a5e73f), [`404a816`](https://github.com/prisma-idb/prisma-idb/commit/404a8168729072d1de68ffe5593b39634961549d), [`b14c595`](https://github.com/prisma-idb/prisma-idb/commit/b14c595e8fed19dda4974c038993f047e8452818), [`142b1c8`](https://github.com/prisma-idb/prisma-idb/commit/142b1c898035f68bfe0b96cc41c7e630ef021f14), [`587cdff`](https://github.com/prisma-idb/prisma-idb/commit/587cdff582b6b4580d3bb1c072375266858e7185), [`66da188`](https://github.com/prisma-idb/prisma-idb/commit/66da18849081b7cb6ca5fb98b010d551eaf69d7a), [`ef8bf29`](https://github.com/prisma-idb/prisma-idb/commit/ef8bf29bfe1363ba83d6f4469967fc373a127c4b), [`613616a`](https://github.com/prisma-idb/prisma-idb/commit/613616a95d3210bbdb086e75a71bb6cbe9fbd32b), [`b4495c5`](https://github.com/prisma-idb/prisma-idb/commit/b4495c5285b83d8b116563c72246d9d05e3e513b), [`7efb344`](https://github.com/prisma-idb/prisma-idb/commit/7efb3447687f8bf3cda95225ceb4073432929921), [`24ce30b`](https://github.com/prisma-idb/prisma-idb/commit/24ce30b17656090d1233f83ee749ea2837290e6f), [`05fb7d2`](https://github.com/prisma-idb/prisma-idb/commit/05fb7d2bf717c258fd847630ce2f002c0ea4a2d5), [`2807f86`](https://github.com/prisma-idb/prisma-idb/commit/2807f86a9bbb583f697b2baf49a77b9f655e4af6), [`5697d8c`](https://github.com/prisma-idb/prisma-idb/commit/5697d8cea94c49a2e782d3272c660c38e3e17b04), [`e6a8db4`](https://github.com/prisma-idb/prisma-idb/commit/e6a8db43470c1023a3ae77a94e12d8341fd64d7d), [`d5e1761`](https://github.com/prisma-idb/prisma-idb/commit/d5e176191e3d219451e981af380ce07ba3cb0d4a), [`2684f32`](https://github.com/prisma-idb/prisma-idb/commit/2684f3274ab389fb763b863a51c438b63cc785ea), [`34d8322`](https://github.com/prisma-idb/prisma-idb/commit/34d83229dfa7b2a909a92b2e4d8066f2930d7edf), [`c27c2e6`](https://github.com/prisma-idb/prisma-idb/commit/c27c2e6da96ecd3daeaff87ad8fc35c4e9ce872a), [`f50b91a`](https://github.com/prisma-idb/prisma-idb/commit/f50b91a5681688ba795951a6d2a412e0735b24a0)]:
+  - @prisma-idb/target-idb@0.18.0
+  - @prisma-idb/adapter-idb@0.18.0
+  - @prisma-idb/driver-idb@0.18.0
+  - @prisma-idb/runtime-idb@0.18.0
+
 ## 0.17.0
 
 ### Minor Changes
