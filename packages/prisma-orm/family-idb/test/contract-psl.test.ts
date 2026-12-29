@@ -627,6 +627,8 @@ describe("interpretPslDocumentToIdbContract", () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.failure.diagnostics[0]!.code).toBe("IDB_INVALID_INDEX_KEY_TYPE");
+      // A unique index refuses Decimal too, so the message must not suggest it.
+      expect(result.failure.diagnostics[0]!.message).toContain("Use String, Int, Float, DateTime, or Bytes instead.");
     });
 
     it("errors when a @@index([…]) field is BigInt", () => {

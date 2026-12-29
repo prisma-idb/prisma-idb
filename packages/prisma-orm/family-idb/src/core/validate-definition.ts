@@ -451,7 +451,7 @@ function validateIndexes(model: IdbModelNode, report: Report): void {
       else if (!index.multiEntry && !isValidIdbKeyCodec(field.codecId)) {
         report(
           "IDB_INVALID_INDEX_KEY_TYPE",
-          `Model "${model.modelName}" index "${index.name}" is keyed on "${name}" (type "${field.codecId}"), which IndexedDB cannot use as an index key. Records are silently omitted from the index on write, and any query against it throws at runtime. Use String, Int, Float, DateTime, Decimal, or Bytes instead.`,
+          `Model "${model.modelName}" index "${index.name}" is keyed on "${name}" (type "${field.codecId}"), which IndexedDB cannot use as an index key. Records are silently omitted from the index on write, and any query against it throws at runtime. Use String, Int, Float, DateTime, ${index.unique ? "" : "Decimal, "}or Bytes instead.`,
           [...at, "fields", name]
         );
       } else if (index.unique && isDecimal(field)) {
