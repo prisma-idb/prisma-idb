@@ -4,13 +4,25 @@
  * point is that the extended batch plan actually reaches the driver and
  * commits atomically in one IDB transaction.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { IDBKeyRange as FakeIDBKeyRange } from "fake-indexeddb";
 import { AsyncIterableResult } from "@prisma/orm-framework/components/runtime";
 import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { all, type IdbContract, type IdbQueryExecutor } from "@prisma-idb/client-idb/orm";
 import { createSyncIdbClient, getNextBatch } from "../src/exports/client";
 import { SyncInterceptorExecutor } from "../src/core/sync-executor";
-import { asAccessors, createTestSyncClient, keyGet, scanAll, testContract, testDbName } from "./helpers";
+import {
+  OUTBOX_STORE,
+  SYNC_META_STORE,
+  VERSION_META_STORE,
+  asAccessors,
+  createTestSyncClient,
+  keyGet,
+  openTestDb,
+  scanAll,
+  testContract,
+  testDbName,
+} from "./helpers";
 
 /** `testContract()` with the `users` store switched to `autoIncrement`. */
 function autoIncrementUsersContract(): IdbContract {
@@ -615,4 +627,38 @@ describe("SyncInterceptorExecutor — rejected primary-key changes", () => {
     },
     1000
   );
+});
+
+describe("a sync client with an injected key range and no global one", () => {
+  it("tracks a cascading delete", async () => {
+    const dbName = testDbName();
+    const stores = [
+      { name: "users", keyPath: "id" },
+      { name: "posts", keyPath: "id", indexes: [{ name: "authorId", keyPath: "authorId" }] },
+      OUTBOX_STORE,
+      VERSION_META_STORE,
+      SYNC_META_STORE,
+    ];
+    (await openTestDb(dbName, stores)).close();
+    const client = createSyncIdbClient({
+      contract: testContract(),
+      dbName,
+      trackedModels: "*",
+      keyRange: FakeIDBKeyRange,
+    });
+    try {
+      const accessors = asAccessors(client.orm);
+      await accessors["users"]!.create({ id: "u1", name: "Alice" });
+      await accessors["posts"]!.create({ id: "p1", title: "Hi", authorId: "u1" });
+      vi.stubGlobal("IDBKeyRange", undefined);
+
+      await accessors["users"]!.delete("u1");
+
+      const deletes = (await scanAll(client, "_idb_sync_outbox")).filter((event) => event["operation"] === "delete");
+      expect(deletes.map((event) => event["entityType"]).sort()).toEqual(["Post", "User"]);
+    } finally {
+      vi.unstubAllGlobals();
+      await client.close();
+    }
+  });
 });

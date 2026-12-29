@@ -54,6 +54,7 @@ import { domainModelsAtDefaultNamespace } from "@prisma/orm-framework/contract/t
 import type { OutboxEvent, OutboxWriteEntry, VersionMetaRecord } from "../types";
 import { OUTBOX_STORE } from "./outbox-store";
 import { scanStore } from "./raw-store";
+import { isKeyRange } from "./key-range";
 import { VERSION_META_STORE, versionMetaKey, resolveVersionMeta } from "./version-meta";
 import { hasDecimalPrimaryKey, preserveDecimalKeySpelling } from "@prisma-idb/client-idb/internal";
 
@@ -230,7 +231,7 @@ function storeNamesOf(body: IdbPlanBody): string[] {
  * clonable values), a range is flattened to its plain, cloneable bounds.
  */
 function serializableKey(key: IDBValidKey | IDBKeyRange): unknown {
-  if (!(key instanceof IDBKeyRange)) return key;
+  if (!isKeyRange(key)) return key;
   return { lower: key.lower, upper: key.upper, lowerOpen: key.lowerOpen, upperOpen: key.upperOpen };
 }
 
@@ -570,7 +571,7 @@ class SyncInterceptingTransactionScope implements IdbTransactionScope {
         // either way). IDBKeyRange itself is not structured-clonable, so it
         // can't be stored raw inside the outbox record's payload either —
         // normalize it to plain, cloneable bounds first.
-        const key = plan.key instanceof IDBKeyRange ? undefined : plan.key;
+        const key = isKeyRange(plan.key) ? undefined : plan.key;
         await this.#writeOutboxAndMeta([
           { modelName, operation: "delete", payload: { key: serializableKey(plan.key) }, key },
         ]);
