@@ -55,7 +55,8 @@
  * halt every pull at this log. A `restrict` or `noAction` child stays as it
  * is. If a `setNull` or `setDefault` can't be applied to the local data, the
  * row and its cascaded children are removed without those actions. A storage
- * failure still halts the pull.
+ * failure still halts the pull, and stored rows whose Decimal keys are equal
+ * as numbers still throw a conflict.
  */
 
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";

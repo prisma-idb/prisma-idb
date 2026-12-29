@@ -1720,7 +1720,8 @@ type DeleteEvent =
  *   the delete. The children they protect keep their foreign keys. A
  *   `setNull` or `setDefault` can still fail.
  * - `cascadeOnly` deletes cascaded children and leaves every other child as it
- *   is, so nothing but storage can make it fail.
+ *   is. Only a storage failure, or stored rows whose Decimal keys are equal as
+ *   numbers, can make it fail.
  */
 export type DeleteMode = "enforce" | "keepReferences" | "cascadeOnly";
 
