@@ -227,7 +227,8 @@ export async function executeNestedUpdateMutation(options: {
  * Every store a nested write may touch: the model's own store, each related
  * store a relation callback writes to, and the parent stores that foreign-key
  * checks read, for the model and for each related model. An update also
- * declares the stores its `onUpdate` referential actions may touch.
+ * declares the stores of the `onUpdate` referential actions that its scalar
+ * fields and its own foreign keys can run.
  *
  * Parent stores are declared for every foreign key, not only the ones `data`
  * sets, because a nested write can set foreign keys through `connect()` or
@@ -242,10 +243,14 @@ function collectStoreNames(
   const stores = new Set([getStoreName(contract, modelName), ...fkParentStoreNames(contract, modelName)]);
   for (const { relation } of parsed.relationMutations) addNestedWriteStores(contract, relation, stores);
   if (kind === "update") {
+    // Connect, create and disconnect through an N:1 relation write the model's own foreign key.
+    const foreignKeys = partitionByOwnership(parsed.relationMutations).parentOwned.flatMap(
+      ({ relation }) => relation.localFields
+    );
     const patch = applyUpdateDefaults(
       contract.execution?.mutations.defaults,
       getStoreName(contract, modelName),
-      parsed.scalarData,
+      { ...parsed.scalarData, ...Object.fromEntries(foreignKeys.map((field) => [field, null])) },
       createMutationDefaultsCache()
     );
     for (const store of collectOnUpdateEnforcementStoreNames(contract, modelName, patch).storeNames) stores.add(store);

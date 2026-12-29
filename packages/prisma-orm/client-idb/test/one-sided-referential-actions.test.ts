@@ -870,6 +870,25 @@ describe("a one-to-one whose parent declares the 1:1 side over a unique field", 
     expect(await rows("notes")).toEqual([{ id: "n1", owner: null }]);
   });
 
+  it.each<
+    [
+      string,
+      (rel: { connect(where: Row): unknown; create(data: Row): unknown; disconnect(): unknown }) => unknown,
+      string | null,
+    ]
+  >([
+    ["connect", (rel) => rel.connect({ id: "u2" }), "b@e.com"],
+    ["create", (rel) => rel.create({ id: "u3", email: "c@e.com" }), "c@e.com"],
+    ["disconnect", (rel) => rel.disconnect(), null],
+  ])("cascades a %s through the profile's own relation to the profile's children", async (_kind, user, email) => {
+    const db = await seedProfiles();
+
+    await db.orm["profiles"]!.where({ id: "pr1" }).updateFirst({ user });
+
+    expect(await rows("profiles")).toEqual([{ id: "pr1", userEmail: email }]);
+    expect(await rows("notes")).toEqual([{ id: "n1", owner: email }]);
+  });
+
   it("cascades a nested connect and disconnect inside a db.transaction() that opens only users", async () => {
     const db = await seedProfiles();
 
