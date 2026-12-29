@@ -1439,6 +1439,26 @@ describe("defineContract — referenced fields must be unique", () => {
     );
   });
 
+  it.each(["1:N", "1:1"] as const)("names an undeclared local field of a paired %s relation", (cardinality) => {
+    const relations = { rel: { to: "Post", cardinality, on: { local: ["idd"], target: ["authorId"] } } };
+    expect(() =>
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          User: { store: "users", key: "id", fields: { id: "String" }, relations },
+          Post: {
+            store: "posts",
+            key: "id",
+            fields: { id: "String", authorId: "String" },
+            indexes: { byAuthor: { keyPath: "authorId", unique: true } },
+            relations: { author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } } },
+          },
+        },
+      })
+    ).toThrow('IDB_INVALID_RELATION: Relation "User.rel" references field "idd", which is not declared on "User".');
+  });
+
   it("reports a pair declared on both sides once, on the foreign-key side", () => {
     expect(diagnostics({ User: user({ relations: { posts } }), Post: post() })).toEqual([
       ["models", "Post", "fields", "author"],

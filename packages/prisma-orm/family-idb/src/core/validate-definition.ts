@@ -540,6 +540,7 @@ function unpairedBackrelation(
     !target ||
     relation.localFields.length === 0 ||
     relation.localFields.length !== relation.targetFields.length ||
+    relation.localFields.some((name) => !model.fields.some((field) => field.name === name)) ||
     relation.targetFields.some((name) => !target.fields.some((field) => field.name === name))
   ) {
     return false;
