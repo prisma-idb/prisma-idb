@@ -802,6 +802,106 @@ describe("setDefault checks", () => {
     expect(await getAllRows(env.db, "children")).toEqual([{ id: "k", x: "missing", y: null, z: null }]);
   });
 
+  it("doesn't check a foreign key whose shared field is rewritten with the same value", async () => {
+    // Task.(tenant, assigneeNo) resets to ("t", 0), which leaves tenant as it
+    // was. Its other foreign key, (tenant, projectNo), references a project the
+    // same delete removes, and the project's cascade to the task is still
+    // queued. Postgres checks only foreign keys whose values changed, and commits.
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Company: {
+          store: "companies",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            assignees: { to: "Assignee", cardinality: "1:N", on: { local: ["id"], target: ["companyId"] } },
+            teams: { to: "Team", cardinality: "1:N", on: { local: ["id"], target: ["companyId"] } },
+          },
+        },
+        Team: {
+          store: "teams",
+          key: "id",
+          fields: { id: "String", companyId: "String" },
+          relations: {
+            company: {
+              to: "Company",
+              cardinality: "N:1",
+              on: { local: ["companyId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+            projects: { to: "Project", cardinality: "1:N", on: { local: ["id"], target: ["teamId"] } },
+          },
+        },
+        Assignee: {
+          store: "assignees",
+          key: ["tenant", "no"],
+          fields: { tenant: "String", no: "Int", companyId: "String?" },
+          relations: {
+            company: {
+              to: "Company",
+              cardinality: "N:1",
+              on: { local: ["companyId"], target: ["id"] },
+              onDelete: "cascade",
+            },
+            tasks: {
+              to: "Task",
+              cardinality: "1:N",
+              on: { local: ["tenant", "no"], target: ["tenant", "assigneeNo"] },
+            },
+          },
+        },
+        Project: {
+          store: "projects",
+          key: ["tenant", "no"],
+          fields: { tenant: "String", no: "Int", teamId: "String" },
+          relations: {
+            team: { to: "Team", cardinality: "N:1", on: { local: ["teamId"], target: ["id"] }, onDelete: "cascade" },
+            tasks: { to: "Task", cardinality: "1:N", on: { local: ["tenant", "no"], target: ["tenant", "projectNo"] } },
+          },
+        },
+        Task: {
+          store: "tasks",
+          key: "id",
+          fields: { id: "String", tenant: "String", assigneeNo: "Int", projectNo: "Int" },
+          fieldDefaults: { tenant: "t", assigneeNo: 0 },
+          relations: {
+            assignee: {
+              to: "Assignee",
+              cardinality: "N:1",
+              on: { local: ["tenant", "assigneeNo"], target: ["tenant", "no"] },
+              onDelete: "setDefault",
+            },
+            project: {
+              to: "Project",
+              cardinality: "N:1",
+              on: { local: ["tenant", "projectNo"], target: ["tenant", "no"] },
+              onDelete: "cascade",
+            },
+          },
+        },
+      },
+    });
+    const env = await setup(contract);
+    db = env.db;
+    await env.orm["companies"]!.create({ id: "c" });
+    await env.orm["teams"]!.create({ id: "team", companyId: "c" });
+    await env.orm["assignees"]!.create({ tenant: "t", no: 0, companyId: null });
+    await env.orm["assignees"]!.create({ tenant: "t", no: 1, companyId: "c" });
+    await env.orm["projects"]!.create({ tenant: "t", no: 5, teamId: "team" });
+    await env.orm["tasks"]!.create({ id: "k", tenant: "t", assigneeNo: 1, projectNo: 5 });
+    env.executor.writes.length = 0;
+
+    await env.orm["companies"]!.delete("c");
+
+    expect(env.executor.writes[0]).toBe("tasks:update:k");
+    expect(await getAllRows(env.db, "assignees")).toEqual([{ tenant: "t", no: 0, companyId: null }]);
+    for (const store of ["companies", "teams", "projects", "tasks"]) {
+      expect(await getAllRows(env.db, store)).toEqual([]);
+    }
+  });
+
   it("skips the check of an earlier write when a cascade deletes the row before the later write's check", async () => {
     // Deleting "a" resets the post to the missing "system" user and queues a
     // check. Deleting "b" cascades to the badge, then nulls the editor and

@@ -943,7 +943,11 @@ async function patchRows(
   for (const row of rows) {
     const key = extractKeyFromRow(row, keyPath);
     await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
-    checks.push(writes.record(modelName, storeName, key, { ...row, ...patch }, patch, satisfied));
+    // A field rewritten with its own value doesn't change the other foreign keys that share it.
+    const changed = Object.keys(patch).filter((field) =>
+      fieldValueChanged(contract, modelName, field, patch[field], row[field])
+    );
+    checks.push(writes.record(modelName, storeName, key, { ...row, ...patch }, changed, satisfied));
   }
   return checks;
 }

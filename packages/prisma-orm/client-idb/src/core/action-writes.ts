@@ -31,15 +31,16 @@ interface WrittenRow {
   version: number;
   /** The row as the latest write left it. */
   row: Record<string, unknown>;
-  /** Every field an action wrote during the statement. */
+  /** Every field whose value an action changed during the statement. */
   readonly fields: Set<string>;
   satisfied: SatisfiedForeignKey | undefined;
 }
 
 /**
- * Tracks the child rows one statement's actions wrote. A row whose earlier
- * version an action wrote has every foreign key it changed checked again, as
- * Postgres checks every foreign key of a row version the transaction created.
+ * Tracks the child rows one statement's actions wrote. Each write's check
+ * covers every foreign key the actions changed so far, not only the ones the
+ * latest write changed. Postgres checks the row's unchanged foreign keys too
+ * when the statement writes a row twice.
  */
 export class ActionWrites {
   readonly #byStore = new Map<string, Map<string, WrittenRow>>();
@@ -48,7 +49,7 @@ export class ActionWrites {
 
   /**
    * Records that an action wrote `row` and returns the check to queue for
-   * it. `satisfied` names a foreign key the write is known to satisfy, such
+   * it. `changed` names the fields whose value the write changed. `satisfied` names a foreign key the write is known to satisfy, such
    * as the one a cascade copied the parent's new value into.
    */
   record(
@@ -56,7 +57,7 @@ export class ActionWrites {
     storeName: string,
     key: IDBValidKey,
     row: Record<string, unknown>,
-    patch: Record<string, unknown>,
+    changed: readonly string[],
     satisfied?: SatisfiedForeignKey
   ): RowCheck {
     this.forgetParents();
@@ -75,7 +76,7 @@ export class ActionWrites {
       entry.row = row;
       entry.satisfied = satisfied;
     }
-    for (const field of Object.keys(patch)) entry.fields.add(field);
+    for (const field of changed) entry.fields.add(field);
     return { kind: "rowCheck", modelName, storeName, key, version: entry.version };
   }
 
