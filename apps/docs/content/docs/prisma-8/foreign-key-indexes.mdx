@@ -12,7 +12,18 @@ Use this guide when upgrading an existing TypeScript-authored contract to the fo
 
 Keep the default to add an index for each foreign-key field of a to-one relation. IndexedDB relation reads use these indexes. A compound foreign key adds separate indexes for its fields.
 
-If many rows share the first field of a compound foreign key, also declare a compound index on its fields, such as `@@index([teamOrg, teamSlug])`. Without it, each lookup reads every row that shares the first field, and a referential action that reaches many parents runs one lookup per parent.
+If many rows share the first field of a compound foreign key, also declare a compound index on its fields. Without it, each lookup reads every row that shares the first field, and a referential action that reaches many parents runs one lookup per parent. For example, add this to the `indexes` map of a `Member` model that references its team through `teamOrg` and `teamSlug`:
+
+```ts
+const indexes = {
+  byTeam: { keyPath: ["teamOrg", "teamSlug"] },
+} as const;
+```
+
+The compound index doesn't help in these cases:
+
+- **A declared index on the first field alone comes before it.** Lookups then use that index. Declare the compound index first. Implicit indexes always come after declared ones.
+- **A `Decimal` field in the foreign key.** Lookups can't use a compound index that contains one.
 
 To keep a relation unindexed, add `index: false` to that relation in your `defineContract` input. For example, this property belongs in the `Todo` model's `relations` map:
 
