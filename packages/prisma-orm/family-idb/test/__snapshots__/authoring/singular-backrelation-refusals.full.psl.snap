@@ -4,7 +4,7 @@
     "interpretation": [
       {
         "code": "IDB_INVALID_RELATION",
-        "message": "Relation \"User.profile\" is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a \"Profile\" row exists. Make the relation optional. If \"User\" holds the foreign key, make this relation the side that holds it: cardinality \"N:1\" in TypeScript, or @relation(fields: [...], references: [...]) in PSL.",
+        "message": "Relation \"User.profile\" is required, but it is the side of a one-to-one without the foreign key, so nothing in storage guarantees that a \"Profile\" row exists. Make the relation optional.",
         "sourceId": "authoring.prisma",
         "span": {
           "end": {

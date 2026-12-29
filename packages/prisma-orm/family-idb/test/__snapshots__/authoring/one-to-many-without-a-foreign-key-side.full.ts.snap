@@ -1,0 +1,5 @@
+{
+  "contract": null,
+  "error": "IDB_UNRESOLVED_BACKRELATION: Backrelation field \"User.posts\" (list of Post) has no matching foreign key in \"Post\" pointing to \"User\". Add @relation(fields: [...], references: [...]) to the FK field in \"Post\", or a relation with cardinality \"N:1\" in TypeScript.",
+  "hashes": null
+}
