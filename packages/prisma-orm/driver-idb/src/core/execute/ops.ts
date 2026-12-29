@@ -328,13 +328,19 @@ function withGeneratedKey(
  */
 const lastAddedDates = new WeakMap<IDBTransaction, Map<string, number>>();
 
+/** The last time a `Date` can hold. A record dated past it would be left out of the index. */
+const MAX_TIME = 8.64e15;
+
 /** Insert without overwriting, dating the record after the newest one in the `afterNewestIn` index if the plan names it. */
 function execAdd(store: IDBObjectStore, plan: IdbAddPlan, onComplete: OnComplete, onError: OnError): void {
   if (plan.afterNewestIn === undefined) return addRecord(store, plan, onComplete, onError);
   const index = store.index(plan.afterNewestIn);
   const req = index.openKeyCursor(null, "prev");
   req.onsuccess = guardCallback(plan, "ADD_FAILED", "add", onError, () => {
-    const field = index.keyPath as string;
+    if (typeof index.keyPath !== "string" || index.keyPath.includes(".")) {
+      throw new TypeError(`Index "${index.name}" can't date added records: its key must be one top-level Date field.`);
+    }
+    const field = index.keyPath;
     const date = plan.record[field];
     if (!(date instanceof Date)) return addRecord(store, plan, onComplete, onError);
 
@@ -343,7 +349,7 @@ function execAdd(store: IDBObjectStore, plan: IdbAddPlan, onComplete: OnComplete
     const target = JSON.stringify([store.name, index.name]);
     const stored = req.result?.key;
     const newest = Math.max(stored instanceof Date ? stored.getTime() : -Infinity, dates.get(target) ?? -Infinity);
-    const time = Math.max(date.getTime(), newest + 1);
+    const time = Math.min(Math.max(date.getTime(), newest + 1), MAX_TIME);
     dates.set(target, time);
     addRecord(store, { ...plan, record: { ...plan.record, [field]: new Date(time) } }, onComplete, onError);
   });

@@ -560,6 +560,28 @@ describe("add — dated after the newest record in an index", () => {
     const stored = await executeIdbPlan(db, { meta: META, kind: "get-all", storeName: "events", indexName: "by_at" });
     expect(stored.map((row) => row["id"])).toEqual(["seed", "b", "a"]);
   });
+
+  it("keeps a record in the index when the newest date is the last one possible", async () => {
+    await executeIdbPlan(db, addAt("last", 8.64e15));
+    await executeIdbPlan(db, addAt("next", 1000));
+
+    const stored = await executeIdbPlan(db, { meta: META, kind: "get-all", storeName: "events", indexName: "by_at" });
+    expect(stored.map((row) => row["id"])).toEqual(["last", "next"]);
+  });
+
+  it("refuses an index on a nested field", async () => {
+    const nested = await openTestDb(dbName(), [
+      { name: "events", keyPath: "id", indexes: [{ name: "by_at", keyPath: "meta.at" }] },
+    ]);
+    try {
+      await expect(executeIdbPlan(nested, addAt("e1", 1000))).rejects.toMatchObject({
+        code: "ADD_FAILED",
+        cause: expect.objectContaining({ message: expect.stringContaining("top-level Date field") }),
+      });
+    } finally {
+      nested.close();
+    }
+  });
 });
 
 describe("add/put — autoIncrement store", () => {

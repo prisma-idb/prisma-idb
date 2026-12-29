@@ -78,7 +78,7 @@ Most writes take a different route: they need to read and write several stores i
 
 Reads with `include()` take the transaction route too. The store accessor opens one read-only transaction over the model's store and every included store, and runs the main scan and each relation load on it, so a write can't commit between them. Inside `db.transaction()`, the read joins the open transaction instead. Middleware observes these reads the same way. Reads without `include()` go through `query()`.
 
-Sync hooks into both routes. It extends single plans into a batch that also writes the outbox, and it wraps the transaction scope so each write in it records an outbox event. A hand-built plan for `update`, `updateAll` or `deleteAll` on a synced model has no known key, so it can't sync. Sync rejects it before any local write.
+Sync hooks into both routes. It extends single plans into a batch that also writes the outbox, and it wraps the transaction scope so each write in it records an outbox event. Outbox events are added with the driver's `afterNewestIn` option, which dates each one after the newest stored event, so they are pushed in write order even if the device clock moves back. A hand-built plan for `update`, `updateAll` or `deleteAll` on a synced model has no known key, so it can't sync. Sync rejects it before any local write.
 
 ## Query planning
 

@@ -148,7 +148,7 @@ export interface IdbGetAllPlan extends ExecutionPlan {
  *
  * `key` is only needed for out-of-line key stores (`keyPath: null`).
  *
- * `afterNewestIn` names an index over a single `Date` field. The driver reads
+ * `afterNewestIn` names an index over one top-level `Date` field. The driver reads
  * that index's newest key in the same transaction, and moves the record's date
  * to one millisecond past it unless the date is already later. Records added
  * this way sort in the order they were written, even if the device clock moves
