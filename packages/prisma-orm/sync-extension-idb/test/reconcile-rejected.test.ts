@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createSyncWorker } from "../src/core/sync-worker";
 import type { PushCompletedEvent } from "../src/core/sync-worker";
+import { versionMetaKey } from "../src/core/version-meta";
 import type { OutboxEvent, PushResult, VersionMetaRecord } from "../src/types";
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
@@ -271,5 +272,94 @@ describe("a push the server rejected for good", () => {
 
       expect(await scanAll(client, "users")).toEqual([{ id: "u1", name: "Again" }]);
     });
+  });
+});
+
+describe("a rejected edit of a Bytes-key row that an older version queued", () => {
+  const id = new Uint8Array([1, 2, 255]);
+  // Older versions built the id from the raw bytes, and the event and its metadata still carry it.
+  const oldMetaId = `Asset::${JSON.stringify([id, "Infinity"])}`;
+
+  /** A client whose `Asset` rows have a compound Bytes and Float key. */
+  async function assetClient() {
+    const dbName = testDbName();
+    const assets = { name: "assets", keyPath: ["id", "score"] };
+    (await openTestDb(dbName, [assets, OUTBOX_STORE, VERSION_META_STORE, SYNC_META_STORE])).close();
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Asset: { store: "assets", key: ["id", "score"], fields: { id: "Bytes", score: "Float", name: "String" } },
+      },
+    }) as unknown as IdbContract;
+    return createSyncIdbClient({ contract, dbName }) as unknown as TestClient;
+  }
+
+  /** Gives the queued events and their metadata the id an older version would have used. */
+  async function useOldIds(client: TestClient, operation?: string): Promise<void> {
+    await client.withTransaction([OUTBOX_STORE.name, VERSION_META_STORE.name], async (scope) => {
+      const run = (plan: object) => scope.execute(plan as never);
+      for (const event of await run({ kind: "cursor-scan", storeName: OUTBOX_STORE.name })) {
+        const record = { ...event, ...(operation && { operation }), versionMetaId: oldMetaId };
+        await run({ kind: "put", storeName: OUTBOX_STORE.name, record });
+      }
+      const [meta] = await run({ kind: "cursor-scan", storeName: VERSION_META_STORE.name });
+      await run({ kind: "delete", storeName: VERSION_META_STORE.name, key: meta!["id"] });
+      await run({ kind: "put", storeName: VERSION_META_STORE.name, record: { ...meta, id: oldMetaId } });
+    });
+  }
+
+  it.each([
+    ["a create, which it removes", "create", null, []],
+    [
+      "an update, which it replaces",
+      "update",
+      { id: "AQL/", score: "Infinity", name: "Server" },
+      [{ id, score: Infinity, name: "Server" }],
+    ],
+  ] as const)("undoes %s", async (_name, operation, record, expected) => {
+    const client = await assetClient();
+    try {
+      await asAccessors(client.orm)["assets"]!.create({ id, score: Infinity, name: "Local" });
+      await useOldIds(client, operation);
+
+      const [push] = await syncOnce(client, reject(record));
+
+      expect(push).toMatchObject({ failed: 1, unreconciled: 0 });
+      expect(await scanAll(client, "assets")).toEqual(expected);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("keeps the row while a second edit with the old id is queued, though a pull added metadata without one", async () => {
+    const client = await assetClient();
+    try {
+      const assets = asAccessors(client.orm)["assets"]!;
+      await assets.create({ id, score: Infinity, name: "First" });
+      await assets.where({ name: "First" }).updateFirst({ name: "Second" });
+      await useOldIds(client);
+      await client.withTransaction([VERSION_META_STORE.name], (scope) =>
+        scope.execute({
+          kind: "put",
+          storeName: VERSION_META_STORE.name,
+          record: {
+            id: versionMetaKey("Asset", [id, Infinity]),
+            model: "Asset",
+            key: ["AQL/", "Infinity"],
+            lastAppliedChangeId: "1",
+            localChangePending: false,
+          },
+        } as never)
+      );
+
+      await syncOnce(client, (event) => (event.operation === "create" ? reject(null)(event) : accept(event)), {
+        batchSize: 1,
+      });
+
+      expect(await scanAll(client, "assets")).toEqual([{ id, score: Infinity, name: "Second" }]);
+    } finally {
+      await client.close();
+    }
   });
 });
