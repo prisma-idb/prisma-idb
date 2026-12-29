@@ -261,7 +261,10 @@ Deleted rows are removed from their stores children first, so the outbox holds a
 
 - **Rows that reference each other in a cycle.** The server refuses a `Restrict` or `NoAction` delete while the other row exists, and a `Cascade` removes the other row before its own event arrives.
 - **A child that `SetDefault` resets to a missing row** and a later action of the same write deletes or changes again. The client skips the reset's check, as Postgres does, but the reset reaches the outbox as its own update, and the server rejects it.
+- **A `SetNull` or `SetDefault` on a row that a deleted row references through the reset fields.** For example, deleting an org resets its teams and deletes its members, and the members reference the teams' reset field with `Restrict` or the default `NoAction`. The client ignores the deleted members, but the server receives the team's reset first, while the members still exist, and rejects it.
 - **A cascade inside a delete onto a unique value that a deleted row holds.** The client writes the updated parent, then removes the row that holds the value, then writes the child. The server's database cascades the parent's update to the child at once, while that row still holds the value, and rejects it.
+
+In the last two cases the server still applies the delete, and its database resets the row itself. The client keeps the row as it was before the reset, pointing at the deleted parent, until that row changes again. See [Rejected pushes](/docs/prisma-8/sync/client#rejected-pushes).
 
 #### Differences from Postgres
 

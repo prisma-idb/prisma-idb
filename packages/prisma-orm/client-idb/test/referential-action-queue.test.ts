@@ -23,10 +23,14 @@ import type { IdbQueryPlan } from "@prisma-idb/adapter-idb/runtime";
 import { all, idbOrm } from "../src/exports/orm";
 import type { IdbAllRowsFilter, IdbQueryExecutor, IdbQueryExecutorWithTransaction } from "../src/exports/orm";
 
-/** Records every write a transaction scope runs, in order, as `store:kind:key`, and counts the reads per store. */
+/**
+ * Records every write a transaction scope runs, in order, as `store:kind:key`,
+ * counts the reads per store, and keeps the store list of each transaction.
+ */
 class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransaction {
   readonly writes: string[] = [];
   readonly reads = new Map<string, number>();
+  readonly opened: string[][] = [];
   readonly #driver: IdbRuntimeDriverInstance;
   constructor(driver: IdbRuntimeDriverInstance) {
     this.#driver = driver;
@@ -40,6 +44,7 @@ class RecordingExecutor implements IdbQueryExecutor, IdbQueryExecutorWithTransac
     );
   }
   async transaction(storeNames: string[], mode?: IDBTransactionMode): Promise<IdbTransactionScope> {
+    this.opened.push([...storeNames].sort());
     const scope = await this.#driver.transaction(storeNames, mode);
     const { writes, reads } = this;
     return {
@@ -2067,6 +2072,7 @@ describe("children written by setNull and setDefault", () => {
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOrg: "fallback", teamSlug: "core" }]);
     expect(env.executor.writes).toEqual(["orgs:update:o1", "teams:update:t1", "members:update:m1"]);
   });
+
   it("runs the child's own onUpdate cascade after a setDefault on delete", async () => {
     const env = await seed(teamContract({ teamOnDelete: "setDefault", memberOnUpdate: "cascade" }));
     await env.orm["orgs"]!.create({ id: "o2", code: "fallback" });
@@ -2212,6 +2218,19 @@ describe("rows an action writes, one at a time", () => {
 
     await expect(env.orm["orgs"]!.delete("o1")).rejects.toThrow(/Team 't1'/);
     expect(await getAllRows(env.db, "orgs")).toHaveLength(1);
+  });
+
+  // t1's reset both strands its member and points at a missing org. Postgres
+  // reports the member, because a row's actions run before its own check.
+  it("runs a reset row's own actions before its foreign-key check", async () => {
+    const env = await setup(teamContract({ teamOnDelete: "setDefault", memberOnUpdate: "restrict" }));
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "acme" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "acme", slug: "a" });
+    await env.orm["members"]!.create({ id: "m1", teamOrg: "acme", teamSlug: "a" });
+
+    await expect(env.orm["orgs"]!.delete("o1")).rejects.toThrow(/Cannot update Team 't1'.*relation 'members'/);
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", orgCode: "acme", slug: "a" }]);
   });
 });
 
@@ -2381,5 +2400,107 @@ describe("children the same delete already removed", () => {
     expect(await getAllRows(env.db, "members")).toEqual([
       { id: "m1", orgId: "o2", teamOrg: "fallback", teamSlug: "core" },
     ]);
+  });
+
+  // The member's default is the key its team gives up, so it still points at
+  // nothing. Postgres's NO ACTION check after SET DEFAULT rejects the delete.
+  it("rejects a setDefault that leaves a member on the key its team gave up", async () => {
+    const env = await setup(memberOrgContract("setDefault"));
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1", code: "fallback" });
+    await env.orm["orgs"]!.create({ id: "o2", code: "other" });
+    await env.orm["teams"]!.create({ id: "t1", orgCode: "fallback", slug: "core" });
+    await env.orm["members"]!.create({ id: "m1", orgId: "o2", teamOrg: "fallback", teamSlug: "core" });
+
+    await expect(env.orm["orgs"]!.delete("o1")).rejects.toThrow(/Cannot update Team 't1'.*relation 'members'/);
+    expect(await getAllRows(env.db, "orgs")).toHaveLength(2);
+  });
+});
+
+/**
+ * Two ways into `teams` from `orgs`, each resetting a different field, and one
+ * child relation on each field. `badges` also shares its team code with a
+ * region, and `notes` references the team's primary key.
+ */
+const reachContract = defineContract({
+  family: idbFamilyPack,
+  target: idbTargetPack,
+  models: {
+    Org: { store: "orgs", key: "id", fields: { id: "String" } },
+    Region: { store: "regions", key: "code", fields: { code: "String" } },
+    Team: {
+      store: "teams",
+      key: "id",
+      fields: { id: "String", owner: "String?", sponsor: "String?" },
+      fieldDefaults: { sponsor: "o2" },
+      indexes: { byOwner: { keyPath: "owner", unique: true }, bySponsor: { keyPath: "sponsor", unique: true } },
+      relations: {
+        ownerOrg: { to: "Org", cardinality: "N:1", on: { local: ["owner"], target: ["id"] }, onDelete: "setNull" },
+        sponsorOrg: {
+          to: "Org",
+          cardinality: "N:1",
+          on: { local: ["sponsor"], target: ["id"] },
+          onDelete: "setDefault",
+        },
+      },
+    },
+    Member: {
+      store: "members",
+      key: "id",
+      fields: { id: "String", teamOwner: "String?" },
+      relations: {
+        team: {
+          to: "Team",
+          cardinality: "N:1",
+          on: { local: ["teamOwner"], target: ["owner"] },
+          onUpdate: "cascade",
+        },
+      },
+    },
+    Badge: {
+      store: "badges",
+      key: "id",
+      fields: { id: "String", teamSponsor: "String?" },
+      relations: {
+        team: {
+          to: "Team",
+          cardinality: "N:1",
+          on: { local: ["teamSponsor"], target: ["sponsor"] },
+          onUpdate: "cascade",
+        },
+        region: { to: "Region", cardinality: "N:1", on: { local: ["teamSponsor"], target: ["code"] } },
+      },
+    },
+    Note: {
+      store: "notes",
+      key: "id",
+      fields: { id: "String", teamId: "String" },
+      relations: {
+        team: { to: "Team", cardinality: "N:1", on: { local: ["teamId"], target: ["id"] }, onUpdate: "cascade" },
+      },
+    },
+  },
+});
+
+describe("the stores a delete opens", () => {
+  it("opens the stores each reset field reaches and leaves out children of the primary key", async () => {
+    const env = await setup(reachContract);
+    db = env.db;
+    await env.orm["orgs"]!.create({ id: "o1" });
+    await env.orm["orgs"]!.create({ id: "o2" });
+    await env.orm["regions"]!.create({ code: "o1" });
+    await env.orm["regions"]!.create({ code: "o2" });
+    await env.orm["teams"]!.create({ id: "t1", owner: "o1", sponsor: "o1" });
+    await env.orm["members"]!.create({ id: "m1", teamOwner: "o1" });
+    await env.orm["badges"]!.create({ id: "b1", teamSponsor: "o1" });
+    await env.orm["notes"]!.create({ id: "n1", teamId: "t1" });
+    env.executor.opened.length = 0;
+
+    await env.orm["orgs"]!.delete("o1");
+
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", owner: null, sponsor: "o2" }]);
+    expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOwner: null }]);
+    expect(await getAllRows(env.db, "badges")).toEqual([{ id: "b1", teamSponsor: "o2" }]);
+    expect(env.executor.opened).toEqual([["badges", "members", "orgs", "regions", "teams"]]);
   });
 });

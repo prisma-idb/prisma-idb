@@ -1125,9 +1125,8 @@ function addActionCheckStores(
  * touch: the model's own store, plus the store of each child reference whose
  * referenced fields appear in the raw patch. It checks field *presence*, not
  * whether the value changes, since the current row isn't read yet when this
- * runs. Past an edge whose action writes the children, the walk continues
- * through every child relation, since the children's own `onUpdate` actions
- * run in turn.
+ * runs. {@link addOnUpdateStores} describes how the walk continues past a
+ * child.
  *
  * Returns `enforces: false` when no `onUpdate` enforcement can apply to this
  * write. Callers then keep the blind-write path instead of reading each row
@@ -1140,21 +1139,10 @@ export function collectOnUpdateEnforcementStoreNames(
   data: Record<string, unknown>
 ): { storeNames: string[]; enforces: boolean } {
   const stores = new Set([getStoreName(contract, modelName)]);
-  // Starts empty: a self-referencing cascade can reach this model again
-  // through a different field, and then every child reference of it counts.
-  const visitedModels = new Set<string>();
-  let enforces = false;
-
-  for (const edge of getChildEnforcementEdges(contract, modelName)) {
-    if (!edge.localFields.some((f) => f in data)) continue;
-    enforces = true;
-    stores.add(edge.relatedStoreName);
-    if (writesChildren(edge.onUpdate)) {
-      addActionCheckStores(contract, edge.relatedModelName, edge.targetFields, stores);
-    }
-    if (writesChildren(edge.onUpdate)) addOnUpdateStores(contract, edge.relatedModelName, stores, visitedModels);
-  }
-
+  addOnUpdateStores(contract, modelName, Object.keys(data), stores, new Map());
+  const enforces = getChildEnforcementEdges(contract, modelName).some((edge) =>
+    edge.localFields.some((f) => f in data)
+  );
   return { storeNames: [...stores], enforces };
 }
 
@@ -1297,7 +1285,7 @@ async function runUpdatedEvent(
         });
         const rows = await children();
         // Inside a delete, a row the delete removes may still hold a unique value the cascade writes.
-        if (deleted) await releaseDefaultEntries(scope, contract, edge, rows, childPatch, deleted, "cascade");
+        if (deleted) await releaseHeldEntries(scope, contract, edge, rows, childPatch, deleted, "cascade");
         // The children now hold the row's new values, so that foreign key needs no check.
         const satisfied = { parentModel: model, fields: edge.targetFields, parentFields: edge.localFields };
         const checks = await patchRows(scope, contract, edge.relatedModelName, rows, childPatch, writes, satisfied);
@@ -1315,7 +1303,7 @@ async function runUpdatedEvent(
         const rows = await children();
         if (rows.length === 0) break;
         const childPatch = buildSetDefaultPatch(contract, edge);
-        if (deleted) await releaseDefaultEntries(scope, contract, edge, rows, childPatch, deleted, "setDefault");
+        if (deleted) await releaseHeldEntries(scope, contract, edge, rows, childPatch, deleted, "setDefault");
         const checks = await patchRows(scope, contract, edge.relatedModelName, rows, childPatch, writes);
         queueChildWrites(enqueue, edge.relatedModelName, rows, childPatch, checks);
         // A default equal to the row's old values leaves the children referencing them.
@@ -1456,24 +1444,39 @@ export async function executeScalarCreateAllWithFkValidation(options: {
 }
 
 /**
- * Adds the stores the `onUpdate` actions of an update to `modelName` reach:
- * every child relation's store, walking further through each action that
- * writes the children, since their own `onUpdate` actions run in turn.
+ * Adds the stores the `onUpdate` actions reach when an update to `modelName`
+ * writes `fields`: the store of each child relation that references one of
+ * them. An action that writes the children runs their own `onUpdate` actions
+ * in turn, so the walk continues with the child fields it writes. It leaves
+ * out relations on other fields, such as the child's primary key, since the
+ * open transaction blocks other writes to every store it holds.
+ *
+ * `visited` holds the fields already walked per model. Another path can reach
+ * the same model through a different field, and other relations count then.
  */
 function addOnUpdateStores(
   contract: IdbContract,
   modelName: string,
+  fields: readonly string[],
   stores: Set<string>,
-  visitedModels: Set<string>
+  visited: Map<string, Set<string>>
 ): void {
-  if (visitedModels.has(modelName)) return;
-  visitedModels.add(modelName);
+  const seen = visited.get(modelName) ?? new Set<string>();
+  visited.set(modelName, seen);
+  const changed = new Set(fields.filter((field) => !seen.has(field)));
+  for (const field of changed) seen.add(field);
+
   for (const edge of getChildEnforcementEdges(contract, modelName)) {
+    if (!edge.localFields.some((field) => changed.has(field))) continue;
     stores.add(edge.relatedStoreName);
-    if (writesChildren(edge.onUpdate)) {
-      addActionCheckStores(contract, edge.relatedModelName, edge.targetFields, stores);
-    }
-    if (writesChildren(edge.onUpdate)) addOnUpdateStores(contract, edge.relatedModelName, stores, visitedModels);
+    if (!writesChildren(edge.onUpdate)) continue;
+    // A cascade copies only the changed fields. The other actions write the whole foreign key.
+    const written =
+      edge.onUpdate === "cascade"
+        ? edge.targetFields.filter((_, index) => changed.has(edge.localFields[index]!))
+        : edge.targetFields;
+    addActionCheckStores(contract, edge.relatedModelName, written, stores);
+    addOnUpdateStores(contract, edge.relatedModelName, written, stores, visited);
   }
 }
 
@@ -1489,7 +1492,8 @@ function writesChildren(action: IdbReferentialAction): boolean {
  */
 export function collectOnUpdateClosureStoreNames(contract: IdbContract, modelName: string): string[] {
   const stores = new Set([getStoreName(contract, modelName)]);
-  addOnUpdateStores(contract, modelName, stores, new Set());
+  const referenced = getChildEnforcementEdges(contract, modelName).flatMap((edge) => edge.localFields);
+  addOnUpdateStores(contract, modelName, referenced, stores, new Map());
   return [...stores];
 }
 
@@ -1682,7 +1686,7 @@ export function collectRelatedStoreNames(contract: IdbContract, modelName: strin
 export function collectDeleteStoreNames(contract: IdbContract, modelName: string): string[] {
   const stores = new Set<string>();
   const visitedModels = new Set<string>();
-  const visitedUpdatedModels = new Set<string>();
+  const visitedUpdates = new Map<string, Set<string>>();
 
   /** Collect cascade stores once per model so cyclic relations cannot recurse indefinitely. */
   function walk(mName: string): void {
@@ -1694,7 +1698,7 @@ export function collectDeleteStoreNames(contract: IdbContract, modelName: string
       if (edge.onDelete === "cascade") walk(edge.relatedModelName);
       if (edge.onDelete === "setNull" || edge.onDelete === "setDefault") {
         addActionCheckStores(contract, edge.relatedModelName, edge.targetFields, stores);
-        addOnUpdateStores(contract, edge.relatedModelName, stores, visitedUpdatedModels);
+        addOnUpdateStores(contract, edge.relatedModelName, edge.targetFields, stores, visitedUpdates);
       }
     }
   }
@@ -1814,7 +1818,7 @@ async function runDeleteActions(
           const children = await liveChildren(scope, contract, edge, row, index, deleted);
           if (children.length === 0) break;
           const childPatch = buildSetDefaultPatch(contract, edge);
-          await releaseDefaultEntries(scope, contract, edge, children, childPatch, deleted, "setDefault", {
+          await releaseHeldEntries(scope, contract, edge, children, childPatch, deleted, "setDefault", {
             index,
             edgePosition,
           });
@@ -1845,9 +1849,9 @@ interface RunningAction {
 
 /**
  * Removes the deleted rows that still hold a unique-index entry a `setDefault`
- * patch, or a cascade inside a delete, is about to give one of `children`. Postgres removes a statement's
- * deleted rows at once, so their entries are free, but here they stay in
- * their stores until the statement ends.
+ * patch, or a cascade inside a delete, is about to give one of `children`.
+ * Postgres removes a statement's deleted rows at once, so their entries are
+ * free, but here they stay in their stores until the statement ends.
  *
  * A holder leaves its store early, together with the deleted rows below it
  * and children first, once no more rows that reference any of them can be
@@ -1856,7 +1860,7 @@ interface RunningAction {
  * those rows deleted first. `running` names the deleted row whose action
  * calls this; it is absent when the action belongs to a row an action updated.
  */
-async function releaseDefaultEntries(
+async function releaseHeldEntries(
   scope: IdbTransactionScope,
   contract: IdbContract,
   edge: ChildEnforcementEdge,
