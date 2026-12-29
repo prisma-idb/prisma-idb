@@ -1075,7 +1075,7 @@ describe("setDefault checks", () => {
         Post: {
           store: "posts",
           key: "id",
-          fields: { id: "String", authorCode: "String" },
+          fields: { id: "String", authorCode: "String?" },
           relations: {
             author: {
               to: "User",
@@ -1943,7 +1943,7 @@ describe("onUpdate order", () => {
         Post: {
           store: "posts",
           key: "id",
-          fields: { id: "String", authorSlug: "String" },
+          fields: { id: "String", authorSlug: "String?" },
           relations: {
             author: {
               to: "User",

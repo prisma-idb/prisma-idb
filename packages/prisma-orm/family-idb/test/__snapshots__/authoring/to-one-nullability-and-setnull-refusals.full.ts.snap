@@ -1,0 +1,5 @@
+{
+  "contract": null,
+  "error": "IDB_INVALID_RELATION: Relation \"Post.author\" is required, but a foreign-key field it joins on is optional. Make the relation optional, or make every foreign-key field required.\nIDB_INVALID_RELATION: Relation \"Comment.author\" declares onDelete: SetNull, but its foreign key has a required field, which can't be set to null. Make the foreign-key fields optional, or choose another action.",
+  "hashes": null
+}

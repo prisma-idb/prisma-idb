@@ -10,7 +10,7 @@ Use this guide when upgrading an existing TypeScript-authored contract to the fo
 
 ## 1. Choose whether to add indexes
 
-Keep the default to add an index for each foreign-key field of a to-one relation. IndexedDB relation reads use these indexes. A compound foreign key adds separate indexes for its fields.
+Keep the default to add an index for each foreign-key field of an `"N:1"` relation. IndexedDB relation reads use these indexes. A compound foreign key adds separate indexes for its fields.
 
 If many rows share the first field of a compound foreign key, also declare a compound index on its fields. Without it, each lookup reads every row that shares the first field, and a referential action that reaches many parents runs one lookup per parent. For example, add this to the `indexes` map of a `Member` model that references its team through `teamOrg` and `teamSlug`:
 

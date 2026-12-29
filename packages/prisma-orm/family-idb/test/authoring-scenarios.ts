@@ -649,6 +649,60 @@ export const authoringScenarios: AuthoringScenario[] = [
     },
   },
   {
+    name: "to-one nullability and SetNull refusals",
+    psl: `
+      model User {
+        id       String    @id
+        posts    Post[]
+        comments Comment[]
+      }
+      model Post {
+        id       String  @id
+        authorId String?
+        author   User    @relation(fields: [authorId], references: [id])
+      }
+      model Comment {
+        id       String @id
+        authorId String
+        author   User   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+      }
+    `,
+    ts: {
+      models: {
+        User: {
+          store: "user",
+          key: "id",
+          fields: { id: "String" },
+          relations: {
+            posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+            comments: { to: "Comment", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } },
+          },
+        },
+        Post: {
+          store: "post",
+          key: "id",
+          fields: { id: "String", authorId: "String?" },
+          relations: {
+            author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] }, nullable: false },
+          },
+        },
+        Comment: {
+          store: "comment",
+          key: "id",
+          fields: { id: "String", authorId: "String" },
+          relations: {
+            author: {
+              to: "User",
+              cardinality: "N:1",
+              on: { local: ["authorId"], target: ["id"] },
+              onDelete: "setNull",
+            },
+          },
+        },
+      },
+    },
+  },
+  {
     name: "id on unknown field",
     psl: `
       model User {

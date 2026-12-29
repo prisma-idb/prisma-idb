@@ -471,8 +471,9 @@ const setDefaultNoDefaultContract = defineContract({
     Post: {
       store: "posts",
       key: "id",
-      fields: { id: "String", authorId: "String", title: "String" },
-      // no fieldDefaults declared for authorId
+      fields: { id: "String", authorId: "String?", title: "String" },
+      // No default for authorId. It is optional because authoring refuses SetDefault
+      // on a required foreign key without one.
       relations: {
         user: {
           to: "User",

@@ -67,17 +67,11 @@ type RelationBase = {
     readonly target: readonly string[];
   };
   /**
-   * Whether a to-one (`N:1` / `1:1`) relation can be absent. Defaults to
-   * `true` when any `on.local` field is nullable (`"String?"`), `false`
-   * otherwise. Ignored for `1:N`.
-   */
-  readonly nullable?: boolean;
-  /**
    * Whether the contract indexes this relation's foreign-key fields (`on.local`).
    * Defaults to `true`, because IndexedDB has no joins and a relation read is an
    * index lookup on the foreign key. Set `false` to skip the index. A declared
    * index with the same name and single-field keyPath also replaces it.
-   * Ignored for `1:N`.
+   * Ignored for `1:1` and `1:N`, which hold no foreign key.
    */
   readonly index?: boolean;
 };
@@ -90,11 +84,29 @@ type RelationBase = {
 export type RelationDef =
   | (RelationBase & {
       readonly cardinality: "N:1";
+      /**
+       * Whether the relation can be absent. Defaults to `true` when any
+       * `on.local` field is nullable (`"String?"`) and `false` otherwise. An
+       * explicit value must agree.
+       */
+      readonly nullable?: boolean;
       readonly onDelete?: IdbReferentialAction;
       readonly onUpdate?: IdbReferentialAction;
     })
   | (RelationBase & {
-      readonly cardinality: "1:1" | "1:N";
+      readonly cardinality: "1:1";
+      /**
+       * Always optional: the other model holds the foreign key, so nothing in
+       * storage guarantees that a related row exists.
+       */
+      readonly nullable?: true;
+      readonly onDelete?: never;
+      readonly onUpdate?: never;
+    })
+  | (RelationBase & {
+      readonly cardinality: "1:N";
+      /** Ignored: a list relation is never absent. */
+      readonly nullable?: boolean;
       readonly onDelete?: never;
       readonly onUpdate?: never;
     });
@@ -369,7 +381,11 @@ function lowerRelation(name: string, rel: RelationDef, def: ModelDef<string>): I
     // The emitter rejects a to-one relation without a boolean `nullable`.
     ...(rel.cardinality === "1:N"
       ? {}
-      : { nullable: rel.nullable ?? rel.on.local.some((f) => def.fields[f]?.endsWith("?") === true) }),
+      : {
+          nullable:
+            rel.nullable ??
+            (rel.cardinality === "1:1" || rel.on.local.some((f) => ownEntry(def.fields, f)?.endsWith("?") === true)),
+        }),
     ...(rel.onDelete !== undefined ? { onDelete: rel.onDelete } : {}),
     ...(rel.onUpdate !== undefined ? { onUpdate: rel.onUpdate } : {}),
     ...(rel.index !== undefined ? { index: rel.index } : {}),
