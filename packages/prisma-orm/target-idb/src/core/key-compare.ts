@@ -78,7 +78,7 @@ function tokenPart(key: unknown): unknown {
   if (key instanceof Date) return ["d", key.getTime()];
   const bytes = binaryBytes(key);
   if (bytes !== null) return ["b", Array.from(bytes)];
-  if (typeof key === "number") return ["n", Object.is(key, -0) ? 0 : String(key)];
+  if (typeof key === "number") return ["n", String(key)];
   return ["s", String(key)];
 }
 
