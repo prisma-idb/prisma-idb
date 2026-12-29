@@ -54,6 +54,11 @@ describe("fieldValueToken", () => {
     expect(fieldValueToken(["a", 1])).toBe(fieldValueToken(["a", 1]));
   });
 
+  it("gives -0 and 0 in an array the same token, since IndexedDB treats them as one key", () => {
+    expect(indexedDB.cmp(["a", -0], ["a", 0])).toBe(0);
+    expect(fieldValueToken(["a", -0])).toBe(fieldValueToken(["a", 0]));
+  });
+
   it("never gives a string the same token as an object key", () => {
     const dateToken = fieldValueToken(new Date(5));
     expect(typeof dateToken).toBe("string");
