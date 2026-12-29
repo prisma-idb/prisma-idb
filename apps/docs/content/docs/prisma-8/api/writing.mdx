@@ -187,6 +187,24 @@ Only `disconnect()` without an argument detaches every related row. `disconnect(
 
 Related rows can't have relation functions of their own: nesting is one level deep.
 
+## Choose what a write returns
+
+`select()` and `include()` shape the rows a write returns, as they do for [reads](/docs/prisma-8/api/querying#select):
+
+```ts
+const { id } = await db.orm.todo
+  .select("id")
+  .create({ id: crypto.randomUUID(), title: "Write docs", done: false, userId });
+const user = await db.orm.user.where({ id: userId }).include("todos").updateFirst({ name: "Alicia" }); // user.todos: Todo[]
+```
+
+They work on every write that returns rows. With `include()`, the relations are read in the write's own transaction:
+
+- **After a create or update,** the row is read again. It shows changes that a cascade of the same write made to it.
+- **For a delete,** the row and its relations are read before they are removed.
+
+The writes that return a count ignore both calls.
+
 ## Foreign keys and referential actions
 
 IndexedDB has no foreign keys, so the client enforces them the way a SQL database does. Every check and action runs in the write's transaction. If any of them fails, the whole write is rolled back.

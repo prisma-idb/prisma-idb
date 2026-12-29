@@ -393,11 +393,11 @@ export type IncludeFields<TContract, ModelName extends string, TIncludes extends
  * The extra fields are only added when the corresponding key in `TIncludes` is
  * set, so the type stays narrow until `.include()` is called.
  */
-export type IncludedRow<
-  TContract,
-  ModelName extends string,
-  TIncludes extends IncludeSpec<TContract, ModelName>,
-> = DefaultModelRow<TContract, ModelName> & IncludeFields<TContract, ModelName, TIncludes>;
+export type IncludedRow<TContract, ModelName extends string, TIncludes extends IncludeSpec<TContract, ModelName>> = [
+  keyof TIncludes,
+] extends [never]
+  ? DefaultModelRow<TContract, ModelName>
+  : DefaultModelRow<TContract, ModelName> & IncludeFields<TContract, ModelName, TIncludes>;
 
 /**
  * The row type after an optional `.select()` projection.
