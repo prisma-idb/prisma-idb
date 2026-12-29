@@ -514,13 +514,9 @@ describe("cascade cycle-guard with a compound-keyed self-referential model", () 
   });
 });
 
-// ── Regression: setDefault self-exclusion with a compound-keyed parent.
-//    `validateSetDefaultPatch`'s `excludeKey` comparison used to be a plain
-//    `!==`, which never matched a freshly-extracted compound array key
-//    against the caller's `excludeKey` array — the exclusion silently became
-//    a no-op, letting the still-present (about-to-be-deleted) row itself
-//    satisfy the "does the default value reference a real row" check, and a
-//    dangling FK would slip through unnoticed after the delete completed. ──
+// ── setDefault with a compound-keyed parent. The row being deleted is still
+//    in its store when the default is checked, so the check must leave it
+//    out by its compound key, or it would satisfy its own default. ──
 
 const compoundSetDefaultContract = defineContract({
   family: idbFamilyPack,
@@ -585,21 +581,32 @@ describe("setDefault self-exclusion with a compound-keyed parent", () => {
 
   it("throws instead of silently dangling when deleting the row that IS the default's target — the row being deleted must not validate itself", async () => {
     const orm = idbOrm({ contract: compoundSetDefaultContract, executor });
-    // "system" only exists as (about to be) the row being deleted itself;
-    // no other "system" row could satisfy the default post-deletion.
+    // The post references "system", which is also the default. Deleting that
+    // user resets the post to the same "system", so the post still references
+    // the deleted user, and the delete is rejected as Postgres rejects it.
+    await orm["users"]!.create({ orgId: "org1", id: "system", name: "The System User" } as never);
+    await orm["users"]!.create({ orgId: "org1", id: "u1", name: "Alice" } as never);
+    await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "system" } as never);
+
+    await expect(orm["users"]!.delete(["org1", "system"] as never)).rejects.toThrow(
+      /Cannot delete User .*: child records exist/
+    );
+    // The whole transaction rolled back: user still present, post untouched.
+    expect(await getAllRows(db, "users")).toHaveLength(2);
+    const posts = await getAllRows(db, "posts");
+    expect(posts[0]?.["authorId"]).toBe("system");
+  });
+
+  it("deletes a row that is the default's target when no child references it", async () => {
+    const orm = idbOrm({ contract: compoundSetDefaultContract, executor });
     await orm["users"]!.create({ orgId: "org1", id: "system", name: "The System User" } as never);
     await orm["users"]!.create({ orgId: "org1", id: "u1", name: "Alice" } as never);
     await orm["posts"]!.create({ id: "p1", title: "Post", authorId: "u1" } as never);
 
-    // The relation is enforced from `User`'s own field "id" against Post's
-    // fieldDefaults.authorId ("system"). Deleting the User row whose id is
-    // literally "system" is exactly the self-referencing case: at scan time
-    // (before the delete lands) that row is still physically present, so an
-    // exclusion bug would let it wrongly "validate" its own default.
-    await expect(orm["users"]!.delete(["org1", "system"] as never)).rejects.toThrow(/does not reference a real row/i);
-    // The whole transaction rolled back: user still present, post untouched.
-    expect(await getAllRows(db, "users")).toHaveLength(2);
-    const posts = await getAllRows(db, "posts");
-    expect(posts[0]?.["authorId"]).toBe("u1");
+    // No post references "system", so no default is written or checked.
+    await orm["users"]!.delete(["org1", "system"] as never);
+
+    expect(await getAllRows(db, "users")).toHaveLength(1);
+    expect((await getAllRows(db, "posts"))[0]?.["authorId"]).toBe("u1");
   });
 });

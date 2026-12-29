@@ -325,12 +325,10 @@ describe("SyncInterceptorExecutor.transaction() — relational mutations", () =>
     );
     expect(userDelete).toBeDefined();
 
-    // ...and so is the cascade-deleted Post: `applyReferentialActionsForRow`
-    // reads the matching children then issues a `delete` per row against the
-    // same wrapped transaction scope (a per-row read-then-delete, so a
-    // deeper cascade can recurse into each child's own children), and every
-    // row it actually removes gets its own outbox event, keyed by that
-    // row's own primary key.
+    // ...and so is the cascade-deleted Post: the delete issues one `delete`
+    // per row against the same wrapped transaction scope, children first, and
+    // every row it removes gets its own outbox event, keyed by that row's own
+    // primary key.
     const postDelete = (outbox as { entityType: string; operation: string; versionMetaId: string | null }[]).find(
       (e) => e.entityType === "Post" && e.operation === "delete"
     );

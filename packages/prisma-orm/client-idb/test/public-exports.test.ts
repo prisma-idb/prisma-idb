@@ -10,7 +10,7 @@ describe("client entry points", () => {
       "isRelationMutationCallback",
       "hasNestedMutationCallbacks",
       "collectDeleteStoreNames",
-      "applyReferentialActionsForRow",
+      "deleteRowWithReferentialActions",
     ]) {
       expect(orm).not.toHaveProperty(name);
     }

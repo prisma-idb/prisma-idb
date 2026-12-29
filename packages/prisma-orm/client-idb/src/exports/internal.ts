@@ -1,5 +1,5 @@
 /** @internal Shared mutation implementation for companion IDB packages. */
-export { collectDeleteStoreNames, applyReferentialActionsForRow } from "../core/mutation-executor";
+export { collectDeleteStoreNames, deleteRowWithReferentialActions } from "../core/mutation-executor";
 
 export {
   decimalKeysEqual,

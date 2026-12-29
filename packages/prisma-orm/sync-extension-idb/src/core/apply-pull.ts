@@ -26,7 +26,7 @@
  * actions for `delete`), and the meta update all run inside ONE
  * `withTransaction` call spanning every store involved — closing the TOCTOU
  * window between the meta read and the write. `delete` reuses the ORM's own
- * `collectDeleteStoreNames`/`applyReferentialActionsForRow` helpers, which
+ * `collectDeleteStoreNames`/`deleteRowWithReferentialActions` helpers, which
  * are plain functions over an `IdbTransactionScope` parameter (not tied to a
  * transaction of their own), so cascade/setNull/restrict enforcement folds
  * into the same scope instead of needing a separate transaction.
@@ -53,10 +53,10 @@
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import { getStoreName, getKeyPath, extractKeyFromRow } from "@prisma-idb/client-idb/orm";
-import { collectDeleteStoreNames, applyReferentialActionsForRow } from "@prisma-idb/client-idb/internal";
+import { collectDeleteStoreNames, deleteRowWithReferentialActions } from "@prisma-idb/client-idb/internal";
 import { decodeJsonRecord, snapshotJsonFields, validateRecord, validateKeyPath } from "@prisma-idb/target-idb/runtime";
 import type { SyncIdbClient } from "./sync-client";
-import { deleteRecord, putRecord } from "./raw-store";
+import { putRecord } from "./raw-store";
 import { VERSION_META_STORE, versionMetaKey, resolveVersionMeta, nativeVersionMetaKey } from "./version-meta";
 import {
   decimalKeysEqual,
@@ -191,8 +191,7 @@ async function applyLog<TContract extends IdbContract>(
       const identity = await resolvePullIdentity(scope, contract, log, key, record, meta);
       if (isDelete) {
         if (identity.row) {
-          await applyReferentialActionsForRow(scope, contract, log.model, identity.row);
-          await deleteRecord(scope, storeName, identity.key);
+          await deleteRowWithReferentialActions(scope, contract, log.model, identity.row);
         }
       } else {
         await putRecord(scope, storeName, identity.record!);
