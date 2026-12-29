@@ -892,6 +892,39 @@ describe("interpretPslDocumentToIdbContract", () => {
       );
     });
 
+    it.each([
+      ["onDelete", "Int"],
+      ["onUpdate", "Int"],
+      // A generated default fills the field on create, but gives SetDefault no value to reset to.
+      ["onDelete", "Int @default(autoincrement())"],
+    ])("rejects %s: SetDefault on a required foreign-key field declared as %s", (kind, type) => {
+      const schema = (userId: string) => `
+        model User {
+          id    Int    @id
+          posts Post[]
+        }
+        model Post {
+          id     String @id
+          userId ${userId}
+          user   User   @relation(fields: [userId], references: [id], ${kind}: SetDefault)
+        }
+      `;
+      const result = interpret(schema(type));
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: "IDB_INVALID_RELATION",
+            message: expect.stringContaining(
+              `declares ${kind}: SetDefault, but its foreign key has a required field without a literal default to reset to ("userId")`
+            ),
+          }),
+        ])
+      );
+      expect(interpret(schema("Int @default(0)")).ok).toBe(true);
+    });
+
     it("lists every foreign key in field declaration order", () => {
       const result = interpret(`
         model User {

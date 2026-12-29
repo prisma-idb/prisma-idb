@@ -639,12 +639,13 @@ function fieldNullability(model: IdbModelNode | undefined, fields: readonly stri
 }
 
 /**
- * Check a to-one relation's nullability and `SetNull` actions against the side that holds
- * its foreign key, as upstream Prisma does:
+ * Check a to-one relation's nullability and its `SetNull` and `SetDefault` actions against
+ * the side that holds its foreign key, as upstream Prisma does:
  *
  * - An `N:1` relation holds the foreign key. It is optional exactly when one of its
  *   foreign-key fields is optional.
  * - `SetNull` writes `null` into every foreign-key field, so each must be optional.
+ * - `SetDefault` writes each foreign-key field's literal default, so a required field needs one.
  * - A `1:1` relation is the referenced side of a one-to-one. It must be optional, because
  *   nothing in storage guarantees that a row points back, and the foreign key on the other
  *   model must be unique, or several rows could point at one parent.
@@ -678,6 +679,19 @@ function validateToOneRelation(
       report(
         "IDB_INVALID_RELATION",
         `${label} declares ${kind}: SetNull, but its foreign key has a required field, which can't be set to null. Make the foreign-key fields optional, or choose another action.`,
+        at
+      );
+    }
+    const withoutDefault = relation.localFields.filter((name) => {
+      const field = model.fields.find((node) => node.name === name);
+      return field?.nullable === false && field.literalDefault === undefined;
+    });
+    for (const kind of ["onDelete", "onUpdate"] as const) {
+      if (relation[kind] !== "setDefault" || withoutDefault.length === 0) continue;
+      const names = withoutDefault.map((name) => `"${name}"`).join(", ");
+      report(
+        "IDB_INVALID_RELATION",
+        `${label} declares ${kind}: SetDefault, but its foreign key has a required field without a literal default to reset to (${names}). Add a literal default to each, or choose another action.`,
         at
       );
     }

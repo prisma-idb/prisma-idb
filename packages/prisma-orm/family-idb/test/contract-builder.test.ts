@@ -454,6 +454,38 @@ describe("defineContract — to-one relation nullability", () => {
       expect(() => define({ on: { local: ["editorId"], target: ["id"] }, [kind]: "setNull" })).not.toThrow();
     });
 
+    it.each(["onDelete", "onUpdate"] as const)("%s: SetDefault on a required field without a default", (kind) => {
+      const defineOrder = (order: Record<string, unknown>) =>
+        defineContract({
+          family: idbFamilyPack,
+          target: idbTargetPack,
+          models: {
+            User: { store: "users", key: ["orgId", "id"], fields: { orgId: "String", id: "String" } },
+            Order: {
+              store: "orders",
+              key: "id",
+              fields: { id: "String", userOrg: "String", userId: "String" },
+              relations: {
+                user: {
+                  to: "User",
+                  cardinality: "N:1",
+                  on: { local: ["userOrg", "userId"], target: ["orgId", "id"] },
+                  [kind]: "setDefault",
+                },
+              },
+              ...order,
+            },
+          },
+        } as never);
+
+      const refusal = (names: string) =>
+        `Relation "Order.user" declares ${kind}: SetDefault, but its foreign key has a required field without a literal default to reset to (${names})`;
+      expect(() => defineOrder({})).toThrow(refusal('"userOrg", "userId"'));
+      expect(() => defineOrder({ defaults: { userOrg: "o1" } })).toThrow(refusal('"userId"'));
+      expect(() => defineOrder({ defaults: { userOrg: "o1" }, fieldDefaults: { userId: "u1" } })).not.toThrow();
+      expect(() => defineOrder({ fields: { id: "String", userOrg: "String?", userId: "String?" } })).not.toThrow();
+    });
+
     it("a required 1:1", () => {
       expect(() => define({}, { nullable: false })).toThrow(
         /IDB_INVALID_RELATION: Relation "User.profile" is required, but it is the side of a one-to-one without the foreign key.*If "User" holds the foreign key, make this relation the side that holds it: cardinality "N:1" in TypeScript/
