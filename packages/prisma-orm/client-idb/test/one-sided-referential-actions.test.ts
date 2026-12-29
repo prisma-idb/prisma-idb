@@ -5,7 +5,7 @@
  * explicit transaction must find them without a parent-side declaration.
  */
 import "fake-indexeddb/auto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSymbolTable } from "@prisma/orm-framework/psl-parser";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { interpretPslDocumentToIdbContract } from "@prisma-idb/family-idb/contract-psl";
@@ -889,6 +889,79 @@ describe("a one-to-one whose parent declares the 1:1 side over a unique field", 
   });
 });
 
+/** `User.posts` is the opened model's relation. `Post` also has a `Category` parent and `Comment` children. */
+async function seedBlog() {
+  const db = await open(
+    defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        User: {
+          store: "users",
+          key: "id",
+          fields: { id: "String", name: "String" },
+          relations: { posts: { to: "Post", cardinality: "1:N", on: { local: ["id"], target: ["authorId"] } } },
+        },
+        Category: { store: "categories", key: "id", fields: { id: "String" } },
+        Post: {
+          store: "posts",
+          key: "id",
+          fields: { id: "String", authorId: "String?", categoryId: "String?" },
+          relations: {
+            author: { to: "User", cardinality: "N:1", on: { local: ["authorId"], target: ["id"] } },
+            category: { to: "Category", cardinality: "N:1", on: { local: ["categoryId"], target: ["id"] } },
+          },
+        },
+        Comment: {
+          store: "comments",
+          key: "id",
+          fields: { id: "String", postId: "String" },
+          relations: { post: { to: "Post", cardinality: "N:1", on: { local: ["postId"], target: ["id"] } } },
+        },
+      },
+    })
+  );
+  await db.orm["users"]!.create({ id: "u1", name: "Ann" });
+  await db.orm["categories"]!.create({ id: "c1" });
+  await db.orm["posts"]!.create({ id: "p1", authorId: null, categoryId: "c1" });
+  return db;
+}
+
+describe("the stores a db.transaction() opens for nested writes", () => {
+  it("opens the child's other parents, whose foreign keys a nested write checks", async () => {
+    const db = await seedBlog();
+
+    await db.transaction(["users"], async (tx) => {
+      await tx["users"]!.where({ id: "u1" }).updateFirst({
+        posts: (p: { connect(where: Row): unknown }) => p.connect({ id: "p1" }),
+      });
+      await tx["users"]!.where({ id: "u1" }).updateFirst({
+        posts: (p: { create(rows: Row[]): unknown }) => p.create([{ id: "p2", categoryId: "c1" }]),
+      });
+    });
+
+    expect(await rows("posts")).toEqual([
+      { id: "p1", authorId: "u1", categoryId: "c1" },
+      { id: "p2", authorId: "u1", categoryId: "c1" },
+    ]);
+  });
+
+  it("leaves out the child's own children when a nested write can't change what they reference", async () => {
+    // Connecting a post changes only Post.authorId, and comments reference
+    // Post.id. Opening `comments` would block every other write to it.
+    const db = await seedBlog();
+    const opened = vi.spyOn(IDBDatabase.prototype, "transaction");
+    try {
+      await db.transaction(["users"], async (tx) => {
+        await tx["users"]!.where({ id: "u1" }).updateFirst({ name: "Bea" });
+      });
+      expect(opened.mock.calls.map(([stores]) => [...stores].sort())).toEqual([["categories", "posts", "users"]]);
+    } finally {
+      opened.mockRestore();
+    }
+  });
+});
+
 describe("one-sided foreign key: other update paths", () => {
   /** `Post.author` cascades changes of the unique `User.email`. `User` declares only `notes`. */
   async function seed() {
@@ -964,8 +1037,10 @@ describe("PSL relations the parent model doesn't declare", () => {
     return result.value as IdbContract;
   }
 
-  /** A one-to-one declared only on `Profile`, referencing the unique `User.email`. */
-  /** With no action, the relation declares none, so the default applies. */
+  /**
+   * A one-to-one declared only on `Profile`, referencing the unique
+   * `User.email`. Without `action`, the default applies.
+   */
   const oneToOne = (action?: string) =>
     contractFromPsl(`
 model User {

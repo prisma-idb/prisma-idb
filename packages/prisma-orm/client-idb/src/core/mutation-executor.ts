@@ -240,24 +240,7 @@ function collectStoreNames(
   kind: "create" | "update"
 ): string[] {
   const stores = new Set([getStoreName(contract, modelName), ...fkParentStoreNames(contract, modelName)]);
-  for (const { relation } of parsed.relationMutations) {
-    stores.add(relation.relatedStoreName);
-    for (const store of fkParentStoreNames(contract, relation.relatedModelName)) stores.add(store);
-    // Connect and disconnect write the foreign key of every child-owned
-    // relation, and the child store's onUpdate defaults, so the children's
-    // own onUpdate actions can run.
-    if (relation.cardinality === "N:1") continue;
-    const childPatch = applyUpdateDefaults(
-      contract.execution?.mutations.defaults,
-      relation.relatedStoreName,
-      Object.fromEntries(relation.targetFields.map((field) => [field, null])),
-      createMutationDefaultsCache()
-    );
-    for (const store of collectOnUpdateEnforcementStoreNames(contract, relation.relatedModelName, childPatch)
-      .storeNames) {
-      stores.add(store);
-    }
-  }
+  for (const { relation } of parsed.relationMutations) addNestedWriteStores(contract, relation, stores);
   if (kind === "update") {
     const patch = applyUpdateDefaults(
       contract.execution?.mutations.defaults,
@@ -268,6 +251,29 @@ function collectStoreNames(
     for (const store of collectOnUpdateEnforcementStoreNames(contract, modelName, patch).storeNames) stores.add(store);
   }
   return [...stores];
+}
+
+/**
+ * Adds every store a nested create, connect or disconnect through `relation`
+ * may touch: the related store, and the parent stores its foreign-key checks
+ * read. Connect and disconnect also write the foreign key of a child-owned
+ * relation and the child's `onUpdate` defaults, so the stores of the `onUpdate`
+ * actions those fields can run are added too.
+ */
+function addNestedWriteStores(contract: IdbContract, relation: RelationDefinition, stores: Set<string>): void {
+  stores.add(relation.relatedStoreName);
+  for (const store of fkParentStoreNames(contract, relation.relatedModelName)) stores.add(store);
+  if (relation.cardinality === "N:1") return;
+  const childPatch = applyUpdateDefaults(
+    contract.execution?.mutations.defaults,
+    relation.relatedStoreName,
+    Object.fromEntries(relation.targetFields.map((field) => [field, null])),
+    createMutationDefaultsCache()
+  );
+  for (const store of collectOnUpdateEnforcementStoreNames(contract, relation.relatedModelName, childPatch)
+    .storeNames) {
+    stores.add(store);
+  }
 }
 
 /** The stores of every parent `modelName` has a foreign key to. */
@@ -1598,16 +1604,13 @@ export function hasEnforceableChildRelations(contract: IdbContract, modelName: s
 
 /**
  * The store of `modelName`, the store of every model it has a relation to, in
- * either direction. For a child-owned relation, it adds the stores of the
- * `onUpdate` actions that connecting or disconnecting a child can run.
+ * either direction, and the stores a nested write through each relation may
+ * touch. It leaves out stores no nested write can reach, since an open
+ * transaction blocks other writes to every store it holds.
  */
 export function collectRelatedStoreNames(contract: IdbContract, modelName: string): string[] {
   const stores = new Set([getStoreName(contract, modelName)]);
-  for (const def of getRelationDefinitions(contract, modelName)) {
-    stores.add(def.relatedStoreName);
-    if (def.cardinality === "N:1") continue;
-    for (const store of collectOnUpdateClosureStoreNames(contract, def.relatedModelName)) stores.add(store);
-  }
+  for (const def of getRelationDefinitions(contract, modelName)) addNestedWriteStores(contract, def, stores);
   return [...stores];
 }
 
