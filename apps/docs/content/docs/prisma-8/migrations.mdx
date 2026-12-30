@@ -102,6 +102,50 @@ Until you add the operations and run the file, `migration plan` and `migration c
 
 If the migration needs no operations, delete the comment in `migration.ts` that asks for them. Both commands then accept it.
 
+## Change a store's key
+
+IndexedDB can't change the key of an existing object store, so `migration plan` refuses a schema change that does. Write that migration by hand with `rebuildObjectStoreOp`. It recreates the store with the new key and copies every row into it, inside the upgrade.
+
+For example, this operation gives `todos` a numeric auto-increment key. It numbers the existing rows from the oldest to the newest, and the old `id` stays as an ordinary field:
+
+```ts
+rebuildObjectStoreOp("todos", { keyPath: "seq", autoIncrement: true, orderBy: "createdAt" });
+```
+
+These rules apply:
+
+- **Order:** Rows are copied in ascending `orderBy` order, and ties follow the old key. `orderBy` takes one field or a list of fields. Without it, rows follow the old key.
+- **Existing key values:** A row that already has a value for the new key keeps it. An auto-increment key accepts only whole numbers.
+- **Indexes:** The new store has the same indexes. To change one, add `createIndexOp` or `dropIndexOp` after the rebuild.
+- **Rows that don't fit:** The upgrade aborts if a row has no valid value for the new key or for `orderBy`, or if two rows have the same key. The database keeps its old version and its rows, and the new client can't open it. Preflight uses an empty database, so test the migration on real rows.
+- **Synced models:** Don't rebuild their stores. Edits waiting to be sent, and the sync version metadata, still identify rows by the old key.
+
+To write the migration:
+
+1. Change the schema and run `prisma-idb contract emit`.
+2. Create `migrations/app/<timestamp>_<name>/migration.ts`. Set `from` to the `to` hash in the newest package's `migration.json`, and `to` to `storage.storageHash` in the emitted `contract.json`.
+
+   ```ts
+   import { Migration, MigrationCLI, rebuildObjectStoreOp } from "@prisma-idb/target-idb/migration";
+
+   export default class M extends Migration {
+     override describe() {
+       return { from: "<current head hash>", to: "<new storage hash>" };
+     }
+
+     override get operations() {
+       return [rebuildObjectStoreOp("todos", { keyPath: "seq", autoIncrement: true, orderBy: "createdAt" })];
+     }
+   }
+
+   MigrationCLI.run(import.meta.url, M);
+   ```
+
+3. Add operations for every other change in the schema. To keep this step small, change the key in a migration of its own.
+4. Run the file with `npx tsx` to write `ops.json` and `migration.json`.
+5. Copy the emitted `contract.json` and `contract.d.ts` into `migrations/snapshots/<new storage hash>/`.
+6. Run `prisma-idb migration contract-space`, then `prisma-idb migration preflight`.
+
 ## What's in a migration package
 
 ```txt

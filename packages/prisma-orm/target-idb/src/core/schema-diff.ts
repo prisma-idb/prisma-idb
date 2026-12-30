@@ -53,9 +53,8 @@ function indexDefinitionsDiffer(a: IdbIndexDefinition, b: IdbIndexDefinition): b
  * **Note on store-level mutations.** IDB cannot alter an object store's
  * `keyPath` or `autoIncrement` after creation. When those change between
  * `from` and `to` for the same store name, this function throws — silent
- * no-op is worse than an explicit error. The recovery path is a manual
- * migration that drops the store and re-creates it (with whatever data
- * preservation strategy the caller wants).
+ * no-op is worse than an explicit error. The recovery path is a hand-written
+ * migration that uses `rebuildObjectStoreOp`, which keeps the rows.
  */
 export function diffIdbSchema(from: IdbSchemaDiffInput | null, to: IdbSchemaDiffInput): IdbDdlOp[] {
   const fromStores = from?.stores ?? {};
@@ -63,9 +62,8 @@ export function diffIdbSchema(from: IdbSchemaDiffInput | null, to: IdbSchemaDiff
   const ops: IdbDdlOp[] = [];
 
   // 0. Store-level mutation guard. IDB has no in-place alter for store
-  // structure — keyPath / autoIncrement changes are unrecoverable without
-  // dropping the store. Fail loudly so the caller can author a manual
-  // migration rather than silently misbehaving at runtime.
+  // structure, and only the author knows which order the rows should be
+  // copied in. Fail loudly so the caller writes a rebuild by hand.
   for (const [storeName, toDef] of Object.entries(toStores)) {
     const fromDef = Object.hasOwn(fromStores, storeName) ? fromStores[storeName] : undefined;
     if (fromDef === undefined) continue;
@@ -73,14 +71,15 @@ export function diffIdbSchema(from: IdbSchemaDiffInput | null, to: IdbSchemaDiff
       throw new Error(
         `IDB does not support altering an existing store's keyPath. ` +
           `Store "${storeName}" keyPath changed from ${JSON.stringify(fromDef.keyPath)} to ${JSON.stringify(toDef.keyPath)}. ` +
-          `Author a manual migration that drops and re-creates the store with the desired data flow.`
+          `Write a migration by hand that changes it with rebuildObjectStoreOp, which keeps the rows.`
       );
     }
     if ((fromDef.autoIncrement ?? false) !== (toDef.autoIncrement ?? false)) {
       throw new Error(
         `IDB does not support altering an existing store's autoIncrement flag. ` +
           `Store "${storeName}" autoIncrement changed from ${fromDef.autoIncrement ?? false} ` +
-          `to ${toDef.autoIncrement ?? false}. Author a manual migration that drops and re-creates the store.`
+          `to ${toDef.autoIncrement ?? false}. ` +
+          `Write a migration by hand that changes it with rebuildObjectStoreOp, which keeps the rows.`
       );
     }
   }

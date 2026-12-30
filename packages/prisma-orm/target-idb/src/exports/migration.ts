@@ -38,6 +38,7 @@ export {
   dropIndexOp,
   isIdbDdlOp,
   transformRecordsOp,
+  rebuildObjectStoreOp,
   coerce,
   defaultIfMissing,
   setLiteral,
@@ -51,6 +52,7 @@ export {
 export type {
   IdbDdlOp,
   TransformRecordsOp,
+  RebuildObjectStoreOp,
   IdbJsonLiteral,
   IdbValueTransform,
   CreateObjectStoreOp,

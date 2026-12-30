@@ -162,6 +162,9 @@ function collectFactoryImports(ops: readonly IdbDdlOp[]): string[] {
       case "dropIndex":
         names.add("dropIndexOp");
         break;
+      case "rebuildObjectStore":
+        names.add("rebuildObjectStoreOp");
+        break;
     }
   }
   return [...names].sort();
@@ -236,6 +239,10 @@ function renderOpCall(op: IdbDdlOp): string {
         optsParts.push(`indexes: { ${entries} }`);
       }
       return `createObjectStoreOp(${JSON.stringify(op.storeName)}, { ${optsParts.join(", ")} })`;
+    }
+    case "rebuildObjectStore": {
+      const { keyPath, autoIncrement, orderBy } = op;
+      return `rebuildObjectStoreOp(${JSON.stringify(op.storeName)}, ${JSON.stringify({ keyPath, autoIncrement, orderBy })})`;
     }
     case "dropObjectStore":
       return `dropObjectStoreOp(${JSON.stringify(op.storeName)})`;
