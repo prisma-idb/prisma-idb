@@ -348,7 +348,7 @@ Dependencies between packages in this repo:
 | **Contract space**    | A contract plus its chain of migrations and a head. The app has one (`"app"`); each extension ships its own.                                            |
 | **Marker**            | A record in `_prisma_next_marker`, one per space, holding the `storageHash` the database is at. Written by migrations, read by `verifyMarker()`.        |
 | **Migration package** | A folder under `migrations/<space>/` with `migration.ts` (the readable source), `ops.json` (the operations) and `migration.json` (hashes and metadata). |
-| **Operation (op)**    | One migration step: create or drop an object store or index, rewrite a store's records, or rebuild a store with a new key.                                                                                             |
+| **Operation (op)**    | One migration step: create or drop an object store or index, rewrite a store's records, or rebuild a store with a new key.                              |
 | **Descriptor**        | A plain object describing a package to the framework: its identity, plus a `create()` factory.                                                          |
 | **Codec**             | Converts one scalar type between JavaScript and storage. Codec ids are versioned, such as `idb/date@1`.                                                 |
 | **Plan**              | A query or write described as data. `client-idb` builds `IdbQueryPlan`s; the driver runs `IdbPlanBody`s.                                                |
