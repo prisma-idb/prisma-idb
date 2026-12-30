@@ -1,4 +1,10 @@
 {
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "main": true
+    }
+  },
   "redirects": [
     {
       "source": "/docs/prisma-next/:path*",
