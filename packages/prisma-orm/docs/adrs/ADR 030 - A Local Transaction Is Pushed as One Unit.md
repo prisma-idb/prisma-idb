@@ -1,6 +1,6 @@
 # ADR 030: A local transaction is pushed as one unit
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
 - **Area:** Sync
 
