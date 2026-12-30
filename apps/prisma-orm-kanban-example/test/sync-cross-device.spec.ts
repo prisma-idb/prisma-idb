@@ -210,7 +210,9 @@ test("a board created while offline syncs once the device reconnects", async ({ 
   await expect(boardCard(pageB, boardName)).toBeVisible();
 });
 
-test("concurrent updates to the same board — the later push wins", async ({ devices }) => {
+test("concurrent updates to the same board — the first push wins, and the other device takes it", async ({
+  devices,
+}) => {
   const [pageA, pageB] = devices;
   const boardName = `Conflict Board ${Date.now()}`;
 
@@ -226,17 +228,19 @@ test("concurrent updates to the same board — the later push wins", async ({ de
   await boardCard(pageB, boardName).getByTestId("board-name-field").fill("Version B");
   await boardCard(pageB, boardName).getByTestId("save-board").click();
 
-  // A pushes first, then B — B's changelog entry lands later server-side.
+  // B's edit was made on a board that A has changed since, so the server rejects it.
   await syncNow(pageA);
   await syncNow(pageB);
   await syncNow(pageA);
 
-  await expect(boardCard(pageA, "Version B")).toBeVisible();
-  await expect(boardCard(pageA, "Version A")).not.toBeVisible();
+  for (const page of [pageA, pageB]) {
+    await expect(boardCard(page, "Version A")).toBeVisible();
+    await expect(boardCard(page, "Version B")).not.toBeVisible();
+  }
 });
 
 /**
- * The counterpart to the LWW test above, for a delete/update conflict
+ * The counterpart to the test above, for a delete/update conflict
  * instead of update/update. This app's push protocol carries a partial
  * patch for updates (`{ patch, key }`), not a full row snapshot — unlike
  * the older prisma-idb generator, whose outbox always carried the complete

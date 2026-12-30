@@ -25,7 +25,7 @@ IndexedDB itself does not support moving a record. `IDBCursor.update()` throws a
 
 ## Why
 
-- **Sync identity is the key.** The sync extension identifies a record by its model and primary key. The outbox, the version metadata and last-write-wins conflict resolution all use that pair. A key change would orphan the old identity's outbox events and versions, and the server would never learn that the two rows are the same record. Making keys immutable removes the question.
+- **Sync identity is the key.** The sync extension identifies a record by its model and primary key. The outbox, the version metadata and the check for stale writes all use that pair. A key change would orphan the old identity's outbox events and versions, and the server would never learn that the two rows are the same record. Making keys immutable removes the question.
 - **IndexedDB has no move.** A move is a delete plus an add, and the client would need extra machinery to make that look like an update (see the alternatives).
 - **The decision is reversible.** Rejecting key changes now keeps the option to support them later. Supporting a half-correct move now and removing it later would break callers.
 - **Failure is loud.** Before this decision, a key change hung or duplicated data without any error. A named error code, plus a compile-time error, shows the problem where the code is written.
