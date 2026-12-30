@@ -30,7 +30,7 @@ worker.start();
 
 Custom handlers also receive `context.storageHash`. Send it to the server, which refuses a client on a different contract; throw `ContractMismatchError` from the handler on HTTP 409. See [Contract check](https://prisma-idb.dev/docs/prisma-8/sync/server#contract-check).
 
-A custom transport that sends JSON must call `toWireEvent(context.contract, event)` for each event before it serializes the event. Handle encoding and serialization failures per event: return a permanent failure for that event and send the rest of the batch.
+A custom transport that sends JSON must call `toWireEvent(context.contract, event)` for each event before it serializes the event. Handle encoding and serialization failures per event: return a permanent failure for that event and send the rest of the batch. If the event has a `groupId`, return the failure for every event with that `groupId` and send none of them. Otherwise the server applies only part of a local transaction. `createSyncFetchHandlers` with a custom `fetch` does all of this for you.
 
 `trackedModels` defaults to `"*"`; pass model names to keep other writes local. Tracked models need keys that are unique across devices, such as `uuid()` or `cuid()`. Auto-incremented keys are rejected for tracked stores.
 

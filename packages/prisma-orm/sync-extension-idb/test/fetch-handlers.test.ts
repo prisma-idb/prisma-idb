@@ -201,6 +201,41 @@ describe("fetch sync handlers", () => {
     expect(results).toMatchObject([{ record: row }, { record: row }]);
   });
 
+  it.each<[string, "update" | "delete", object, object]>([
+    ["an applied delete", "delete", { success: true }, { record: null }],
+    ["a rejected delete", "delete", { success: false, retryable: false, record: { id: "B" } }, { record: { id: "B" } }],
+    ["an applied update", "update", { success: true }, {}],
+  ])(
+    "answers a create that can't be encoded with the row left by %s before it",
+    async (_name, operation, last, row) => {
+      const client = createSyncFetchHandlers({
+        pushUrl: "https://sync.test/push",
+        pullUrl: "https://sync.test/pull",
+        fetch: async () =>
+          Response.json([
+            { id: "first", success: false, error: "SCOPE_VIOLATION", retryable: false, record: { id: "A" } },
+            { id: "last", ...last },
+            { id: "c", success: false, error: "RECORD_VALIDATION_FAILURE", retryable: false },
+          ]),
+      });
+      const id = new Uint8Array([1]);
+      const versionMetaId = "Asset::1";
+      const results = await client.pushHandler(
+        [
+          { ...outboxEvent("first", "update", { key: id, patch: {} }), versionMetaId },
+          {
+            ...outboxEvent("last", operation, operation === "delete" ? { key: id } : { key: id, patch: {} }),
+            versionMetaId,
+          },
+          { ...outboxEvent("c", "create", { id, at: new Date(NaN) }), groupId: "g", versionMetaId },
+        ],
+        new AbortController().signal,
+        context
+      );
+      expect(results[2]).toEqual({ id: "c", success: false, retryable: false, error: expect.any(String), ...row });
+    }
+  );
+
   it("sends no request when every event in the batch is unencodable", async () => {
     let requests = 0;
     const client = createSyncFetchHandlers({

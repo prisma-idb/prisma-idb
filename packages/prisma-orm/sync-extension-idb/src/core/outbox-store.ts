@@ -118,7 +118,8 @@ async function ungroup(scope: IdbTransactionScope, unit: readonly OutboxEvent[])
  * Events of one group are never split across batches, because the server
  * applies a group as one. A batch can therefore hold more than `limit` events
  * when its first group does, but never more than `maxBatchSize`. A group larger
- * than that is broken up, and its events are sent one by one.
+ * than that is broken up in the outbox, and its events are sent one by one.
+ * Without `maxBatchSize` this only reads, and groups of any size stay whole.
  *
  * With `backoff`, the batch stops at the first event still waiting out its
  * retry delay. A later event never overtakes an earlier one, because it may
@@ -129,7 +130,7 @@ export async function getNextBatch<TContract extends IdbContract>(
   client: IdbClient<TContract>,
   options?: { limit?: number; maxBatchSize?: number; backoff?: RetryBackoff; now?: Date }
 ): Promise<OutboxEvent[]> {
-  const { limit = 20, maxBatchSize = DEFAULT_MAX_BATCH_SIZE, backoff, now = new Date() } = options ?? {};
+  const { limit = 20, maxBatchSize = Infinity, backoff, now = new Date() } = options ?? {};
   const batch: OutboxEvent[] = [];
 
   await client.withTransaction([OUTBOX_STORE], async (scope) => {
@@ -138,7 +139,7 @@ export async function getNextBatch<TContract extends IdbContract>(
       for (const unit of units) {
         if (batch.length > 0 && batch.length + unit.length > Math.min(limit, maxBatchSize)) return;
         if (backoff && unit.some((event) => isInBackoff(event, backoff, now))) return;
-        batch.push(...unit);
+        for (const event of unit) batch.push(event);
       }
     }
   });
