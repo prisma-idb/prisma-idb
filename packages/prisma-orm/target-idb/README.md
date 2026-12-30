@@ -12,6 +12,10 @@ Part of [Prisma 8 IDB](https://prisma-idb.dev/docs/prisma-8), a typed IndexedDB 
 
 CLI configuration uses the stub driver from `@prisma-idb/driver-idb/control`. Apply migrations in the browser with `createAutoMigratingIdbClient`; the CLI migration runner returns an unsupported-operation result.
 
+## Change a store's key
+
+`migration plan` refuses a change to a store's key path or auto-increment setting. Write that migration by hand with `rebuildObjectStoreOp` from `@prisma-idb/target-idb/migration`, which keeps the rows. Don't use it on the store of a synced model. For the steps and limits, see [Change a store's key](https://prisma-idb.dev/docs/prisma-8/migrations#change-a-stores-key).
+
 ## License
 
 MIT

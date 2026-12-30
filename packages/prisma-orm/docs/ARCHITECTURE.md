@@ -157,6 +157,8 @@ Each migration package records the contract hash it starts `from` and the hash i
 
 When a new required field declares a supported literal default, the planner uses it to backfill existing rows. This includes scalar and enum list defaults. A `defaultIfMissing` transform stores the default in the field's storage format. See [ADR 016](adrs/ADR%20016%20-%20Declarative%20Record%20Transforms%20in%20IDB%20Migrations.md) and [ADR 025](adrs/ADR%20025%20-%20Scalar%20Lists.md).
 
+The planner refuses a change to a store's key path or auto-increment setting, because only the author knows which order to number the rows in. The author writes that `migration.ts` by hand with `rebuildObjectStoreOp`, which keeps the rows, and runs the file to write `ops.json`. Stores of synced models can't be rebuilt safely, because queued edits and version metadata keep the old key. See [ADR 031](adrs/ADR%20031%20-%20Rebuild%20A%20Store%20To%20Change%20Its%20Key.md).
+
 ### In the browser
 
 ```
@@ -346,7 +348,7 @@ Dependencies between packages in this repo:
 | **Contract space**    | A contract plus its chain of migrations and a head. The app has one (`"app"`); each extension ships its own.                                            |
 | **Marker**            | A record in `_prisma_next_marker`, one per space, holding the `storageHash` the database is at. Written by migrations, read by `verifyMarker()`.        |
 | **Migration package** | A folder under `migrations/<space>/` with `migration.ts` (the readable source), `ops.json` (the operations) and `migration.json` (hashes and metadata). |
-| **Operation (op)**    | One schema change: create or drop an object store or index.                                                                                             |
+| **Operation (op)**    | One migration step: create or drop an object store or index, rewrite a store's records, or rebuild a store with a new key.                                                                                             |
 | **Descriptor**        | A plain object describing a package to the framework: its identity, plus a `create()` factory.                                                          |
 | **Codec**             | Converts one scalar type between JavaScript and storage. Codec ids are versioned, such as `idb/date@1`.                                                 |
 | **Plan**              | A query or write described as data. `client-idb` builds `IdbQueryPlan`s; the driver runs `IdbPlanBody`s.                                                |
