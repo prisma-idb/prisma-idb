@@ -95,6 +95,7 @@ function getAllRows(db: IDBDatabase, storeName: string): Promise<Record<string, 
 }
 
 type Loose = {
+  upsert(args: { where: object; create: object; update: object }): Promise<unknown>;
   create(d: Record<string, unknown>): Promise<unknown>;
   delete(key: unknown): Promise<unknown>;
   where(w: Record<string, unknown> | IdbAllRowsFilter): {
@@ -2539,5 +2540,119 @@ describe("the stores a delete opens", () => {
     expect(await getAllRows(env.db, "members")).toEqual([{ id: "m1", teamOwner: null }]);
     expect(await getAllRows(env.db, "badges")).toEqual([{ id: "b1", teamSponsor: "o2" }]);
     expect(env.executor.opened).toEqual([["badges", "members", "orgs", "regions", "teams"]]);
+  });
+});
+
+describe("the updated row's own foreign keys", () => {
+  const TEAM = { cardinality: "N:1", on: { local: ["teamCode"], target: ["code"] } } as const;
+  /** Each team's code references its lead, and each lead's code references its team. */
+  const cycleContract = (onUpdate: "cascade" | "restrict") =>
+    defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: {
+        Team: {
+          store: "teams",
+          key: "id",
+          fields: { id: "String", code: "String?" },
+          indexes: { byCode: { keyPath: "code", unique: true } },
+          relations: {
+            lead: { to: "Lead", cardinality: "N:1", on: { local: ["code"], target: ["teamCode"] } },
+            notes: { to: "Note", cardinality: "1:N", on: { local: ["id"], target: ["teamId"] } },
+          },
+        },
+        Lead: {
+          store: "leads",
+          key: "id",
+          fields: { id: "String", teamCode: "String?" },
+          indexes: { byTeam: { keyPath: "teamCode", unique: true } },
+          relations: { team: { to: "Team", ...TEAM, onUpdate } },
+        },
+        Note: {
+          store: "notes",
+          key: "id",
+          fields: { id: "String", teamId: "String" },
+          relations: { team: { to: "Team", cardinality: "N:1", on: { local: ["teamId"], target: ["id"] } } },
+        },
+      },
+    });
+
+  async function cycle(onUpdate: "cascade" | "restrict") {
+    const env = await setup(cycleContract(onUpdate));
+    db = env.db;
+    await env.orm["teams"]!.create({ id: "t1", code: null });
+    await env.orm["leads"]!.create({ id: "l1", teamCode: null });
+    // Neither code can be set through the ORM while the other row doesn't hold it.
+    const tx = env.db.transaction(["teams", "leads"], "readwrite");
+    tx.objectStore("teams").put({ id: "t1", code: "a" });
+    tx.objectStore("leads").put({ id: "l1", teamCode: "a" });
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    return env;
+  }
+  type Teams = Awaited<ReturnType<typeof setup>>["orm"][string];
+
+  it.each<[string, (teams: Teams) => PromiseLike<unknown>]>([
+    ["updateFirst()", (teams) => teams.where({ id: "t1" }).updateFirst({ code: "c" })],
+    ["updateAll()", (teams) => teams.where({ id: "t1" }).updateAll({ code: "c" }).toArray()],
+    ["upsert()", (teams) => teams.upsert({ where: { id: "t1" }, create: { id: "t1" }, update: { code: "c" } })],
+    [
+      "an update with a relation callback",
+      (teams) =>
+        teams.where({ id: "t1" }).updateFirst({
+          code: "c",
+          notes: (notes: { create: (rows: object[]) => unknown }) => notes.create([{ id: "n1" }]),
+        } as never),
+    ],
+  ])("are checked after the cascade that satisfies them, in %s", async (_name, update) => {
+    const env = await cycle("cascade");
+
+    await update(env.orm["teams"]!);
+
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", code: "c" }]);
+    expect(await getAllRows(env.db, "leads")).toEqual([{ id: "l1", teamCode: "c" }]);
+  });
+
+  it("let a Restrict fail first when both would reject the update, and nothing is written", async () => {
+    const env = await cycle("restrict");
+
+    await expect(env.orm["teams"]!.where({ id: "t1" }).updateFirst({ code: "c" })).rejects.toThrow(
+      /Cannot update Team 't1'/
+    );
+
+    expect(await getAllRows(env.db, "teams")).toEqual([{ id: "t1", code: "a" }]);
+  });
+
+  it("names the field the update set when a self-cascade writes the same row again", async () => {
+    const env = await setup(
+      defineContract({
+        family: idbFamilyPack,
+        target: idbTargetPack,
+        models: {
+          Department: { store: "departments", key: "id", fields: { id: "String" } },
+          Employee: {
+            store: "employees",
+            key: "id",
+            fields: { id: "String", slug: "String", managerSlug: "String?", departmentId: "String?" },
+            indexes: { bySlug: { keyPath: "slug", unique: true } },
+            relations: {
+              manager: {
+                to: "Employee",
+                cardinality: "N:1",
+                on: { local: ["managerSlug"], target: ["slug"] },
+                onUpdate: "cascade",
+              },
+              department: { to: "Department", cardinality: "N:1", on: { local: ["departmentId"], target: ["id"] } },
+            },
+          },
+        },
+      })
+    );
+    db = env.db;
+    await env.orm["employees"]!.create({ id: "e1", slug: "a" });
+    await env.orm["employees"]!.where({ id: "e1" }).updateFirst({ managerSlug: "a" });
+
+    await expect(
+      env.orm["employees"]!.where({ id: "e1" }).updateFirst({ slug: "b", departmentId: "missing" })
+    ).rejects.toThrow("FK violation on relation 'department': no Department with id='missing'");
   });
 });

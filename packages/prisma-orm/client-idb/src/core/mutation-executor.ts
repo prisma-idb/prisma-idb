@@ -346,7 +346,6 @@ async function updateFirstGraph(
     const patch = applyUpdateDefaults(contract.execution?.mutations.defaults, storeName, scalarData, defaultsCache);
     assertEnumValues(contract, modelName, patch);
     assertValidRecord(contract, modelName, "update", patch);
-    await validateScalarFks(scope, contract, modelName, patch, existingRow);
     const rows = await scope.execute({ meta, kind: "update", storeName, key, patch });
     await applyOnUpdateActions(scope, contract, modelName, [{ oldRow: existingRow, patch }]);
     const updated = rows[0];
@@ -739,14 +738,14 @@ async function writeChildRows(
     !enforces &&
     !fkCheckNeedsExistingRow(contract, modelName, sharedPatch);
   if (sharedPatchFits) {
-    // One patch serves every row, and it sets whole foreign keys, so one
-    // check covers them.
-    await validateScalarFks(scope, contract, modelName, sharedPatch);
-    await writeMutationRows(scope, contract, modelName, {
+    const written = await writeMutationRows(scope, contract, modelName, {
       write: "put-merged",
       patch: sharedPatch,
       where,
     });
+    // One patch serves every row, and it sets whole foreign keys, so one
+    // check covers them. Without a written row there is nothing to check.
+    if (written.length > 0) await validateScalarFks(scope, contract, modelName, sharedPatch);
     return;
   }
   // Every match is read before the first write, so a write cannot move a row
@@ -757,14 +756,12 @@ async function writeChildRows(
   for (const row of await readMutationRows(scope, contract, modelName, where)) {
     const patch = applyUpdateDefaults(defaults, storeName, setValues, defaultsCache);
     assertValidRecord(contract, modelName, "update", patch);
-    // A generated value can be a foreign key, or a field other rows reference,
-    // so each row's patch gets the checks and actions of any other update.
-    await validateScalarFks(scope, contract, modelName, patch, row);
     const key = extractKeyFromRow(row, keyPath);
     await scope.execute({ meta, kind: "update", storeName, key, patch } as IdbAtomicPlan);
     updates.push({ oldRow: row, patch });
   }
-  // Like one SQL `UPDATE`, the actions run once every row is written.
+  // Like one SQL `UPDATE`, the actions and checks run once every row is written.
+  // A generated value can be a foreign key, or a field other rows reference.
   await applyOnUpdateActions(scope, contract, modelName, updates);
 }
 
@@ -1034,8 +1031,8 @@ function buildSetDefaultPatch(contract: IdbContract, def: RelationDefinition): R
 }
 
 /**
- * Runs a queued foreign-key check for a child row an action wrote. It checks
- * every foreign key of the row that an action changed during the statement,
+ * Runs a queued foreign-key check for a row the statement or an action wrote.
+ * It checks every foreign key of the row that the statement set or an action changed,
  * against parent rows that still exist, leaving out the rows in `deleted`.
  * A key with a null field isn't checked, like SQL's default `MATCH SIMPLE`.
  * Nothing is checked when the row was deleted, or written again, before the
@@ -1051,7 +1048,7 @@ async function runRowCheck(
   if (deleted?.has(check.storeName, check.key)) return;
   const latest = writes.latest(check);
   if (!latest) return;
-  const { row, fields, satisfied } = latest;
+  const { row, fields, statementFields, satisfied } = latest;
   const meta = makePlanMeta(contract);
   for (const def of getRelationDefinitions(contract, check.modelName)) {
     if (def.cardinality !== "N:1") continue;
@@ -1072,6 +1069,8 @@ async function runRowCheck(
       writes.foundParent(def.relatedModelName, def.targetFields, values);
       continue;
     }
+    if (!def.localFields.some((field) => fields.has(field) && !statementFields.has(field)))
+      throw missingParent(def, values);
     throw new Error(
       `FK violation on relation '${def.relationName}': a referential action set ${check.modelName} ` +
         `'${keyToken(check.key)}' to ${describeTuple(def.localFields, values)}, but no ${def.relatedModelName} with ` +
@@ -1155,12 +1154,13 @@ function queueChildWrites(
 }
 
 /**
- * Runs the `onUpdate` actions for rows of `modelName` that one update
- * statement has already written, the way Postgres runs them. Call it after
- * the statement writes every row it changes.
+ * Runs the `onUpdate` actions and the foreign-key checks for rows of
+ * `modelName` that one update statement has already written, the way Postgres
+ * runs them. Call it after the statement writes every row it changes. The
+ * transaction must roll back if this throws.
  *
- * Postgres queues each changed row's foreign-key actions and runs the queue
- * in order. An action that changes child rows writes them at once and queues
+ * Postgres queues each changed row's foreign-key actions, then the check of
+ * the row's own foreign keys, and runs the queue in order. An action that changes child rows writes them at once and queues
  * their own actions at the end of the queue. So:
  *
  * - Actions run for one row at a time, in the order of
@@ -1191,8 +1191,18 @@ export async function applyOnUpdateActions(
   modelName: string,
   updates: readonly UpdatedRow[]
 ): Promise<void> {
-  const queue: Array<UpdatedEvent | RowCheck> = updates.map((update) => ({ kind: "updated", modelName, ...update }));
   const writes = new ActionWrites();
+  const storeName = getStoreName(contract, modelName);
+  const keyPath = getKeyPath(contract, modelName);
+  // An action can give another row the value a foreign key of an updated row needs, so the row's
+  // check waits for the actions queued before it.
+  const queue = updates.flatMap(({ oldRow, patch }): Array<UpdatedEvent | RowCheck> => {
+    const key = extractKeyFromRow(oldRow, keyPath);
+    return [
+      { kind: "updated", modelName, oldRow, patch },
+      writes.recordStatementRow(modelName, storeName, key, { ...oldRow, ...patch }, Object.keys(patch)),
+    ];
+  });
   const enqueue = (event: UpdatedEvent | RowCheck): void => {
     queue.push(event);
   };
@@ -1354,12 +1364,15 @@ export async function validateScalarFks(
     if (values.some((v) => v === null || v === undefined)) continue;
 
     const exists = await rowExists(scope, contract, meta, def.relatedModelName, def.targetFields, values);
-    if (!exists) {
-      throw new Error(
-        `FK violation on relation '${def.relationName}': no ${def.relatedModelName} with ${describeTuple(def.targetFields, values)}`
-      );
-    }
+    if (!exists) throw missingParent(def, values);
   }
+}
+
+/** The error for a foreign key the caller set to values no parent row holds. */
+function missingParent(def: RelationDefinition, values: readonly unknown[]): Error {
+  return new Error(
+    `FK violation on relation '${def.relationName}': no ${def.relatedModelName} with ${describeTuple(def.targetFields, values)}`
+  );
 }
 
 /**
@@ -1581,19 +1594,19 @@ async function executeScalarUpdates(
   // The same rule as the relation-update guard, so `orderBy({})` picks no row either way.
   const windowed = hasOrderBy(window.orderBy) || window.skip !== undefined;
   const updatedRows = await withMutationScope(executor, storeNames, async (scope) => {
-    // With defaults resolved per row, the first resolution is never written; each
-    // row's own patch is checked in the loop below.
-    if (!windowed && !needsRowForFks && !defaultsPerRow) await validateScalarFks(scope, contract, modelName, patch);
     const meta = makePlanMeta(contract);
     const where = filters.length === 0 ? undefined : andExpr(filters);
     // A cursor write visits rows in key order, so an order or offset needs the rows read first.
     if (!windowed && !enforcesOnUpdate && !needsRowForFks && !options.operations?.length && !defaultsPerRow) {
-      return writeMutationRows(scope, contract, modelName, {
+      const rows = await writeMutationRows(scope, contract, modelName, {
         write: "put-merged",
         patch,
         ...(take === undefined ? {} : { take }),
         ...(where === undefined ? {} : { where }),
       });
+      // Every row gets the same foreign keys, so one check covers them. Without a row there is nothing to check.
+      if (rows.length > 0) await validateScalarFks(scope, contract, modelName, patch);
+      return rows;
     }
 
     // Enforcement needs the preimage for changed referenced fields and for
@@ -1612,17 +1625,14 @@ async function executeScalarUpdates(
       );
       assertEnumValues(contract, modelName, rowPatch);
       assertValidRecord(contract, modelName, "update", rowPatch);
-      if (windowed || needsRowForFks || defaultsPerRow) {
-        await validateScalarFks(scope, contract, modelName, rowPatch, oldRow);
-      }
       const key = extractKeyFromRow(oldRow, keyPath);
       const rows = await scope.execute({ meta, kind: "update", storeName, key, patch: rowPatch } as IdbAtomicPlan);
       const updated = rows[0];
       if (updated) results.push(updated);
       updates.push({ oldRow, patch: rowPatch });
     }
-    // Like one SQL `UPDATE`, the actions run once every row is written.
-    if (enforcesOnUpdate) await applyOnUpdateActions(scope, contract, modelName, updates);
+    // Like one SQL `UPDATE`, the actions and checks run once every row is written.
+    await applyOnUpdateActions(scope, contract, modelName, updates);
     return results;
   });
   // The rows come straight from the store, so a field added after they were written is absent.

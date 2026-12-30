@@ -54,14 +54,12 @@ const todo = await db.orm.todo.where({ done: false }).orderBy({ title: "asc" }).
 
 ### When foreign keys are checked
 
-Every update runs the same checks on the row it changes: foreign keys, `onUpdate` actions, list operations and `@onUpdate` defaults. The only difference is when foreign keys are checked:
+Every update checks the foreign keys it sets, as Postgres does:
 
-| Chain                               | Foreign keys are checked          | When no row matches                             |
-| ----------------------------------- | --------------------------------- | ----------------------------------------------- |
-| Plain `where(...).updateFirst(...)` | Before the update looks for a row | Throws if the data names a missing parent       |
-| With `orderBy()` or `offset()`      | On the row the update picks       | Returns `null` without an error, as Prisma does |
+- **Only for the rows it changes.** When no row matches, `updateFirst()` returns `null`, `updateAll()` returns no rows and `updateAndCount()` returns `0`, even if the data names a missing parent.
+- **After the `onUpdate` actions queued before the check.** Those actions can give another row the value the foreign key needs. See [Order of actions](#order-of-actions).
 
-A plain update checks two kinds of data per row, like a windowed update: data that sets only part of a compound foreign key, and an `@onUpdate` default that gives each row its own value.
+If a check fails, the whole update is rolled back.
 
 ### Update many rows
 
@@ -248,7 +246,8 @@ The actions follow Postgres's statement order:
 1. The write changes or deletes all of its rows first. For `deleteAll()` and `updateAll()`, that is every row the filter matches.
 2. Then each row's actions run, one relation at a time: child tables in name order, then each child's relations in the order the schema declares them.
 3. When an action deletes or updates child rows, their own actions run after everything already waiting, not right away. `SetNull` and `SetDefault` update the child rows too, so when other rows reference the foreign key they reset, those rows' `onUpdate` actions run.
-4. A child that `SetNull`, `SetDefault` or an update's `Cascade` changes has its changed foreign keys checked once the actions queued before the check have run. The check uses the child's latest values and is skipped if a later action deletes the child. A foreign key whose fields keep their values isn't checked.
+4. An updated row has the foreign keys the update sets checked after its own actions.
+5. A child that `SetNull`, `SetDefault` or an update's `Cascade` changes has its changed foreign keys checked once the actions queued before the check have run. The check uses the child's latest values and is skipped if a later action deletes the child. A foreign key whose fields keep their values isn't checked.
 
 The order decides some writes. For example, if `Comment` has two relations to `User`, deleting a user whose comment uses both works when the `Cascade` relation is declared first. The comment is gone before the other relation checks it. If the `Restrict` relation is declared first, the delete fails.
 

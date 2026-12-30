@@ -930,7 +930,6 @@ export class IdbStoreAccessorImpl<
       );
       assertEnumValues(this.#contract, this.#modelName, rowPatch);
       assertValidRecord(this.#contract, this.#modelName, "update", rowPatch);
-      await validateScalarFks(scope, this.#contract, this.#modelName, rowPatch, existing);
       const key = extractKeyFromRow(existing, keyPath);
       const rows = await scope.execute({ meta, kind: "update", storeName, key, patch: rowPatch });
       await applyOnUpdateActions(scope, this.#contract, this.#modelName, [{ oldRow: existing, patch: rowPatch }]);

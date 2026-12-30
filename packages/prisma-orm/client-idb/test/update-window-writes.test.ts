@@ -117,11 +117,21 @@ describe("windowed updateFirst() with foreign keys", () => {
     expect(await posts.where({ ownerId: "o2" }).all().toArray()).toEqual([]);
   });
 
-  it("treats orderBy({}) as no order, so it checks the foreign key before looking for a row", async () => {
+  it("checks an assigned foreign key only when a row matches, whatever the kind of update", async () => {
     const posts = await seed();
-    for (const chain of [posts.where({ id: "missing" }), posts.where({ id: "missing" }).orderBy({})]) {
-      await expect(chain.updateFirst({ ownerId: "missing" })).rejects.toThrow(/FK violation on relation 'owner'/);
-    }
+    const ownerId = "missing";
+    const none = posts.where({ id: "missing" });
+    expect(await none.updateFirst({ ownerId })).toBeNull();
+    expect(await none.orderBy({}).updateFirst({ ownerId })).toBeNull();
+    expect(await none.updateAll({ ownerId }).toArray()).toEqual([]);
+    expect(await none.updateAndCount({ ownerId })).toBe(0);
+
+    const both = posts.where(all());
+    const violation = /FK violation on relation 'owner': no Owner with id='missing'/;
+    await expect(both.updateFirst({ ownerId })).rejects.toThrow(violation);
+    await expect(both.updateAll({ ownerId }).toArray()).rejects.toThrow(violation);
+    await expect(both.updateAndCount({ ownerId })).rejects.toThrow(violation);
+    expect((await rowsOf("post")).map((row) => row["ownerId"])).toEqual(["o1", "o1"]);
   });
 
   it("does not check an assigned foreign key when the offset selects no row", async () => {
