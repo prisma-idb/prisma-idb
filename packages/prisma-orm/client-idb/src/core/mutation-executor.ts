@@ -1003,24 +1003,28 @@ async function patchRows(
 function getFieldDefault(contract: IdbContract, modelName: string, fieldName: string): unknown {
   const model = domainModelsAtDefaultNamespace(contract.domain)[modelName];
   const storage = model?.storage as { fieldDefaults?: Record<string, unknown> } | undefined;
-  return storage?.fieldDefaults?.[fieldName];
+  const defaults = storage?.fieldDefaults;
+  // A field can be named like an inherited property, such as `toString`.
+  return defaults && Object.hasOwn(defaults, fieldName) ? defaults[fieldName] : undefined;
 }
 
 /**
  * Builds the patch for a `setDefault` referential action: each of the
  * relation's `targetFields` (the child's FK fields) reset to its own
- * declared literal default — not the parent's. Throws when any target field
- * has no declared default; `setDefault` is only meaningful when every FK
- * field it resets has somewhere to reset to.
+ * declared literal default — not the parent's. A nullable field without one
+ * resets to `null`, the default SQL gives such a column. Throws for a required
+ * field without a default, which has nothing to reset to.
  */
 function buildSetDefaultPatch(contract: IdbContract, def: RelationDefinition): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
+  const fields = domainModelsAtDefaultNamespace(contract.domain)[def.relatedModelName]?.fields;
   for (const targetField of def.targetFields) {
-    const value = getFieldDefault(contract, def.relatedModelName, targetField);
+    const declared = getFieldDefault(contract, def.relatedModelName, targetField);
+    const value = declared === undefined && fields?.[targetField]?.nullable ? null : declared;
     if (value === undefined) {
       throw new Error(
         `setDefault referential action on relation '${def.relationName}' requires field ` +
-          `'${def.relatedModelName}.${targetField}' to declare a literal @default(...) value — ` +
+          `'${def.relatedModelName}.${targetField}' to be nullable or to declare a literal @default(...) value — ` +
           "no default is registered for that field."
       );
     }

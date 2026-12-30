@@ -60,7 +60,7 @@ The foreign key decides how each kind of relation behaves:
 - **A `"1:1"` relation** is the referenced side of a one-to-one. It defaults to optional and can't be required, because nothing in storage guarantees that a row points back. The foreign key on the other model needs a primary key or a unique, non-`multiEntry` index over exactly its fields, or several rows could point at one parent.
 - **Every `"1:1"` or `"1:N"` relation pairs with an `"N:1"`** on the other model that points back over the same fields and holds the foreign key. Without one it fails with `IDB_UNRESOLVED_BACKRELATION`, as a PSL backrelation does. Two relations that point at each other without an `"N:1"` fail too.
 - **`setNull`** writes `null` into every foreign-key field, so each of them must be optional.
-- **`setDefault`** writes each foreign-key field's literal default, so a required field must have one.
+- **`setDefault`** writes each foreign-key field's literal default. A nullable field without one is set to `null`, as in Postgres. A required field must have one.
 
 The parent fields a relation references must be its primary key, or fields that one unique, non-`multiEntry` index covers exactly. Otherwise both paths report `IDB_NON_UNIQUE_RELATION_REFERENCE` on the relation that holds the foreign key.
 
