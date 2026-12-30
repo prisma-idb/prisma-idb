@@ -16,7 +16,7 @@ The same problem affects children that `SetNull` or `SetDefault` changes, nested
 
 - **A failed event rejects its group.** It keeps its own error. The other events fail with `GROUP_REJECTED` and the same `retryable` value, so a group is retried or given up as a whole.
 - **A row the user can't reach doesn't reject the group.** Another device may already have deleted a child of the parent this device deletes. The server skips an update or delete whose row is gone or belongs to someone else, as a database with row-level security would. That event is rejected on its own, and the client removes its local row. Both cases get the same answer, so a client can't use a group to find out whether another user's row exists.
-- **A skipped event is logged.** A retry then skips it as already handled. Otherwise a retry could delete a row that a later event of the group had recreated.
+- **A skipped event is logged.** A retry then skips it as already handled. Otherwise a retry could delete a row that a later event of the group had recreated. If the first answer is lost, the retry reports the skipped event as applied. The rows still match, because the logged entry makes the next pull remove the client's copy.
 - **A group is never split between requests.** A batch can exceed `batchSize` when one group does.
 - **A group too large for one request is broken up.** The server refuses more than `maxBatchSize` events, 1000 by default. The client removes the group id from the events of a larger group and sends them one by one. The alternative is an outbox that never drains.
 - **All local rows are removed before any is restored.** A rejected transaction can have moved a unique value from one row to another, so restoring them one at a time could break the unique index.

@@ -171,6 +171,23 @@ describe("getNextBatch with a group too large for one request", () => {
   });
 });
 
+describe("reading the outbox status", () => {
+  it("leaves a group larger than the default request size whole, for a worker that allows it", async () => {
+    const { client } = await createTestSyncClient();
+    const count = 1001;
+    await addOutboxEvents(
+      client,
+      Array.from({ length: count }, (_, index) => outboxEvent({ id: `g${index}`, groupId: "g" }))
+    );
+
+    expect(await client.outbox.hasPending()).toBe(true);
+    expect(await getNextBatch(client.rawClient, { limit: 1 })).toHaveLength(count);
+
+    const batch = await getNextBatch(client.rawClient, { limit: 1, maxBatchSize: 2000 });
+    expect(batch.filter((event) => event.groupId === "g")).toHaveLength(count);
+  });
+});
+
 describe("getNextBatch with a backoff", () => {
   const backoff = { baseMs: 1_000, maxMs: 30_000 };
   const failedAt = new Date("2026-01-01T00:00:00.000Z");

@@ -74,7 +74,7 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
         signal,
       });
       const answers = pushResultSchema.array().parse(await readResponse(response, "Push"));
-      const recordOfCreate = createRecords(events, answers);
+      const recordOfCreate = createRecords(events, answers, encodeErrors);
       const results = answers.map(({ id, success, error, retryable, record: sentRecord }) => {
         const encodeError = encodeErrors.get(id);
         const record = encodeError?.operation === "create" && !success ? recordOfCreate(id) : sentRecord;
@@ -107,18 +107,31 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
 
 /**
  * Finds the server's row for a rejected create that went out without its key, so the server could not
- * look it up. It has no such row, unless the same transaction also changed that row earlier, for
- * example by deleting it first. That event's own answer then says what the server has.
+ * look it up. The latest earlier event of the same row in the batch says what the server has: a rejected
+ * event carries the row, and an applied delete removed it. Without such an event the server has no row.
+ * `undefined` leaves the local row for the next pull.
  */
 function createRecords(
   events: readonly OutboxEvent[],
-  answers: readonly { readonly id: string; readonly record?: PushResult["record"] | undefined }[]
+  answers: readonly {
+    readonly id: string;
+    readonly success: boolean;
+    readonly record?: PushResult["record"] | undefined;
+  }[],
+  encodeErrors: ReadonlyMap<string, { readonly operation: string }>
 ): (id: string) => PushResult["record"] {
+  const answerOf = new Map(answers.map((answer) => [answer.id, answer]));
   return (id) => {
-    const rowId = events.find((event) => event.id === id)?.versionMetaId;
+    const index = events.findIndex((event) => event.id === id);
+    const rowId = events[index]?.versionMetaId;
     if (rowId == null) return undefined;
-    const others = new Set(events.filter((event) => event.id !== id && event.versionMetaId === rowId).map((e) => e.id));
-    if (others.size === 0) return null;
-    return answers.find((answer) => others.has(answer.id) && answer.record !== undefined)?.record;
+    for (const event of events.slice(0, index).reverse()) {
+      const answer = answerOf.get(event.id);
+      // An event that was never sent changed nothing, and neither did an earlier create without its key.
+      if (event.versionMetaId !== rowId || !answer) continue;
+      if (answer.success) return event.operation === "delete" ? null : undefined;
+      if (encodeErrors.get(event.id)?.operation !== "create") return answer.record;
+    }
+    return null;
   };
 }
