@@ -123,7 +123,7 @@ await db.orm.board.create({ id: "b1", name: "My Board", userId: user.id });
 <Steps>
 <Step>
 
-Create `prisma.config.postgres.ts`. It reads the same schema, removes the `@idb.exclude` attributes that Postgres can't parse, and adds a `Changelog` model that records every synced change:
+Create `prisma.config.postgres.ts`. It reads the same schema, removes the `@idb.exclude` attributes that Postgres can't parse, and adds two models: `Changelog` records every synced change, and `SyncRowVersion` holds each row's current version:
 
 ```ts
 import { definePrismaConfig } from "@prisma/cli-engine";
@@ -140,7 +140,7 @@ export default definePrismaConfig({
 });
 ```
 
-If your schema already declares a `Changelog` model or `ChangeOperation` enum, delete them; the config adds its own.
+If your schema already declares a `Changelog` or `SyncRowVersion` model, or a `ChangeOperation` enum, delete them; the config adds its own.
 
 </Step>
 <Step>

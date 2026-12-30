@@ -36,12 +36,13 @@ export function executeIdbPlan(db: IDBDatabase, plan: IdbPlanBody): Promise<Row[
 
 // ── Atomic plans ─────────────────────────────────────────────────────────────
 
-/** Resolve a single-store operation only after its transaction commits. */
+/** Resolve an operation only after its transaction commits. The transaction covers its store, and the one `copyFrom` names. */
 function executeAtomicPlan(db: IDBDatabase, plan: IdbAtomicPlan): Promise<Row[]> {
   return new Promise<Row[]>((resolve, reject) => {
     let tx: IDBTransaction;
     try {
-      tx = db.transaction([plan.storeName], planTxMode(plan));
+      const source = "copyFrom" in plan ? plan.copyFrom?.storeName : undefined;
+      tx = db.transaction(source === undefined ? plan.storeName : [plan.storeName, source], planTxMode(plan));
     } catch (err) {
       reject(
         new IdbExecuteError(

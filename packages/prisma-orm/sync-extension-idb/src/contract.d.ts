@@ -12,7 +12,7 @@ import type {
 } from "@prisma-idb/target-idb/contract-types";
 import type { CodecTypes as IdbCodecTypes, IdbContractWithTypeMaps, IdbTypeMaps } from "@prisma-idb/target-idb/pack";
 
-export type StorageHash = StorageHashBase<"1e046c52040ea99e4893428d7100e997a3287b17d57895f25c6b47d925b131b4">;
+export type StorageHash = StorageHashBase<"dc7c7869b56f8c4b38536b24a8893860623f13776f912a14ad56e90620752b59">;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash = ProfileHashBase<"67feb08173c52ded68d78fc12ab21d028c4bb9a0b90d162f518e67a8bad4c589">;
 
@@ -40,6 +40,7 @@ export type FieldInputTypes = FieldTypesFromDomain<
 
 export namespace Models {
   export type unbound_OutboxEvent = {
+    baseVersion: FieldOutputTypes["unbound"]["OutboxEvent"]["baseVersion"];
     createdAt: FieldOutputTypes["unbound"]["OutboxEvent"]["createdAt"];
     entityType: FieldOutputTypes["unbound"]["OutboxEvent"]["entityType"];
     groupId: FieldOutputTypes["unbound"]["OutboxEvent"]["groupId"];
@@ -67,6 +68,7 @@ export namespace Models {
     lastAppliedChangeId: FieldOutputTypes["unbound"]["VersionMeta"]["lastAppliedChangeId"];
     localChangePending: FieldOutputTypes["unbound"]["VersionMeta"]["localChangePending"];
     model: FieldOutputTypes["unbound"]["VersionMeta"]["model"];
+    rowVersion: FieldOutputTypes["unbound"]["VersionMeta"]["rowVersion"];
     readonly [RelationKeys]?: never;
   };
 }
@@ -105,6 +107,10 @@ type ContractBase = Omit<
         readonly keyPath: "id";
         readonly record: {
           readonly fields: {
+            readonly baseVersion: {
+              readonly nullable: true;
+              readonly type: { readonly codecId: "idb/string@1"; readonly kind: "scalar" };
+            };
             readonly createdAt: {
               readonly nullable: false;
               readonly type: { readonly codecId: "idb/date@1"; readonly kind: "scalar" };
@@ -192,6 +198,10 @@ type ContractBase = Omit<
               readonly nullable: false;
               readonly type: { readonly codecId: "idb/string@1"; readonly kind: "scalar" };
             };
+            readonly rowVersion: {
+              readonly nullable: true;
+              readonly type: { readonly codecId: "idb/string@1"; readonly kind: "scalar" };
+            };
           };
           readonly model: "VersionMeta";
         };
@@ -227,6 +237,10 @@ type ContractBase = Omit<
         readonly models: {
           readonly OutboxEvent: {
             readonly fields: {
+              readonly baseVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: "scalar"; readonly codecId: "idb/string@1" };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: { readonly kind: "scalar"; readonly codecId: "idb/date@1" };
@@ -321,6 +335,10 @@ type ContractBase = Omit<
               };
               readonly model: {
                 readonly nullable: false;
+                readonly type: { readonly kind: "scalar"; readonly codecId: "idb/string@1" };
+              };
+              readonly rowVersion: {
+                readonly nullable: true;
                 readonly type: { readonly kind: "scalar"; readonly codecId: "idb/string@1" };
               };
             };

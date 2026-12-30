@@ -1447,6 +1447,31 @@ describe("SyncWorker — push/pull correctness (real client)", () => {
     const pagedServer = (pageSize: number) => async (cursor: string | null) =>
       lastPage(history.filter((entry) => cursor === null || entry.changelogId > cursor).slice(0, pageSize));
 
+    it("sends the same device id after a reload, and another one from another database", async () => {
+      const deviceIds: string[] = [];
+      const pushOnce = async (client: Awaited<ReturnType<typeof createTestSyncClient>>["client"], id: string) => {
+        await asAccessors(client.orm)["users"]!.create({ id, name: "Alice" });
+        const worker = trackedWorker({
+          syncClient: client,
+          pushHandler: async (events, _signal, { deviceId }) => {
+            deviceIds.push(deviceId);
+            return events.map((event) => ({ id: event.id, success: true }));
+          },
+          pullHandler: async () => lastPage(),
+        });
+        await worker.forceSync();
+        await worker.stop();
+      };
+      const { client } = await createTestSyncClient();
+      await pushOnce(client, "u1");
+      await pushOnce(client, "u2");
+      await pushOnce((await createTestSyncClient()).client, "u1");
+
+      expect(deviceIds[0]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(deviceIds[1]).toBe(deviceIds[0]);
+      expect(deviceIds[2]).not.toBe(deviceIds[0]);
+    });
+
     it.each([false, true])("recovers from a failed IndexedDB cursor save (reload: %s)", async (reload) => {
       const { client } = await createTestSyncClient();
       const put = IDBObjectStore.prototype.put;
@@ -1650,7 +1675,7 @@ describe("SyncWorker — push/pull correctness (real client)", () => {
         ]);
         expect(pushes.at(-1)).toMatchObject({ pullBlocked: true });
         expect(from).toEqual([null]);
-        expect(await scanAll(client, "_idb_sync_meta")).toEqual([{ id: "pull-cursor", value: changelogId(1) }]);
+        expect(await scanAll(client, "_idb_sync_meta")).toContainEqual({ id: "pull-cursor", value: changelogId(1) });
 
         serverUp = true;
         await worker.forceSync();

@@ -67,6 +67,7 @@ async function handlePush(
   const outcome = await adapter.applyPush(db, {
     events: parsed.data.events,
     scopeKey,
+    deviceId: parsed.data.deviceId,
     ...(maxBatchSize === undefined ? {} : { maxBatchSize }),
     clientStorageHash: parsed.data.storageHash,
   });
@@ -82,7 +83,7 @@ async function handlePush(
         return JSON.stringify({ ...result, record: encodeWireValues(contract, model, result.record) });
       } catch (error) {
         console.error(`could not encode the rejected record for event ${result.id}`, error);
-        const { record: _unencodable, ...withoutRecord } = result;
+        const { record: _unencodable, version: _version, ...withoutRecord } = result;
         return JSON.stringify(withoutRecord);
       }
     });

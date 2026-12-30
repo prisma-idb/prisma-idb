@@ -7,12 +7,13 @@ import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
-import { createSyncIdbClient } from "../src/exports/client";
+import { applyPull, createSyncIdbClient } from "../src/exports/client";
 import {
   OUTBOX_STORE,
   VERSION_META_STORE,
   SYNC_META_STORE,
   asAccessors,
+  changelogId,
   createTestSyncClient,
   keyGet,
   openTestDb,
@@ -447,5 +448,84 @@ describe("a rejected transaction that moved a unique value between rows", () => 
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("the version of a restored row", () => {
+  const stale = (event: OutboxEvent): PushResult => ({
+    ...reject({ id: "u1", name: "Server name" })(event),
+    version: changelogId(9),
+  });
+
+  it.each([
+    ["a row and its version", (event: OutboxEvent) => stale(event)],
+    ["no row and no version", (event: OutboxEvent) => reject(null)(event)],
+  ])("is ignored with its row if another tab already pulled a newer row (%s)", async (_name, answer) => {
+    const { client } = await createTestSyncClient();
+    await asAccessors(client.orm)["users"]!.create({ id: "u1", name: "Alice" });
+    const worker = createSyncWorker({
+      syncClient: client,
+      pushHandler: async (events) => {
+        // The other tab settles the event and pulls before this tab gets its answer.
+        await syncOnce(client, answer);
+        const log = {
+          model: "User",
+          keyPath: "u1",
+          operation: "update" as const,
+          record: { id: "u1", name: "Newest" },
+        };
+        await applyPull(client, [{ ...log, changelogId: changelogId(12) }]);
+        return events.map(answer);
+      },
+      pullHandler: async () => lastPage(),
+    });
+    workers.push(worker);
+    await worker.forceSync();
+
+    expect(await scanAll(client, "users")).toEqual([{ id: "u1", name: "Newest" }]);
+    expect((await versionMeta(client, 'User::"u1"'))?.lastAppliedChangeId).toBe(changelogId(12));
+  });
+
+  it("can be older than the last pulled entry, which a skipped event wrote", async () => {
+    const { client } = await createTestSyncClient();
+    const log = { model: "User", keyPath: "u1", operation: "delete" as const, record: null };
+    await applyPull(client, [{ ...log, changelogId: changelogId(12) }]);
+    await asAccessors(client.orm)["users"]!.create({ id: "u1", name: "Rejected" });
+
+    await syncOnce(client, (event) => ({ ...reject(null)(event), version: changelogId(9) }));
+
+    expect(await scanAll(client, "users")).toEqual([]);
+  });
+
+  it("is the base of the next edit", async () => {
+    const { client } = await createTestSyncClient();
+    const users = asAccessors(client.orm)["users"]!;
+    await users.create({ id: "u1", name: "Alice" });
+
+    await syncOnce(client, stale);
+    await users.where({ id: "u1" }).updateFirst({ name: "Second edit" });
+    const sent: OutboxEvent[] = [];
+    await syncOnce(client, (event) => {
+      sent.push(event);
+      return accept(event);
+    });
+
+    expect(sent.map((event) => event.baseVersion)).toEqual([changelogId(9)]);
+  });
+
+  it("stays unknown while a newer local edit keeps the row from being restored", async () => {
+    const { client } = await createTestSyncClient();
+    const users = asAccessors(client.orm)["users"]!;
+    await users.create({ id: "u1", name: "Alice" });
+    await users.where({ id: "u1" }).updateFirst({ name: "Edit of the stale row" });
+
+    await syncOnce(client, stale, { batchSize: 1 });
+    const events = (await outbox(client)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+
+    // Both edits were made on the row the server refused, so neither may claim its version.
+    expect(events.map((event) => [event.operation, event.baseVersion, event.retryable])).toEqual([
+      ["create", null, false],
+      ["update", null, false],
+    ]);
   });
 });

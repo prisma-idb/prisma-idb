@@ -184,7 +184,7 @@ Sync is an extension. It adds its own stores and its own migration chain, and wr
 - **In the browser,** `sync-extension-idb` wraps the client's executor. Every tracked write also writes an outbox event and a version record in the same IndexedDB transaction, so a write can't commit without its event. Events of one transaction share a `groupId`, and the server applies them in one database transaction or rejects them all. A `SyncWorker` pushes outbox events to the app's server and pulls changes back. A same-store model rename updates queued events and version metadata inside the upgrade transaction.
 - **On the server,** the app owns the HTTP routes and the database. `sync-server` reads the schema's relations once at startup and builds an ownership graph from each synced model back to a root model, usually `User` ([ADR 014](adrs/ADR%20014%20-%20Sync%20Ownership%20DAG.md)). For each pushed event or pulled changelog row, it returns a description of what to check. `sync-server-sql` runs those checks and the writes against a Prisma 8 SQL client.
 
-One `schema.prisma` serves both sides. The browser's contract leaves out fields and models marked `@idb.exclude` or `@@idb.exclude`. The server's config strips those attributes and adds a `Changelog` model ([ADR 012](adrs/ADR%20012%20-%20Client%20Contract%20Subsetting.md)).
+One `schema.prisma` serves both sides. The browser's contract leaves out fields and models marked `@idb.exclude` or `@@idb.exclude`. The server's config strips those attributes and adds the `Changelog` and `SyncRowVersion` models ([ADR 012](adrs/ADR%20012%20-%20Client%20Contract%20Subsetting.md)).
 
 The HTTP transport encodes fields and scalar list elements with the contract's codecs: dates as ISO strings, bigint values as decimal text and binary values as base64. JSON fields must contain JSON-compatible values throughout. The client fetch handler reports a permanent failure for each event that fails to encode or serialize and sends the remaining events. If that event belongs to a group, the handler sends it with only its key, so the server rejects the whole group. The server leaves an unencodable rejected record out of the push result and fails a pull page when a log can't be encoded or serialized.
 
@@ -309,7 +309,7 @@ The browser implementation has three main seams. `sync-executor.ts` appends outb
 
 ### `sync-server` and `sync-server-sql`
 
-`sync-server` never touches a database or an HTTP framework. Its main export is `createSyncServer({ contract, clientContract, rootModel })`, which returns `validatePush` and `buildPullQueries`. With generated contract types, `rootModel` must name a model in both contracts at compile time, and the returned `SyncServer` keeps the client contract type so code that receives it can infer the client model names. `./schema` and `./postgres` build the server's contract from the shared schema, adding the `Changelog` model.
+`sync-server` never touches a database or an HTTP framework. Its main export is `createSyncServer({ contract, clientContract, rootModel })`, which returns `validatePush` and `buildPullQueries`. With generated contract types, `rootModel` must name a model in both contracts at compile time, and the returned `SyncServer` keeps the client contract type so code that receives it can infer the client model names. `./schema` and `./postgres` build the server's contract from the shared schema, adding the `Changelog` and `SyncRowVersion` models.
 
 `sync-server-sql` exports `createSqlSyncAdapter({ contract, syncServer, writePolicies })`. Its `applyPush` and `pull` methods own route orchestration. It has no free-standing push, pull or authorization functions: the adapter is the only way in. `sqlGetKeyField` finds a primary key in a SQL contract.
 
@@ -321,6 +321,7 @@ Write policies are keyed by client-contract model and field names, because clien
 | `push.ts` and `authorization.ts`                      | Per-event validation, ownership checks and transactional writes.                                     |
 | `pull.ts` and `resolve-pull-record.ts`                | Paged changelog reads, current ownership checks and record resolution.                               |
 | `changelog.ts`, `changelog-id.ts` and `scope-lock.ts` | Changelog insertion and exclusive cursors. A scope lock keeps commit order consistent with id order. |
+| `row-version.ts`                                      | Each synced row's current version, and the check that rejects edits of an older one.                 |
 | `create-adapter.ts`                                   | Binds the contract, key resolver and sync server behind the public interface.                        |
 
 ## Dependency graph

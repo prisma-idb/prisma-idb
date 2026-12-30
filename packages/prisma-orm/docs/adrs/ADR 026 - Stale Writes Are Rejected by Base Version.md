@@ -1,6 +1,6 @@
 # ADR 026: Stale writes are rejected by base version
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-19
 - **Area:** Sync
 
@@ -24,33 +24,50 @@ Both cases are the same problem: the server can't tell whether a write was made 
 ### Versions
 
 - **A version is a changelog id.** Every applied write already produces a changelog row with a UUID v7 id. That id is the row's version after the write.
-- **The client already knows its base version.** Version metadata keeps `lastAppliedChangeId` for each row: the last server version that client applied. When a tracked write adds an outbox event, the event stores that value as `baseVersion`, in the same transaction. A local create has `baseVersion: null`.
-- **Each browser database has a device id.** It is a random id, created once and stored in sync metadata. `reset()` replaces it. The push request sends it once, alongside `storageHash`.
+- **The client already knows its base version.** Version metadata keeps a `rowVersion` for each row: the version of the server row that client last received. When a tracked write adds an outbox event, the event stores that value as `baseVersion`, in the same transaction. A row the client never received has `baseVersion: null`. A row written without tracking has an unknown version, so the event carries none.
+- **Each browser database has a device id.** It is a random id, created at the first push and stored in sync metadata. `reset()` replaces it. The push request sends it once, alongside `storageHash`.
 
 ### Server row versions
 
-- **A new server table holds the current version of each synced row:** model, key, version (changelog id), and the device id that wrote it. It has one row per synced record, including deleted ones.
+- **A new server table, `SyncRowVersion`, holds the current version of each synced row:** scope, model, key, version (changelog id), and the device id that wrote it. It has one row per synced record, including deleted ones.
+- **Versions belong to a scope.** Changelog ids only increase within a scope, and a rejection must not reveal that another user has a row with the same key.
 - **Push writes it in the same transaction as the changelog row,** under the scope lock that push already takes.
 - **A delete keeps its version row as a tombstone.** Without it, a re-sent create could bring a deleted row back.
 - **Changelog retention never deletes from this table.** Its size grows with the number of records, not with time.
 
 ### The check
 
-For each event, before writing, the server reads the row's version and compares it to the event's `baseVersion`:
+For each event, the server locks the row, checks ownership, and then compares the row's version with the event's `baseVersion`:
 
 | Server version row           | Result                                                             |
 | ---------------------------- | ------------------------------------------------------------------ |
 | None                         | Accept. The row predates this mechanism, or it is a new create.    |
-| Version equals `baseVersion` | Accept. Nobody wrote the row since the client last saw it.         |
+| Not newer than `baseVersion` | Accept. Nobody wrote the row since the client last saw it.         |
 | Written by the same device   | Accept. See "Why the same-device rule is safe".                    |
 | Anything else                | Reject for good, with error `STALE_WRITE` and the server `record`. |
 
-An event without `baseVersion` skips the check. That covers events queued by an older client before it upgraded.
+An event without `baseVersion`, or a request without a device id, skips the check. That covers older clients and events queued before an upgrade.
 
-### Responses carry the new version
+A row that no longer exists fails the ownership check first, with `SCOPE_VIOLATION`. In a group ([ADR 030](ADR%20030%20-%20A%20Local%20Transaction%20Is%20Pushed%20as%20One%20Unit.md)), that event is skipped and the rest still applies. The changelog logs it, but it changes no version. A client can then hold a newer version than the row has, which is why the check accepts any base that is not older.
 
-- **A successful push result returns the row's new version.** The client stores it as the row's `lastAppliedChangeId`. Later local edits then start from a fresh base without waiting for a pull.
-- **A `STALE_WRITE` rejection returns the server's version with `record`.** The client stores it while it reconciles. Without this, the next local edit would carry the same old base and be rejected again until a pull caught up.
+One stale event rejects its whole group. If a delete cascades to a child that another device edited, nothing is deleted.
+
+### Creates are checked twice
+
+A create has no row to lock. Another device can be deleting the row at that moment, so the first check still sees the old version. The insert then waits for the delete to commit, and the server checks again after it. A stale create is rolled back.
+
+### Pulled records carry a newer version
+
+A changelog entry is sent with the row's current record, which can include later changes that are on the next page. The entry then also carries the record's `version`, and the client stores that as `rowVersion`. Otherwise an edit made between two pages would be rejected, although the user saw the current row.
+
+The version doesn't say how far the client has read the changelog. That position stays in `lastAppliedChangeId`, and the later entries are still applied in order. Skipping them would lose rows: if a row is deleted and created again, the client applies the delete and must then also apply the create. For the same reason, an entry for a delete carries no newer version.
+
+### Rejections carry the version
+
+- **Every rejection with a `record` also returns that row's version,** read in the same snapshot. The client stores it as `rowVersion` when it restores the row. Without this, the next local edit would carry the same old base and be rejected again until a pull caught up.
+- **Only the first answer to an event counts.** Two tabs can push the same event. Once one of them has settled it and pulled a newer row, the other's late answer doesn't replace that row.
+- **The version is stored only if the row is restored.** A row with a newer unsent edit is left alone, and that edit was made on the old row, so it must keep its old base.
+- **A successful push returns no version.** The same-device rule already accepts the device's later edits. The next pull brings the version, together with values the database computed.
 
 ## Why the same-device rule is safe
 
@@ -94,9 +111,9 @@ Two devices that edit different fields of the same row at about the same time st
 
 ## Consequences
 
-- The push request gains `deviceId`. Each event gains `baseVersion`. Push results gain the row's version. These additions are optional on the wire, so old clients still work, but without protection.
-- The outbox event shape gains `baseVersion`, which changes the sync extension's own schema and needs a migration for its outbox store.
-- Each push does one extra read and one extra write per event, both on the new table's primary key.
+- The push request gains `deviceId`. Each event gains `baseVersion`. Rejections gain the row's version. These additions are optional on the wire, so old clients still work, but without protection.
+- The outbox event gains `baseVersion` and the version metadata gains `rowVersion`. This changes the sync extension's own schema and needs a migration without operations.
+- Each push does one extra read and one extra write per event, and a create does two reads. Each pulled entry needs one extra read. All of them use the new table's primary key.
 - Tombstones are kept indefinitely. Pruning them is a separate decision.
 - Writes made directly to the server database, outside sync, update neither the changelog nor the version table. They are invisible to clients today, and this design doesn't change that.
 

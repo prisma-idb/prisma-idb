@@ -18,7 +18,7 @@ const contract = defineContract({
     },
   },
 }) as unknown as IdbContract;
-const context = { storageHash: "client-contract", contract };
+const context = { deviceId: "device-1", storageHash: "client-contract", contract };
 
 /** An outbox row as the worker hands it to the push handler. */
 function outboxEvent(id: string, operation: string, payload: unknown): OutboxEvent {
@@ -63,7 +63,7 @@ describe("fetch sync handlers", () => {
         expect(request.signal.aborted).toBe(true);
         if (request.method === "POST") {
           expect(request.headers.get("content-type")).toBe("application/json");
-          expect(await request.json()).toEqual({ storageHash: context.storageHash, events: [] });
+          expect(await request.json()).toEqual({ storageHash: context.storageHash, deviceId: "device-1", events: [] });
         } else {
           const url = new URL(request.url);
           expect(url.searchParams.getAll("storageHash")).toEqual([context.storageHash]);

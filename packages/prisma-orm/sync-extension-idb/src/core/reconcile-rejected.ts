@@ -31,6 +31,8 @@ export interface Reconciliation {
   readonly versionMetaId: string;
   /** The server's row, or `null` if the local row must be deleted. */
   readonly record: Record<string, unknown> | null;
+  /** The server's version of `record`, if it sent one. */
+  readonly version: string | undefined;
   /** Contract and model used to retain the local Decimal key spelling on restoration. */
   readonly identity: { contract: IdbContract; model: string };
 }
@@ -48,13 +50,13 @@ export function planReconciliation<TContract extends IdbContract>(
   event: OutboxEvent,
   result: PushResult
 ): Reconciliation | null {
-  const { record } = result;
+  const { record, version } = result;
   const { versionMetaId } = event;
   if (record === undefined || versionMetaId === null) return null;
   try {
     const storeName = getStoreName(contract, event.entityType);
     if (record === null)
-      return { storeName, versionMetaId, record: null, identity: { contract, model: event.entityType } };
+      return { storeName, versionMetaId, record: null, version, identity: { contract, model: event.entityType } };
 
     const decoded = decodePullLog(
       contract,
@@ -68,7 +70,13 @@ export function planReconciliation<TContract extends IdbContract>(
       false
     );
     if (!decoded?.record || !versionMetaMatches(contract, event.entityType, versionMetaId, decoded.key)) return null;
-    return { storeName, versionMetaId, record: decoded.record, identity: { contract, model: event.entityType } };
+    return {
+      storeName,
+      versionMetaId,
+      record: decoded.record,
+      version,
+      identity: { contract, model: event.entityType },
+    };
   } catch {
     return null;
   }
@@ -87,6 +95,8 @@ export interface RowRestore {
   readonly storeName: string;
   readonly key: IDBValidKey;
   readonly record: Record<string, unknown> | null;
+  /** The version-meta record that takes the restored row's version. Absent if either is unknown. */
+  readonly version?: { readonly metaId: string; readonly id: string };
   /** Contract whose unique indexes `restoreRows` checks. */
   readonly contract: IdbContract;
 }
@@ -106,7 +116,7 @@ export async function planRestore(
   scope: IdbTransactionScope,
   reconciliation: Reconciliation
 ): Promise<RowRestore | undefined> {
-  const { storeName, versionMetaId, record } = reconciliation;
+  const { storeName, versionMetaId, record, version } = reconciliation;
   const own = await getRecord<VersionMetaRecord>(scope, VERSION_META_STORE, versionMetaId);
   let meta = own;
   const { contract, model } = reconciliation.identity;
@@ -119,12 +129,25 @@ export async function planRestore(
   }
   // The two ids of a `Bytes` row have separate flags, and a queued edit sets only the flag of the id it carries.
   if (own?.localChangePending || meta?.localChangePending) return undefined;
+  const restoredVersion = meta && version !== undefined ? { version: { metaId: meta.id, id: version } } : {};
   if (record !== null) {
     const restored = meta ? preserveDecimalKeySpelling(contract, model, record, meta.key) : record;
-    return { storeName, key: extractKeyFromRow(restored, keyPath) as IDBValidKey, record: restored, contract };
+    return {
+      storeName,
+      key: extractKeyFromRow(restored, keyPath) as IDBValidKey,
+      record: restored,
+      contract,
+      ...restoredVersion,
+    };
   }
   if (!meta) return undefined;
-  return { storeName, key: nativeVersionMetaKey(contract, model, meta.key) as IDBValidKey, record: null, contract };
+  return {
+    storeName,
+    key: nativeVersionMetaKey(contract, model, meta.key) as IDBValidKey,
+    record: null,
+    contract,
+    ...restoredVersion,
+  };
 }
 
 /**
@@ -139,16 +162,26 @@ export async function planRestore(
  * queued change. The row that needs the value then stays as it is, because a
  * failed write would undo the recorded push results and send the same events
  * again. Returns how many rows were left that way.
+ *
+ * A restored row also takes the server's version, so the next local edit is based on it. A row that
+ * stays as it was keeps its old version: an edit of it is still an edit of the old row.
  */
 export async function restoreRows(scope: IdbTransactionScope, restores: readonly RowRestore[]): Promise<number> {
   const active = await withoutConflicts(scope, restores);
   for (const { storeName, key } of active) await deleteRecord(scope, storeName, key);
-  for (const { storeName, key, record } of active) {
+  for (const { storeName, key, record, version } of active) {
     // Two events of one row can carry different states, and the later one is current.
     if (record === null) await deleteRecord(scope, storeName, key);
     else await putRecord(scope, storeName, record);
+    if (version) await setRowVersion(scope, version.metaId, version.id);
   }
   return restores.length - active.length;
+}
+
+/** Records that this database now holds `version` of the row. */
+async function setRowVersion(scope: IdbTransactionScope, metaId: string, version: string): Promise<void> {
+  const meta = await getRecord<VersionMetaRecord>(scope, VERSION_META_STORE, metaId);
+  if (meta) await putRecord(scope, VERSION_META_STORE, { ...meta, rowVersion: version });
 }
 
 /** The restores whose unique values no other local row holds. Leaving one out can block another, so this repeats. */

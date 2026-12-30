@@ -229,6 +229,22 @@ describe("applyPull", () => {
     expect(await scanAll(client, "posts")).toHaveLength(0);
   });
 
+  it("shows a child created again after its parent's delete, though an earlier log already carried it", async () => {
+    const { client } = await createTestSyncClient();
+    const post = { model: "Post", keyPath: "p1" };
+    const record = { id: "p1", title: "Again", authorId: "u1" };
+    await applyPull(client, [
+      log({ changelogId: "c1", operation: "create" }),
+      { ...post, changelogId: "c2", operation: "create", record, version: "c7" },
+      { ...post, changelogId: "c3", operation: "delete", record: null },
+      log({ changelogId: "c4", operation: "delete", record: null }),
+      log({ changelogId: "c5", operation: "create" }),
+      { ...post, changelogId: "c7", operation: "create", record },
+    ]);
+
+    expect(await scanAll(client, "posts")).toEqual([record]);
+  });
+
   it("halts at a log when the local version-meta has a pending local change (local write wins)", async () => {
     const { client } = await createTestSyncClient();
     await seedVersionMeta(client, {

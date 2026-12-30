@@ -125,6 +125,9 @@ function buildOutboxRecord(
     retryable: true,
     versionMetaId,
     groupId,
+    // Used when the row has no version-meta record. A row that exists without one was written untracked, for
+    // example copied from the server, so its version is unknown rather than `null`.
+    ...(versionMetaId !== null && operation === "create" ? { baseVersion: null } : {}),
   };
 }
 
@@ -145,14 +148,34 @@ function outboxAddOp(
       string,
       unknown
     >,
+    // Without a single key there is no version to read, and the event is applied without a check.
+    ...(versionMetaId === null
+      ? {}
+      : {
+          copyFrom: {
+            storeName: VERSION_META_STORE,
+            key: versionMetaId,
+            fields: { baseVersion: "rowVersion" },
+          },
+        }),
   };
 }
 
 // ── VersionMeta record builders ──────────────────────────────────────────────
 
-/** Marks a tracked row as locally pending until all its queued events are settled. */
-function versionMetaPutOp(modelName: string, key: unknown, meta: IdbQueryPlan<unknown>["meta"]): IdbPutPlan {
-  const id = versionMetaKey(modelName, key);
+/**
+ * Marks a tracked row as locally pending until all its queued events are
+ * settled. The row's known server version stays: later edits are based on it too.
+ * Without a record there is none to keep. A created row then has no version yet,
+ * and the version of any other row is unknown, so the field stays absent.
+ */
+function versionMetaPutOp(
+  id: string,
+  modelName: string,
+  key: unknown,
+  operation: OutboxWriteEntry["operation"],
+  meta: IdbQueryPlan<unknown>["meta"]
+): IdbPutPlan {
   return {
     meta,
     kind: "put",
@@ -163,6 +186,12 @@ function versionMetaPutOp(modelName: string, key: unknown, meta: IdbQueryPlan<un
       key,
       localChangePending: true,
       lastAppliedChangeId: null,
+      ...(operation === "create" ? { rowVersion: null } : {}),
+    },
+    copyFrom: {
+      storeName: VERSION_META_STORE,
+      key: id,
+      fields: { lastAppliedChangeId: "lastAppliedChangeId", rowVersion: "rowVersion" },
     },
   };
 }
@@ -179,11 +208,22 @@ function outboxOpsFor(
   groupId: string | null,
   meta: IdbQueryPlan<unknown>["meta"]
 ): IdbAtomicPlan[] {
-  return entries.flatMap(({ modelName, operation, payload, key }) => {
-    const versionMetaId = key !== undefined ? versionMetaKey(modelName, key) : null;
-    const add = outboxAddOp(modelName, operation, payload, versionMetaId, groupId, meta);
-    return key !== undefined ? [add, versionMetaPutOp(modelName, key, meta)] : [add];
+  return entries.flatMap((entry) => {
+    const { key, modelName } = entry;
+    const identity = key === undefined ? undefined : { id: versionMetaKey(modelName, key), key };
+    return outboxEntryOps(entry, identity, groupId, meta);
   });
+}
+
+/** The ops for one entry, whose version-meta record is `identity`. The event's add comes first, so it reads the version before the put. */
+function outboxEntryOps(
+  { modelName, operation, payload }: OutboxWriteEntry,
+  identity: Pick<VersionMetaRecord, "id" | "key"> | undefined,
+  groupId: string | null,
+  meta: IdbQueryPlan<unknown>["meta"]
+): IdbAtomicPlan[] {
+  const add = outboxAddOp(modelName, operation, payload, identity?.id ?? null, groupId, meta);
+  return identity ? [add, versionMetaPutOp(identity.id, modelName, identity.key, operation, meta)] : [add];
 }
 
 // ── Store name → model name (reverse lookup, for the transaction-scope path) ──
@@ -650,17 +690,15 @@ class SyncInterceptingTransactionScope implements IdbTransactionScope {
         entry.key !== undefined && hasDecimalPrimaryKey(contract, entry.modelName)
           ? await this.#resolveVersionMeta(entry.modelName, entry.key as IDBValidKey)
           : undefined;
-      for (const op of outboxOpsFor([entry], this.#groupId, syncPlanMeta(contract))) {
-        if (op.kind === "put") {
-          const record = previous
-            ? { ...op.record, id: previous.id, key: previous.key, lastAppliedChangeId: previous.lastAppliedChangeId }
-            : op.record;
-          await this.#inner.execute({ ...op, record });
-          const meta = record as unknown as VersionMetaRecord;
-          this.#versionMetaSnapshot?.set(meta.id, meta);
-        } else if (previous && op.kind === "add") {
-          await this.#inner.execute({ ...op, record: { ...op.record, versionMetaId: previous.id } });
-        } else await this.#inner.execute(op);
+      const plan = syncPlanMeta(contract);
+      const ops = previous
+        ? outboxEntryOps(entry, previous, this.#groupId, plan)
+        : outboxOpsFor([entry], this.#groupId, plan);
+      for (const op of ops) {
+        const [written] = await this.#inner.execute(op);
+        if (op.kind !== "put" || !written) continue;
+        const meta = written as unknown as VersionMetaRecord;
+        this.#versionMetaSnapshot?.set(meta.id, meta);
       }
     }
     this.#pendingBatches.push([...entries]);

@@ -15,6 +15,7 @@ export type {
   PushCompletedEvent,
   PullCompletedEvent,
   ContractMismatchEvent,
+  SyncPushContext,
   SyncRequestContext,
 } from "../core/sync-worker";
 

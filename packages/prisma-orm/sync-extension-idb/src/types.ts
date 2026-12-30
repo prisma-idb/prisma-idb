@@ -49,6 +49,17 @@ export interface OutboxEvent {
    * own, or before groups existed.
    */
   groupId: string | null;
+  /**
+   * The server version of the row this edit was made on: the version-meta
+   * record's `rowVersion` when the event was queued, or `null` if
+   * this database never received the row from the server. The server rejects
+   * the event if another device wrote the row after that version.
+   *
+   * Absent if the version is unknown: the event was queued before versions
+   * existed, has no single key, or edits a row that was written without
+   * tracking. The server applies those without the check.
+   */
+  baseVersion?: string | null | undefined;
 }
 
 /** Version-meta record stored in `_idb_sync_version_meta`. */
@@ -56,7 +67,14 @@ export interface VersionMetaRecord {
   id: string;
   model: string;
   key: unknown;
+  /** The last changelog entry a pull applied to the row. Entries up to it are skipped when a page is replayed. */
   lastAppliedChangeId: string | null;
+  /**
+   * The server version of the row the local edits are based on: a changelog id, or `null` for a row created
+   * here. It can be ahead of `lastAppliedChangeId`, because a pulled record can include later changes. Absent if
+   * the version is unknown.
+   */
+  rowVersion?: string | null | undefined;
   localChangePending: boolean;
 }
 
@@ -89,6 +107,8 @@ export interface PushResult {
    * Absent if the server could not read the row.
    */
   record?: Record<string, unknown> | null;
+  /** The version of the row in `record`. Absent if the server has none for it. */
+  version?: string;
 }
 
 /** One changelog entry committed locally by a pull. */

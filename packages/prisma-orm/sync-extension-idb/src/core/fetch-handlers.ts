@@ -65,17 +65,18 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
       if (events.length > 0 && wireEvents.length === 0) return unencodable;
       const headers = new Headers(options.headers);
       headers.set("content-type", "application/json");
+      const head = JSON.stringify({ storageHash: context.storageHash, deviceId: context.deviceId });
       const response = await fetchRequest(options.pushUrl, {
         method: "POST",
         headers,
         credentials: options.credentials ?? "same-origin",
         redirect: "error",
-        body: `{"storageHash":${JSON.stringify(context.storageHash)},"events":[${wireEvents.join(",")}]}`,
+        body: `${head.slice(0, -1)},"events":[${wireEvents.join(",")}]}`,
         signal,
       });
       const answers = pushResultSchema.array().parse(await readResponse(response, "Push"));
       const recordOfCreate = createRecords(events, answers, encodeErrors);
-      const results = answers.map(({ id, success, error, retryable, record: sentRecord }) => {
+      const results = answers.map(({ id, success, error, retryable, version, record: sentRecord }) => {
         const encodeError = encodeErrors.get(id);
         const record = encodeError?.operation === "create" && !success ? recordOfCreate(id) : sentRecord;
         return {
@@ -84,6 +85,7 @@ export function createSyncFetchHandlers(options: SyncFetchHandlersOptions): Sync
           ...(error === undefined ? {} : { error: encodeError?.error ?? error }),
           ...(retryable === undefined ? {} : { retryable }),
           ...(record === undefined ? {} : { record }),
+          ...(version === undefined ? {} : { version }),
         };
       });
       return [...unencodable, ...results];

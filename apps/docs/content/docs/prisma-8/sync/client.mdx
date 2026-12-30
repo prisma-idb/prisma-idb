@@ -69,18 +69,31 @@ For each synced record, `_idb_sync_version_meta` records two things:
 
 The worker maintains this store; you don't write to it.
 
+### Edits of an old row
+
+A device can edit a row offline while another device changes the same row. When the first device reconnects, its edit is based on an old row. The server rejects it with `STALE_WRITE`, and the client takes the server's row, as for any [rejected push](#rejected-pushes). The user's edit stays in the outbox.
+
+**Example:** a phone goes offline and renames a board. A laptop renames it too and syncs. When the phone comes back, the board keeps the laptop's name on both devices.
+
+- **Whole rows are compared.** Two devices that change different fields of one row also conflict.
+- **The whole transaction is rejected.** If a delete cascades to a row that another device changed, nothing is deleted.
+- **One device's own edits never conflict.** Several offline edits to one row all apply, in order.
+- **No clocks are used.** The client sends the last changelog id it received for the row, and the server compares it with the row's current one.
+
+The check needs the current server and client packages. Edits queued by an older client are applied without it. So are edits of a row that you wrote with `withoutTracking` and that was never pulled.
+
 ### The pull cursor
 
 A pull applies its rows in order. A later row can depend on an earlier one, so the pull never skips ahead of a row it could not apply: a write failure or a pending local change stops the pull, and no later row lands before it. The one exception is an `invalid` row, which the pull consumes without writing it.
 
 Each row ends in one of four ways:
 
-| Outcome           | Meaning                                                                                                                  | Effect on the pull                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `applied`         | The row was written.                                                                                                     | Continues. The cursor moves past it.                                 |
-| `already-applied` | The record already has a newer or equal change. This happens when a page is replayed after a crash.                      | Continues. The cursor moves past it.                                 |
-| `invalid`         | The record or key fails the client contract. No retry can fix it. It is counted in `validationFailed`. Local data stays. | Continues. The cursor moves past it.                                 |
-| halt              | The write failed (for example a full disk) or the record has a pending local change.                                     | Stops. Later rows are not applied. The cursor stays before this row. |
+| Outcome           | Meaning                                                                                                                                                                | Effect on the pull                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `applied`         | The row was written.                                                                                                                                                   | Continues. The cursor moves past it.                                 |
+| `already-applied` | The record already has a newer or equal change. This happens when a page is replayed after a crash, or when an earlier entry already carried the row's current record. | Continues. The cursor moves past it.                                 |
+| `invalid`         | The record or key fails the client contract. No retry can fix it. It is counted in `validationFailed`. Local data stays.                                               | Continues. The cursor moves past it.                                 |
+| halt              | The write failed (for example a full disk) or the record has a pending local change.                                                                                   | Stops. Later rows are not applied. The cursor stays before this row. |
 
 The `pullcompleted` event reports `halted: true` when a pull stopped early. The next pull restarts at the halted row. A row for a model that is not in the client contract, such as one a migration removed, is skipped and consumed: the cursor moves past it, and it does not halt the pull. With the default `contractCheck`, the server refuses a pull from a client on an older contract with HTTP 409 before it sends any row, so an older client never consumes rows for a model it does not know yet. It keeps its cursor, emits `contractmismatch`, and pulls those rows after the user reloads onto the new contract. If you set `contractCheck: "off"`, the server sends the rows and an older client consumes them for good.
 
@@ -165,7 +178,9 @@ Before you serialize each event, call `toWireEvent(context.contract, event)` fro
 - **Errors.** A missing contract throws `TypeError`. An event the encoder can't convert throws `WireEncodeError`.
 - **Failures per event.** Handle errors from both encoding and JSON serialization for each event. Return a result with that event's ID, `success: false`, `retryable: false` and an error message, then send the remaining events.
 - **Failures in a group.** If the failed event has a `groupId`, return the failure for every event with that `groupId` and send none of them. Otherwise the server applies only part of a local transaction. `createSyncFetchHandlers` handles both cases for you, and it accepts a custom `fetch`.
-- **Hand-built contexts.** `SyncRequestContext` requires `contract`, and the worker supplies it. If you call a custom `pushHandler` yourself, for example in a test, pass the client contract too, or its TypeScript types fail.
+- **Hand-built contexts.** `SyncRequestContext` requires `contract`, and the worker supplies it. If you call a custom `pushHandler` yourself, for example in a test, pass a `SyncPushContext`, which also requires `deviceId`.
+
+A custom `pushHandler` also receives `context.deviceId`, a random id of this browser database. Send it in the push body, keep each event's `baseVersion`, and return each result's `version` with its `record`. Without them, old edits overwrite newer data. `reset()` creates a new id.
 
 Custom handlers receive `context.storageHash`, the emitted client contract's `storage.storageHash`. Send it with the request, in the push body or pull query, and forward it to the server's `pull` and `applyPush`. If the server answers 409, throw `ContractMismatchError` (exported from `@prisma-idb/sync-extension-idb/client`) from the handler. The worker keeps the pull cursor, the queued edits and their payloads. It emits `contractmismatch` with `{ during: "push" | "pull" }`, sets status to `"error"`, retries with backoff, and does not emit `error` for that mismatch. Use the event to ask the user to reload. See [Contract check](/docs/prisma-8/sync/server#contract-check).
 

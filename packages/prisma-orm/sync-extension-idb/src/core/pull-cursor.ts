@@ -14,6 +14,23 @@ import { getRecord, putRecord } from "./raw-store";
 /** Database-wide sync state, cleared with application data by reset(). */
 export const SYNC_META_STORE = "_idb_sync_meta";
 const PULL_CURSOR_ID = "pull-cursor";
+const DEVICE_ID = "device-id";
+
+/**
+ * The random id of this browser database, created on first use. The server
+ * records it with each row version, to tell this database's own earlier writes
+ * from those of others. It is read each time, because deleting the database,
+ * as `reset()` does, must also end the identity.
+ */
+export function readDeviceId(client: Pick<SyncIdbClient<IdbContract>, "withTransaction">): Promise<string> {
+  return client.withTransaction([SYNC_META_STORE], async (scope) => {
+    const stored = await getRecord<{ id: string; value: string }>(scope, SYNC_META_STORE, DEVICE_ID);
+    if (stored) return stored.value;
+    const value = crypto.randomUUID();
+    await putRecord(scope, SYNC_META_STORE, { id: DEVICE_ID, value });
+    return value;
+  });
+}
 
 /**
  * A forward-only pull cursor persisted in IndexedDB. `load`, `advance` and

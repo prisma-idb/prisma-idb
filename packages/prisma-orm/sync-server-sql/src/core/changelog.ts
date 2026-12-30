@@ -54,7 +54,7 @@ async function maxChangelogId(tx: unknown, scopeKey: string): Promise<string | n
 }
 
 /**
- * Appends a row to `scopeKey`'s changelog inside the push transaction `tx`.
+ * Appends a row to `scopeKey`'s changelog inside the push transaction `tx`, and returns its id.
  *
  * The lock is what makes commit order match the order ids are drawn in;
  * drawing each id above the scope's current max (read under the lock, so it
@@ -66,11 +66,13 @@ export async function appendChangelogRow(
   tx: unknown,
   scopeKey: string,
   row: NewChangelogRow
-): Promise<void> {
+): Promise<string> {
   await lockScope(db, tx, scopeKey);
+  const id = nextChangelogId(await maxChangelogId(tx, scopeKey), Date.now());
   await ormRootFor(tx, "Changelog")
     .select("id")
-    .create({ id: nextChangelogId(await maxChangelogId(tx, scopeKey), Date.now()), scopeKey, ...row });
+    .create({ id, scopeKey, ...row });
+  return id;
 }
 
 const CHANGELOG_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

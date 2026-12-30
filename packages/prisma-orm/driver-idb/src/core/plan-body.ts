@@ -140,6 +140,21 @@ export interface IdbGetAllPlan extends ExecutionPlan {
 }
 
 /**
+ * Fields an `add` or `put` takes from another record, read in the same
+ * transaction just before the write. `fields` maps a field of the written
+ * record to a field of the source record. A field the source record lacks is
+ * left out of the written record too. If the source record doesn't exist, the
+ * written record keeps its own values.
+ *
+ * A batch that also reads or writes the source must declare its store in `storeNames`.
+ */
+export interface IdbCopyFrom {
+  readonly storeName: string;
+  readonly key: IDBValidKey;
+  readonly fields: Readonly<Record<string, string>>;
+}
+
+/**
  * Insert a single record via `store.add(record[, key])`.
  *
  * Used for Prisma `create` semantics. IndexedDB rejects `add()` when the
@@ -153,6 +168,7 @@ export interface IdbAddPlan extends ExecutionPlan {
   readonly storeName: string;
   readonly record: Record<string, unknown>;
   readonly key?: IDBValidKey;
+  readonly copyFrom?: IdbCopyFrom;
 }
 
 /**
@@ -169,6 +185,7 @@ export interface IdbPutPlan extends ExecutionPlan {
   readonly storeName: string;
   readonly record: Record<string, unknown>;
   readonly key?: IDBValidKey;
+  readonly copyFrom?: IdbCopyFrom;
 }
 
 /**

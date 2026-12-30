@@ -42,6 +42,7 @@ export const testClientContract = (() => {
               ([name]) =>
                 ![
                   "Changelog",
+                  "SyncRowVersion",
                   "NumericTenant",
                   "NumericItem",
                   "BigUser",

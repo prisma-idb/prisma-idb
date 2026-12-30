@@ -9,6 +9,7 @@ import {
   DEFAULT_MAX_BATCH_SIZE,
   getNextBatch,
   getOldestPendingEvent,
+  awaitsResult,
   readForPush,
   markSynced,
   markFailed,
@@ -20,7 +21,7 @@ import { planReconciliation, planRestore, restoreRows } from "./reconcile-reject
 import type { Reconciliation, RowRestore } from "./reconcile-rejected";
 import { ContractMismatchError } from "./contract-mismatch-error";
 import { createEmitter } from "./emitter";
-import { createPullCursor } from "./pull-cursor";
+import { createPullCursor, readDeviceId } from "./pull-cursor";
 import { VERSION_META_STORE } from "./version-meta";
 import type { PullChange, PullPage, PushResult } from "../types";
 
@@ -44,6 +45,16 @@ export interface SyncRequestContext {
   readonly contract: IdbContract;
 }
 
+/** What the worker passes to `pushHandler`. */
+export interface SyncPushContext extends SyncRequestContext {
+  /**
+   * Identifies this browser database. Send it with each push and forward it
+   * as `deviceId` to the server's `applyPush`. Without it the server can't
+   * tell which events are stale, and applies them all.
+   */
+  readonly deviceId: string;
+}
+
 /** Configures transport handlers, batching, and retry timing. */
 export interface SyncWorkerOptions<TContract extends IdbContract> {
   readonly syncClient: SyncIdbClient<TContract>;
@@ -51,11 +62,7 @@ export interface SyncWorkerOptions<TContract extends IdbContract> {
    * Called with a batch of unsynced events. Must return per-event results.
    * Throw `ContractMismatchError` if the server answers 409.
    */
-  readonly pushHandler: (
-    events: OutboxEvent[],
-    signal: AbortSignal,
-    context: SyncRequestContext
-  ) => Promise<PushResult[]>;
+  readonly pushHandler: (events: OutboxEvent[], signal: AbortSignal, context: SyncPushContext) => Promise<PushResult[]>;
   /**
    * Called with the last applied changelog ID (null if none). Returns the next
    * page of logs and whether more follow. While `hasMore` is true, the worker
@@ -315,13 +322,14 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
    * for a server-reported failure, then rethrows for the cycle's own backoff.
    */
   async function sendBatch(events: OutboxEvent[]): Promise<PushResult[]> {
+    const context = { ...requestContext, deviceId: await readDeviceId(syncClient) };
     try {
       return await withTimeout(
         (signal) =>
           pushHandler(
             events.map((event) => readForPush(syncClient.contract, event)),
             signal,
-            requestContext
+            context
           ),
         requestTimeoutMs,
         "pushHandler"
@@ -368,38 +376,38 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
       .filter(({ id }) => eventsById.has(id))
       .sort((a, b) => sentOrder.get(a.id)! - sentOrder.get(b.id)!);
     const reconciliations = new Map<string, Reconciliation>();
-    let unreconciled = 0;
     for (const result of matched) {
       const event = eventsById.get(result.id);
       if (!event || result.success || result.retryable !== false) continue;
       const reconciliation = planReconciliation(syncClient.contract, event, result);
       if (reconciliation) reconciliations.set(result.id, reconciliation);
-      else unreconciled++;
     }
 
     const modelStores = [...new Set([...reconciliations.values()].map(({ storeName }) => storeName))];
     let synced = 0;
     let failed = 0;
-    let blockedRestores = 0;
+    let unreconciled = 0;
     await syncClient.withTransaction([OUTBOX_STORE, VERSION_META_STORE, ...modelStores], async (scope) => {
       const restores: RowRestore[] = [];
       for (const result of matched) {
+        if (!(await awaitsResult(scope, result.id))) continue;
         if (result.success) {
           await markSynced(scope, result.id);
           synced++;
         } else {
           await markFailed(scope, result.id, result.error ?? "unknown error", result.retryable);
           const reconciliation = reconciliations.get(result.id);
+          if (!reconciliation && result.retryable === false) unreconciled++;
           const restore = reconciliation && (await planRestore(scope, reconciliation));
           if (restore) restores.push(restore);
           failed++;
         }
       }
-      blockedRestores = await restoreRows(scope, restores);
+      unreconciled += await restoreRows(scope, restores);
       await pruneSyncedEvents(scope);
     });
     const retryableFailure = matched.some((result) => !result.success && result.retryable !== false);
-    return { synced, failed, unreconciled: unreconciled + blockedRestores, matched: matched.length, retryableFailure };
+    return { synced, failed, unreconciled, matched: matched.length, retryableFailure };
   }
 
   /** Requests one pull page, reporting a refused contract before rethrowing. */
