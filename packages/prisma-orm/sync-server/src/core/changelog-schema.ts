@@ -31,11 +31,12 @@ model Changelog {
 }
 
 model SyncRowVersion {
-  scopeKey String
-  model    String
-  keyPath  String
-  version  String
-  deviceId String?
+  scopeKey     String
+  model        String
+  keyPath      String
+  version      String
+  deviceId     String?
+  otherVersion String?
 
   @@id([scopeKey, model, keyPath])
 }

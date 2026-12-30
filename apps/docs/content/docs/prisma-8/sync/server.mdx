@@ -296,14 +296,13 @@ Events with the same `groupId` were queued by one local transaction. `applyPush`
 
 ### Stale edits are rejected
 
-Each event carries `baseVersion`, the last changelog id its client received for the row, or `null` if it received none. Before a write, the server compares it with the row's current version in the [`SyncRowVersion` table](#the-syncrowversion-table):
+Each event carries `baseVersion`, the last changelog id its client received for the row, or `null` if it received none. Before a write, the server compares it with the last version that another `deviceId` wrote, from the [`SyncRowVersion` table](#the-syncrowversion-table):
 
-| Current version                      | Result                                                      |
-| ------------------------------------ | ----------------------------------------------------------- |
-| None                                 | Applied. No push wrote the row since the table was created. |
-| Not newer than `baseVersion`         | Applied.                                                    |
-| Written by the same `deviceId`       | Applied.                                                    |
-| Newer, and written by another device | Rejected for good with `STALE_WRITE`.                       |
+| Last version of another device | Result                                                              |
+| ------------------------------ | ------------------------------------------------------------------- |
+| None                           | Applied. No other device wrote the row since the table was created. |
+| Not newer than `baseVersion`   | Applied.                                                            |
+| Newer than `baseVersion`       | Rejected for good with `STALE_WRITE`.                               |
 
 An event without `baseVersion`, or a request without `deviceId`, is applied without the check. A custom route must pass both from the request body. They can't widen what a user may write: ownership is still checked against `scopeKey`.
 
@@ -362,17 +361,18 @@ The config also adds a table with the current version of each synced row:
 
 ```prisma
 model SyncRowVersion {
-  scopeKey String
-  model    String
-  keyPath  String
-  version  String
-  deviceId String?
+  scopeKey     String
+  model        String
+  keyPath      String
+  version      String
+  deviceId     String?
+  otherVersion String?
 
   @@id([scopeKey, model, keyPath])
 }
 ```
 
-`version` is the id of the row's last changelog entry, and `deviceId` is the browser database that wrote it. A deleted row keeps its entry, so an old create can't bring it back. Don't delete entries when you clean up the changelog.
+`version` is the id of the row's last changelog entry, and `deviceId` is the browser database that wrote it. `otherVersion` is the last version that a different browser database wrote. A deleted row keeps its entry, so an old create can't bring it back. Don't delete entries when you clean up the changelog.
 
 Writes made outside sync update neither table.
 

@@ -339,7 +339,10 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
       const message = toSyncError(error).message;
       try {
         await syncClient.withTransaction([OUTBOX_STORE, VERSION_META_STORE], async (scope) => {
-          for (const { id } of events) await markFailed(scope, id, message);
+          for (const { id } of events) {
+            // Another tab can have settled the event meanwhile, and a rejected event must not become retryable again.
+            if (await awaitsResult(scope, id)) await markFailed(scope, id, message);
+          }
         });
       } catch (bookkeepingError) {
         // The transport failure is the one to report; failing to record it must not replace it.

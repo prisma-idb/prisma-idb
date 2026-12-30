@@ -88,12 +88,12 @@ A pull applies its rows in order. A later row can depend on an earlier one, so t
 
 Each row ends in one of four ways:
 
-| Outcome           | Meaning                                                                                                                                                                | Effect on the pull                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `applied`         | The row was written.                                                                                                                                                   | Continues. The cursor moves past it.                                 |
-| `already-applied` | The record already has a newer or equal change. This happens when a page is replayed after a crash, or when an earlier entry already carried the row's current record. | Continues. The cursor moves past it.                                 |
-| `invalid`         | The record or key fails the client contract. No retry can fix it. It is counted in `validationFailed`. Local data stays.                                               | Continues. The cursor moves past it.                                 |
-| halt              | The write failed (for example a full disk) or the record has a pending local change.                                                                                   | Stops. Later rows are not applied. The cursor stays before this row. |
+| Outcome           | Meaning                                                                                                                  | Effect on the pull                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `applied`         | The row was written.                                                                                                     | Continues. The cursor moves past it.                                 |
+| `already-applied` | The record already has a newer or equal change. This happens when a page is replayed after a crash.                      | Continues. The cursor moves past it.                                 |
+| `invalid`         | The record or key fails the client contract. No retry can fix it. It is counted in `validationFailed`. Local data stays. | Continues. The cursor moves past it.                                 |
+| halt              | The write failed (for example a full disk) or the record has a pending local change.                                     | Stops. Later rows are not applied. The cursor stays before this row. |
 
 The `pullcompleted` event reports `halted: true` when a pull stopped early. The next pull restarts at the halted row. A row for a model that is not in the client contract, such as one a migration removed, is skipped and consumed: the cursor moves past it, and it does not halt the pull. With the default `contractCheck`, the server refuses a pull from a client on an older contract with HTTP 409 before it sends any row, so an older client never consumes rows for a model it does not know yet. It keeps its cursor, emits `contractmismatch`, and pulls those rows after the user reloads onto the new contract. If you set `contractCheck: "off"`, the server sends the rows and an older client consumes them for good.
 

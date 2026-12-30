@@ -486,6 +486,23 @@ describe("the version of a restored row", () => {
     expect((await versionMeta(client, 'User::"u1"'))?.lastAppliedChangeId).toBe(changelogId(12));
   });
 
+  it("stays settled when this tab's own request then fails", async () => {
+    const { client } = await createTestSyncClient();
+    await asAccessors(client.orm)["users"]!.create({ id: "u1", name: "Alice" });
+    const worker = createSyncWorker({
+      syncClient: client,
+      pushHandler: async () => {
+        await syncOnce(client, stale);
+        throw new Error("timed out");
+      },
+      pullHandler: async () => lastPage(),
+    });
+    workers.push(worker);
+    await expect(worker.forceSync()).rejects.toThrow("timed out");
+
+    expect(await client.outbox.pendingCount()).toBe(0);
+  });
+
   it("can be older than the last pulled entry, which a skipped event wrote", async () => {
     const { client } = await createTestSyncClient();
     const log = { model: "User", keyPath: "u1", operation: "delete" as const, record: null };

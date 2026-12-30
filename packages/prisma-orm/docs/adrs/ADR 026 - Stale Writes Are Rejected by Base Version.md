@@ -29,7 +29,7 @@ Both cases are the same problem: the server can't tell whether a write was made 
 
 ### Server row versions
 
-- **A new server table, `SyncRowVersion`, holds the current version of each synced row:** scope, model, key, version (changelog id), and the device id that wrote it. It has one row per synced record, including deleted ones.
+- **A new server table, `SyncRowVersion`, holds the current version of each synced row:** scope, model, key, version (changelog id), the device id that wrote it, and the last version that any other device wrote. It has one row per synced record, including deleted ones.
 - **Versions belong to a scope.** Changelog ids only increase within a scope, and a rejection must not reveal that another user has a row with the same key.
 - **Push writes it in the same transaction as the changelog row,** under the scope lock that push already takes.
 - **A delete keeps its version row as a tombstone.** Without it, a re-sent create could bring a deleted row back.
@@ -43,7 +43,7 @@ For each event, the server locks the row, checks ownership, and then compares th
 | ---------------------------- | ------------------------------------------------------------------ |
 | None                         | Accept. The row predates this mechanism, or it is a new create.    |
 | Not newer than `baseVersion` | Accept. Nobody wrote the row since the client last saw it.         |
-| Written by the same device   | Accept. See "Why the same-device rule is safe".                    |
+| Written by the same device   | Compare `baseVersion` with the last version of another device.     |
 | Anything else                | Reject for good, with error `STALE_WRITE` and the server `record`. |
 
 An event without `baseVersion`, or a request without a device id, skips the check. That covers older clients and events queued before an upgrade.
@@ -67,13 +67,17 @@ The version doesn't say how far the client has read the changelog. That position
 - **Every rejection with a `record` also returns that row's version,** read in the same snapshot. The client stores it as `rowVersion` when it restores the row. Without this, the next local edit would carry the same old base and be rejected again until a pull caught up.
 - **Only the first answer to an event counts.** Two tabs can push the same event. Once one of them has settled it and pulled a newer row, the other's late answer doesn't replace that row.
 - **The version is stored only if the row is restored.** A row with a newer unsent edit is left alone, and that edit was made on the old row, so it must keep its old base.
-- **A successful push returns no version.** The same-device rule already accepts the device's later edits. The next pull brings the version, together with values the database computed.
+- **A successful push returns no version.** A device's own writes don't make its later edits stale. The next pull brings the version, together with values the database computed.
 
-## Why the same-device rule is safe
+## A device's own writes don't count
 
-A device often has several events for one row in its outbox. They all captured the same base before the first one was pushed. Without this rule, the second event would conflict with the first.
+A device often has several events for one row in its outbox. They all captured the same base before the first one was pushed. If the device's own first write counted, the second event would conflict with it. So an event is compared with the last version that any other device wrote.
 
-A device's write becomes the row's current version only after it passes the check. So if the current version belongs to this device, no other device has written the row since this device's base. Events are pushed in order, so a later event is never sent before an earlier one is confirmed.
+Accepting every event of the device that wrote last would be simpler, but it isn't safe. A request can arrive twice, for example from two tabs, and the second copy can be late:
+
+1. The phone's old edit is rejected, because the laptop changed the row.
+2. The phone takes the laptop's row, and the user edits it again. That edit is accepted, so the phone wrote last.
+3. The second copy of the old edit arrives. Its base is older than the laptop's version, so it is rejected again.
 
 ## What this fixes
 

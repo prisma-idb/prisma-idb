@@ -238,14 +238,33 @@ describe("two devices of one user", () => {
 });
 
 describe("the version check", () => {
-  it("knows a row under every spelling of its key", () => {
+  it("rejects a second, late copy of a rejected edit after the device edited the row again", async () => {
+    await push("phone", [
+      { id: "e0", entityType: "User", operation: "create", payload: { id: "u1", name: "Ann" }, baseVersion: null },
+    ]);
+    const [seen] = await changelogIds();
+    await push("laptop", [rename("e1", "Laptop", seen)]);
+    const old = rename("e2", "Old edit", seen);
+    const [answer] = await push("phone", [old]);
+    expect(answer).toMatchObject({ error: "STALE_WRITE" });
+    // All three were made offline on the laptop's row, so they carry its version.
+    const edits = ["First", "Second", "Third"].map((name) => rename(name, name, answer!.version));
+    expect((await push("phone", edits)).map((result) => result.success)).toEqual([true, true, true]);
+
+    expect(await push("phone", [old])).toMatchObject([{ success: false, error: "STALE_WRITE" }]);
+    expect(await serverName()).toBe("Third");
+  });
+
+  it.each([
+    ["pg/timestamptz-date@1", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00.000Z"],
+    ["pg/uuid@1", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"],
+  ])("knows a row under every spelling of its %s key", (codecId, first, second) => {
     const contract = structuredClone(testContract) as typeof testContract;
     const field = domainModelsAtDefaultNamespace(contract.domain)["User"]!.fields["id"]!;
-    Object.assign(field, { type: { kind: "scalar", codecId: "pg/timestamptz-date@1" } });
+    Object.assign(field, { type: { kind: "scalar", codecId } });
     const key = (text: string) => canonicalKey(contract, () => "id", "User", text);
 
-    expect(key("2026-01-01T00:00:00Z")).toBe("2026-01-01T00:00:00.000Z");
-    expect(key("2026-01-01T00:00:00.000Z")).toBe("2026-01-01T00:00:00.000Z");
+    expect(key(first)).toBe(key(second));
   });
 
   it("keeps a row deleted when an old create arrives again, and says so to the client", async () => {
