@@ -115,9 +115,11 @@ rebuildObjectStoreOp("todos", { keyPath: "seq", autoIncrement: true, orderBy: "c
 These rules apply:
 
 - **Order:** Rows are copied in ascending `orderBy` order, and ties follow the old key. `orderBy` takes one field or a list of fields. Without it, rows follow the old key.
-- **Existing key values:** A row that already has a value for the new key keeps it. An auto-increment key accepts only whole numbers.
+- **Decimal order:** `orderBy` sorts a `Decimal` field as text, so `"10"` comes before `"9"`. Order by another field if the numbering matters.
+- **Existing key values:** A row that already has a value for the new key keeps it. An auto-increment key accepts only whole numbers. If only some rows have a value, a new number can match one of them, and the upgrade aborts.
 - **Indexes:** The new store has the same indexes. To change one, add `createIndexOp` or `dropIndexOp` after the rebuild.
 - **Rows that don't fit:** The upgrade aborts if a row has no valid value for the new key or for `orderBy`, or if two rows have the same key. The database keeps its old version and its rows, and the new client can't open it. Preflight uses an empty database, so test the migration on real rows.
+- **Relations:** The rebuild doesn't change foreign keys in other stores. Keep those relations on the old key field, mark it `@unique`, and create its index in the same migration, for example `createIndexOp("todos", "id_unique", { keyPath: "id", unique: true })`.
 - **Synced models:** Don't rebuild their stores. Edits waiting to be sent, and the sync version metadata, still identify rows by the old key.
 
 To write the migration:

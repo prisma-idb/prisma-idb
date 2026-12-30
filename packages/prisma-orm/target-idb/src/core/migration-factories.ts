@@ -155,7 +155,7 @@ export function dropIndexOp(storeName: string, indexName: string): DropIndexOp {
  *
  * - The rebuilt store has the same indexes. Use `createIndexOp` and `dropIndexOp` to change them.
  * - With `autoIncrement`, rows without a key are numbered from 1 in the order they are copied.
- *   Pass `orderBy` to choose that order.
+ *   Pass `orderBy` to choose that order. It sorts `Decimal` fields as text, so `"10"` comes before `"9"`.
  * - The upgrade aborts if a row has no valid key, two rows share a key, or a row has no `orderBy` value.
  *
  * Don't rebuild the store of a synced model. Queued edits and version metadata keep the old key.

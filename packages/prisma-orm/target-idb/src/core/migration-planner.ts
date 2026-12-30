@@ -435,7 +435,8 @@ function planStoreRecordTransform(
         summary: `Cannot migrate incompatible key field "${name}" in store "${storeName}".`,
         why:
           `transformRecords cannot change key field "${name}". ` +
-          "Author a manual migration that drops and re-creates the store with the desired data flow.",
+          "To keep the rows, write a migration by hand. Convert the field with transformRecordsOp while another field " +
+          "is the store's key, and change the key with rebuildObjectStoreOp.",
       });
     } else {
       fields[name] = placeholder(`${newRecord.model}.${name}`);

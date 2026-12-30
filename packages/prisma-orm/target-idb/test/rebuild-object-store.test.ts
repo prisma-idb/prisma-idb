@@ -4,6 +4,7 @@ import { openAndUpgrade, readMarker } from "../src/core/apply-ddl-op";
 import {
   createIndexOp,
   createMarkerStoreOp,
+  coerce,
   createObjectStoreOp,
   rebuildObjectStoreOp,
   transformRecordsOp,
@@ -135,6 +136,34 @@ describe("rebuildObjectStore upgrades", () => {
       { seq: 2, id: "b" },
       { seq: 3, id: "new" },
     ]);
+  });
+
+  it("orders by every field of a list in turn", async () => {
+    const factory = await seed([
+      { id: "a", priority: 2, createdAt: day(1) },
+      { id: "b", priority: 1, createdAt: day(3) },
+      { id: "c", priority: 1, createdAt: day(2) },
+    ]);
+    await upgrade(factory, [
+      rebuildObjectStoreOp("todos", { keyPath: "seq", autoIncrement: true, orderBy: ["priority", "createdAt"] }),
+    ]);
+    expect((await inspect(factory)).rows).toEqual([
+      { seq: 1, id: "c", priority: 1, createdAt: day(2) },
+      { seq: 2, id: "b", priority: 1, createdAt: day(3) },
+      { seq: 3, id: "a", priority: 2, createdAt: day(1) },
+    ]);
+  });
+
+  it("converts a key field's type while another field is the key", async () => {
+    const factory = await seed([{ id: "10" }, { id: "9" }]);
+    await upgrade(factory, [
+      rebuildObjectStoreOp("todos", { keyPath: "temporaryKey", autoIncrement: true }),
+      transformRecordsOp("todos", { fields: { id: coerce("int") } }),
+      rebuildObjectStoreOp("todos", { keyPath: "id" }),
+      transformRecordsOp("todos", { removeFields: ["temporaryKey"] }),
+    ]);
+    expect(await inspect(factory)).toMatchObject({ keyPath: "id", indexes: INDEXES });
+    expect((await inspect(factory)).rows).toEqual([{ id: 9 }, { id: 10 }]);
   });
 
   it("rebuilds into a compound key and lets later operations use the new store", async () => {
