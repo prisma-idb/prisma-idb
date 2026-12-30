@@ -170,7 +170,9 @@ export function rebuildObjectStoreOp(
     label: `Rebuild object store "${storeName}" with key ${JSON.stringify(options.keyPath)}`,
     operationClass: "data",
     storeName,
-    ...options,
+    keyPath: options.keyPath,
+    ...(options.autoIncrement !== undefined && { autoIncrement: options.autoIncrement }),
+    ...(options.orderBy !== undefined && { orderBy: options.orderBy }),
   };
 }
 

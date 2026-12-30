@@ -22,7 +22,7 @@ Rows are copied one at a time, so memory use doesn't grow with the store.
 
 `orderBy` sorts the rows through a temporary index on the old store. The browser then orders the values by its own key rules, and the old key breaks ties. An index leaves out rows without a valid value, so the operation compares the counts first and aborts when they differ. Without this check, those rows would be lost.
 
-Any failure aborts the upgrade, which restores the old store, its rows and the markers. The error names the first row that doesn't fit.
+Any failure aborts the upgrade, which restores the old store, its rows and the markers. For a bad key, the error names the first row that doesn't fit. For `orderBy`, it gives the number of rows without a valid value.
 
 ## Consequences
 
