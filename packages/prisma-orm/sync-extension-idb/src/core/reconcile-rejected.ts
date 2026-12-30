@@ -74,9 +74,8 @@ export function planReconciliation<TContract extends IdbContract>(
 }
 
 /**
- * The wire key of `record`, read from its own key fields. The key cannot come
- * from `versionMetaId`: that id is JSON, which flattens native keys such as
- * `Uint8Array` into something the wire decoder rejects.
+ * Read the wire key from the record's key fields. Older metadata IDs can
+ * contain flattened byte arrays that the wire decoder rejects.
  */
 function wireKeyOf(keyPath: string | readonly string[], record: Record<string, unknown>): unknown {
   return typeof keyPath === "string" ? record[keyPath] : keyPath.map((field) => record[field]);
@@ -95,16 +94,19 @@ function wireKeyOf(keyPath: string | readonly string[], record: Record<string, u
  */
 export async function applyReconciliation(scope: IdbTransactionScope, reconciliation: Reconciliation): Promise<void> {
   const { storeName, versionMetaId, record } = reconciliation;
-  let meta = await getRecord<VersionMetaRecord>(scope, VERSION_META_STORE, versionMetaId);
+  const own = await getRecord<VersionMetaRecord>(scope, VERSION_META_STORE, versionMetaId);
+  let meta = own;
   const identity = reconciliation.identity;
   if (identity) {
     const key = meta
       ? nativeVersionMetaKey(identity.contract, identity.model, meta.key)
       : record && extractKeyFromRow(record, getKeyPath(identity.contract, identity.model));
     if (key !== undefined && key !== null)
-      meta = await resolveVersionMeta(scope, identity.contract, identity.model, key as IDBValidKey);
+      // An event queued before `Bytes` keys were written as base64 has its metadata only under its own id.
+      meta = (await resolveVersionMeta(scope, identity.contract, identity.model, key as IDBValidKey)) ?? meta;
   }
-  if (meta?.localChangePending) return;
+  // The two ids of a `Bytes` row have separate flags, and a queued edit sets only the flag of the id it carries.
+  if (own?.localChangePending || meta?.localChangePending) return;
   if (record !== null) {
     await putRecord(
       scope,
