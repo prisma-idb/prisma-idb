@@ -26,7 +26,7 @@ npx prisma-idb migration preflight
 
 Use `migration plan --out <path>` when your app imports the bundle from a different location. Run `migration contract-space` to repair or regenerate an existing bundle without planning a new package.
 
-App migration chains cannot repeat a storage hash. If a schema change returns to an earlier hash, `migration plan` reports an error before writing a package or updating the bundle.
+Migration chains cannot repeat a storage hash. If a schema change returns to an earlier hash, `migration plan` reports an error before writing a package or updating the bundle.
 
 Commit the new package, the new `migrations/snapshots/` entry and the regenerated files. The next time a user opens the app, the client applies the migration before resolving.
 
@@ -140,7 +140,7 @@ An extension, such as [sync](/docs/prisma-8/sync), ships its own object stores a
 
 Each chain's progress is recorded separately in the `_prisma_next_marker` store, under its own id (`"app"` for yours, `"idb-sync"` for sync). An app schema change and an extension update don't affect each other.
 
-If you're writing an extension, pass `--space <id>` to `migration plan` or `migration new` to write its packages under `migrations/<id>/` instead of `migrations/app/`.
+If you're writing an extension, pass `--space <id>` to `migration plan` or `migration new`. It writes the packages directly in the migrations folder, not in `migrations/app/`, so keep each extension's migrations in a folder of its own.
 
 ### Upgrade HTTP sync
 

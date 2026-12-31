@@ -102,6 +102,8 @@ export async function migrationNew(opts: MigrationNewOptions): Promise<number> {
         ]
       : []),
   ];
-  ctx.out(`Next steps:\n${steps.map((step, index) => `  ${index + 1}. ${step}\n`).join("")}`);
+  ctx.out(
+    `Next steps (repeat any --config, --contract or --migrations-dir you passed):\n${steps.map((step, index) => `  ${index + 1}. ${step}\n`).join("")}`
+  );
   return 0;
 }

@@ -12,6 +12,7 @@ import {
 import { planOriginOf, type MigrationMetadata } from "@prisma/orm-framework/components/control";
 import { computeMigrationHash } from "@prisma/orm-toolchain/migration-tools/hash";
 import { deriveProvidedInvariants } from "@prisma/orm-toolchain/migration-tools/invariants";
+import { structuredError } from "@prisma/orm-framework/utils/structured-error";
 import { dirname, join, relative } from "pathe";
 import { IDB_MIGRATION_MODULE } from "./generated-file-modules";
 import { generateContractSpace } from "./contract-space-codegen";
@@ -350,13 +351,13 @@ export async function readEmittedContract(
   return { raw: contractRaw, json: contractJson };
 }
 
-/** Reports whether an app migration to `toHash` would return to a contract the chain already passed. */
+/** Refuses, and reports, a migration to `toHash` that would return to a contract the chain already passed. */
 export function refuseRepeatedDestination(
   ctx: MigrationSpace,
   ordered: readonly ChainPackage[],
   toHash: string
 ): boolean {
-  if (!ctx.isAppSpace || !ordered.some((pkg) => pkg.metadata.to === toHash)) return false;
+  if (!ordered.some((pkg) => pkg.metadata.to === toHash)) return false;
   ctx.err(
     `${ctx.command}: destination ${toHash} already appears in the migration chain.\n` +
       "Repeated contract hashes are not supported because they create a cycle. No migration package was written.\n"
@@ -469,10 +470,25 @@ interface WritePackageInput {
   readonly logVerb: string;
 }
 
-/** Persists the migration artifacts and pins the head for extension spaces. */
+/**
+ * Persists the migration artifacts and pins the head for extension spaces. Throws
+ * `MIGRATION.DIR_EXISTS` before writing anything when the package folder is taken.
+ */
 export async function writeMigrationPackage(ctx: MigrationSpace, input: WritePackageInput): Promise<void> {
   const packageDir = join(ctx.targetDir, input.dirName);
-  await mkdir(packageDir, { recursive: true });
+  await mkdir(ctx.targetDir, { recursive: true });
+  try {
+    // Not recursive, so it fails instead of reusing another migration's folder.
+    await mkdir(packageDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const summary = `Migration folder ${ctx.dirLabel}${input.dirName} already exists. Pass a different --name.`;
+    throw structuredError("MIGRATION.DIR_EXISTS", summary, {
+      why: "A folder name holds the current minute and the migration's name, and another migration has both.",
+      fix: "Pass a different --name.",
+      cause: error,
+    });
+  }
 
   await writeFile(join(packageDir, "ops.json"), JSON.stringify(input.ops, null, 2), "utf-8");
   await writeFile(join(packageDir, "migration.json"), printMigrationMetadata(input.metadata), "utf-8");

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import idbTarget from "@prisma-idb/target-idb/pack";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineContract } from "../src/core/contract-builder";
 import { migrationNew } from "../src/core/migration-new";
 import { migrationPlan } from "../src/core/migration-plan";
@@ -24,6 +24,12 @@ function todoContract(key: "id" | "slug") {
     models: { Todo: { store: "todos", key, fields: { id: "String", slug: "String" } } },
   });
 }
+
+const withNote = defineContract({
+  family: idbFamily,
+  target: idbTarget,
+  models: { Todo: { store: "todos", key: "id", fields: { id: "String", slug: "String", note: "String?" } } },
+});
 
 let cwd: string;
 let migrationsDir: string;
@@ -118,6 +124,42 @@ describe("migrationNew", () => {
   });
 
   it.each([
+    { command: "new", run: migrationNew },
+    { command: "plan", run: migrationPlan },
+  ])("migration $command keeps a migration that already has the new one's folder name", async ({ run }) => {
+    // The folder name holds the minute and the slug, so two migrations can ask for the same one.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await emit(byId);
+      expect(await migrationPlan({ ...options(), name: "todos" })).toBe(0);
+      await emit(withNote);
+      const before = await files();
+      await expect(run({ ...options(), name: "todos" })).rejects.toMatchObject({
+        code: "MIGRATION.DIR_EXISTS",
+        message: expect.stringContaining("Pass a different --name"),
+      });
+      expect(await files()).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { command: "new", run: migrationNew },
+    { command: "plan", run: migrationPlan },
+  ])("migration $command refuses to return an extension to an earlier contract", async ({ run }) => {
+    await emit(byId);
+    expect(await migrationPlan(options("idb-sync"))).toBe(0);
+    await emit(withNote);
+    expect(await migrationPlan({ ...options("idb-sync"), name: "add_note" })).toBe(0);
+    await emit(byId);
+    const before = await files();
+    expect(await run({ ...options("idb-sync"), name: "revert" })).toBe(1);
+    expect(output).toContain("already appears in the migration chain");
+    expect(await files()).toEqual(before);
+  });
+
+  it.each([
     { name: "there are no migrations yet", chain: [], emitted: byId, message: "prisma-idb migration plan" },
     {
       name: "the contract is unchanged",
@@ -127,7 +169,7 @@ describe("migrationNew", () => {
     },
     {
       name: "the contract returns to an earlier one",
-      chain: [byId, { ...bySlug, storage: { ...byId.storage, storageHash: "second" } }],
+      chain: [byId, withNote],
       emitted: byId,
       message: "already appears in the migration chain",
     },
