@@ -73,12 +73,68 @@ export interface MigrationPlanOptions {
  * `--name` was required (incremental mode) and not supplied.
  */
 export async function migrationPlan(opts: MigrationPlanOptions): Promise<number> {
+  const space = await openMigrationSpace(opts, "migration plan");
+  if (space === undefined) return 1;
+  const { existingDirs, ...location } = space;
+  const ctx: SharedCtx = { ...opts, ...location };
+  const { out, err, isAppSpace, targetDir, dirLabel } = ctx;
+
+  let exitCode: number;
+  if (existingDirs.length === 0) {
+    err(
+      `migration plan: no existing migrations found under ${dirLabel} — generating a full baseline.\n` +
+        "If you expected an incremental migration, check --migrations-dir / your config's migrations.dir.\n"
+    );
+    exitCode = await planGreenfield(ctx);
+  } else {
+    exitCode = await planIncremental(ctx, existingDirs);
+  }
+  if (exitCode !== 0) return exitCode;
+  if (!isAppSpace) {
+    await addMissingFormatVersions(targetDir, existingDirs, out);
+    return 0;
+  }
+
+  return generateContractSpace({
+    migrationsDir: opts.migrationsDir,
+    contractPath: opts.contractPath,
+    outPath: opts.outPath ?? join(dirname(opts.contractPath), "contract-space.generated.ts"),
+    out,
+    err,
+  });
+}
+
+/** The options every command that writes a migration package takes. */
+type MigrationSpaceOptions = Pick<MigrationPlanOptions, "migrationsDir" | "contractPath" | "spaceId" | "out" | "err">;
+
+/** Where one contract space keeps its packages, and how the running command reports on it. */
+export interface MigrationSpace {
+  readonly migrationsDir: string;
+  readonly contractPath: string;
+  /** The command that is running. Prefixes every error message. */
+  readonly command: "migration plan" | "migration new";
+  readonly out: (line: string) => void;
+  readonly err: (line: string) => void;
+  readonly spaceId: string;
+  readonly isAppSpace: boolean;
+  readonly targetDir: string;
+  readonly dirLabel: string;
+}
+
+/**
+ * Locates a contract space's packages and lists the ones on disk. Returns `undefined` after
+ * reporting the problem when the space id is reserved.
+ */
+export async function openMigrationSpace(
+  opts: MigrationSpaceOptions,
+  command: MigrationSpace["command"]
+): Promise<(MigrationSpace & { readonly existingDirs: readonly string[] }) | undefined> {
   const out = opts.out ?? ((line: string) => process.stdout.write(line));
   const err = opts.err ?? ((line: string) => process.stderr.write(line));
   const spaceId = opts.spaceId ?? "app";
   if (spaceId === "snapshots") {
-    err('migration plan: spaceId "snapshots" is reserved for the contract-snapshot store and cannot be used.\n');
-    return 1;
+    err(`${command}: spaceId "snapshots" is reserved for the contract-snapshot store and cannot be used.\n`);
+    return undefined;
   }
   const isAppSpace = spaceId === "app";
   const targetDir = isAppSpace ? join(opts.migrationsDir, "app") : opts.migrationsDir;
@@ -107,42 +163,22 @@ export async function migrationPlan(opts: MigrationPlanOptions): Promise<number>
     // targetDir doesn't exist yet — expected for a fresh project.
   }
 
-  const ctx: SharedCtx = { ...opts, out, err, spaceId, isAppSpace, targetDir, dirLabel };
-
-  let exitCode: number;
-  if (existingDirs.length === 0) {
-    err(
-      `migration plan: no existing migrations found under ${dirLabel} — generating a full baseline.\n` +
-        "If you expected an incremental migration, check --migrations-dir / your config's migrations.dir.\n"
-    );
-    exitCode = await planGreenfield(ctx);
-  } else {
-    exitCode = await planIncremental(ctx, existingDirs);
-  }
-  if (exitCode !== 0) return exitCode;
-  if (!isAppSpace) {
-    await addMissingFormatVersions(targetDir, existingDirs, out);
-    return 0;
-  }
-
-  return generateContractSpace({
+  return {
     migrationsDir: opts.migrationsDir,
     contractPath: opts.contractPath,
-    outPath: opts.outPath ?? join(dirname(opts.contractPath), "contract-space.generated.ts"),
+    command,
     out,
     err,
-  });
+    spaceId,
+    isAppSpace,
+    targetDir,
+    dirLabel,
+    existingDirs,
+  };
 }
 
-/** Resolved paths and output hooks shared by baseline and incremental planning. */
-interface SharedCtx extends MigrationPlanOptions {
-  readonly out: (line: string) => void;
-  readonly err: (line: string) => void;
-  readonly spaceId: string;
-  readonly isAppSpace: boolean;
-  readonly targetDir: string;
-  readonly dirLabel: string;
-}
+/** The planning options with the resolved space. */
+type SharedCtx = MigrationPlanOptions & MigrationSpace;
 
 /** Plan a baseline for a fresh contract space and persist its migration package. */
 async function planGreenfield(ctx: SharedCtx): Promise<number> {
@@ -155,21 +191,9 @@ async function planGreenfield(ctx: SharedCtx): Promise<number> {
     return 1;
   }
 
-  let contractRaw: string;
-  let contractJson: unknown;
-  try {
-    contractRaw = await readFile(ctx.contractPath, "utf-8");
-    contractJson = JSON.parse(contractRaw);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      ctx.err(
-        `migration plan: contract.json not found at ${ctx.contractPath}.\n` +
-          "Run `prisma contract emit` first to generate the contract file.\n"
-      );
-      return 1;
-    }
-    throw err;
-  }
+  const emitted = await readEmittedContract(ctx);
+  if (emitted === undefined) return 1;
+  const { raw: contractRaw, json: contractJson } = emitted;
 
   const planner = new IdbMigrationPlanner();
   const planResult = planner.plan({
@@ -234,45 +258,54 @@ async function planGreenfield(ctx: SharedCtx): Promise<number> {
   return 0;
 }
 
-/** Resolve the chain head, compare its snapshot with the new contract, and persist the edge. */
-async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]): Promise<number> {
-  if (ctx.name === undefined) {
-    ctx.err("migration plan: --name <slug> is required when generating an incremental migration.\n");
-    return 2;
-  }
+/** A package's place in the chain. */
+interface ChainPackage {
+  readonly dirName: string;
+  readonly metadata: { readonly from: string | null; readonly to: string };
+}
 
-  const packages = new Map<string, { dirName: string; metadata: { from: string | null; to: string } }>();
+/**
+ * Reads the packages in chain order and the contract snapshot the newest one ends at. Returns
+ * `undefined` after reporting the problem when the chain or that snapshot can't be read.
+ */
+export async function readMigrationChain(
+  ctx: MigrationSpace,
+  existingDirs: readonly string[]
+): Promise<
+  { readonly ordered: readonly ChainPackage[]; readonly head: ChainPackage; readonly headContract: unknown } | undefined
+> {
+  const packages = new Map<string, ChainPackage>();
   for (const dirName of existingDirs) {
     const metaPath = join(ctx.targetDir, dirName, "migration.json");
     let metaRaw: string;
     try {
       metaRaw = await readFile(metaPath, "utf-8");
     } catch (err) {
-      ctx.err(`migration plan: cannot read ${metaPath} — ${err instanceof Error ? err.message : String(err)}\n`);
-      return 1;
+      ctx.err(`${ctx.command}: cannot read ${metaPath} — ${err instanceof Error ? err.message : String(err)}\n`);
+      return undefined;
     }
     let meta: { from: string | null; to: string };
     try {
       meta = JSON.parse(metaRaw) as { from: string | null; to: string };
     } catch (err) {
-      ctx.err(`migration plan: malformed ${metaPath} — ${err instanceof Error ? err.message : String(err)}\n`);
-      return 1;
+      ctx.err(`${ctx.command}: malformed ${metaPath} — ${err instanceof Error ? err.message : String(err)}\n`);
+      return undefined;
     }
     packages.set(dirName, { dirName, metadata: meta });
   }
 
-  let ordered: { dirName: string; metadata: { from: string | null; to: string } }[];
+  let ordered: ChainPackage[];
   try {
     ordered = chainOrderByMetadata(packages);
   } catch (err) {
-    ctx.err(`migration plan: migration chain is broken — ${err instanceof Error ? err.message : String(err)}\n`);
-    return 1;
+    ctx.err(`${ctx.command}: migration chain is broken — ${err instanceof Error ? err.message : String(err)}\n`);
+    return undefined;
   }
 
   const head = ordered[ordered.length - 1];
   if (head === undefined) {
-    ctx.err("migration plan: no valid migration packages could be read.\n");
-    return 1;
+    ctx.err(`${ctx.command}: no valid migration packages could be read.\n`);
+    return undefined;
   }
 
   const headSnapshotPath = join(ctx.migrationsDir, "snapshots", head.metadata.to, "contract.json");
@@ -283,16 +316,22 @@ async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]):
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       ctx.err(
-        `migration plan: head migration ${head.dirName} is inconsistent.\n` +
+        `${ctx.command}: head migration ${head.dirName} is inconsistent.\n` +
           `  migration.json claims to: ${head.metadata.to}\n` +
           `  but no store entry exists at ${relative(process.cwd(), headSnapshotPath)}\n` +
           "Regenerate the chain, or restore migrations/snapshots/ from source control.\n"
       );
-      return 1;
+      return undefined;
     }
     throw err;
   }
+  return { ordered, head, headContract: fromContractJson };
+}
 
+/** Reads the emitted contract, or returns `undefined` after reporting that it doesn't exist. */
+export async function readEmittedContract(
+  ctx: MigrationSpace
+): Promise<{ readonly raw: string; readonly json: unknown } | undefined> {
   let contractRaw: string;
   let contractJson: unknown;
   try {
@@ -301,13 +340,44 @@ async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]):
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       ctx.err(
-        `migration plan: contract.json not found at ${ctx.contractPath}.\n` +
+        `${ctx.command}: contract.json not found at ${ctx.contractPath}.\n` +
           "Run `prisma contract emit` first to generate the contract file.\n"
       );
-      return 1;
+      return undefined;
     }
     throw err;
   }
+  return { raw: contractRaw, json: contractJson };
+}
+
+/** Reports whether an app migration to `toHash` would return to a contract the chain already passed. */
+export function refuseRepeatedDestination(
+  ctx: MigrationSpace,
+  ordered: readonly ChainPackage[],
+  toHash: string
+): boolean {
+  if (!ctx.isAppSpace || !ordered.some((pkg) => pkg.metadata.to === toHash)) return false;
+  ctx.err(
+    `${ctx.command}: destination ${toHash} already appears in the migration chain.\n` +
+      "Repeated contract hashes are not supported because they create a cycle. No migration package was written.\n"
+  );
+  return true;
+}
+
+/** Resolve the chain head, compare its snapshot with the new contract, and persist the edge. */
+async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]): Promise<number> {
+  if (ctx.name === undefined) {
+    ctx.err("migration plan: --name <slug> is required when generating an incremental migration.\n");
+    return 2;
+  }
+
+  const chain = await readMigrationChain(ctx, existingDirs);
+  if (chain === undefined) return 1;
+  const { ordered, head, headContract: fromContractJson } = chain;
+
+  const emitted = await readEmittedContract(ctx);
+  if (emitted === undefined) return 1;
+  const { raw: contractRaw, json: contractJson } = emitted;
 
   // fromContract is never null here, so the planner never prepends the
   // _prisma_next_marker op — no stripping needed, unlike the greenfield path.
@@ -353,13 +423,7 @@ async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]):
     return 0;
   }
 
-  if (ctx.isAppSpace && ordered.some((pkg) => pkg.metadata.to === toHash)) {
-    ctx.err(
-      `migration plan: destination ${toHash} already appears in the migration chain.\n` +
-        "Repeated contract hashes are not supported because they create a cycle. No migration package was written.\n"
-    );
-    return 1;
-  }
+  if (refuseRepeatedDestination(ctx, ordered, toHash)) return 1;
 
   const timestamp = new Date();
   const dirName = formatMigrationDirName(timestamp, ctx.name);
@@ -406,7 +470,7 @@ interface WritePackageInput {
 }
 
 /** Persists the migration artifacts and pins the head for extension spaces. */
-async function writeMigrationPackage(ctx: SharedCtx, input: WritePackageInput): Promise<void> {
+export async function writeMigrationPackage(ctx: MigrationSpace, input: WritePackageInput): Promise<void> {
   const packageDir = join(ctx.targetDir, input.dirName);
   await mkdir(packageDir, { recursive: true });
 

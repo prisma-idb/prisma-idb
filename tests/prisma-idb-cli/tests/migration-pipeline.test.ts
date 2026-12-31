@@ -6,6 +6,7 @@
  *
  *   Phase 1 (baseline):  migration plan, preflight
  *   Phase 2 (add posts): migration plan --name, preflight
+ *   Phase 3 (by hand):   migration new --name
  *
  * What each command computes (baseline and incremental package contents, hashes, snapshots, the
  * `--name` requirement) is covered without a subprocess in `family-idb/test/migration-plan.test.ts`.
@@ -180,5 +181,24 @@ describe("migration pipeline e2e", { timeout: 120_000 }, () => {
       to: string;
     };
     expect(head).toMatchObject({ from: V1_STORAGE_HASH, to: V2_STORAGE_HASH });
+
+    // ── Phase 3: a migration to write by hand ────────────────────────────────
+
+    const refused = await cli(["migration", "new", "--name", "by_hand"], { cwd });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr).toContain("already ends at the emitted contract");
+
+    await writeRawContractJson(cwd, { ...CONTRACT_V2_WITH_POSTS, storage: { storageHash: "third" } });
+    const unnamedNew = await cli(["migration", "new"], { cwd });
+    expect(unnamedNew.stderr).toContain("--name <slug> is required");
+    expect(await getMigrationDirs(cwd)).toEqual(dirs);
+
+    const created = await cli(["migration", "new", "--name", "by_hand"], { cwd });
+    expect(created.exitCode).toBe(0);
+    expect(created.stderr).toMatch(/npx tsx migrations\/app\/\w+_by_hand\/migration\.ts/);
+    const byHandDir = (await getMigrationDirs(cwd)).find((dir) => dir.endsWith("_by_hand"))!;
+    expect(
+      JSON.parse(await readFile(join(cwd, "migrations", "app", byHandDir, "migration.json"), "utf-8"))
+    ).toMatchObject({ from: V2_STORAGE_HASH, to: "third" });
   });
 });

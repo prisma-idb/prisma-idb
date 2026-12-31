@@ -78,6 +78,28 @@ npx tsx migrations/app/<migration-folder>/migration.ts
 
 Run it again after every edit. Like `migration plan`, it warns if the migration drops a store. Then run `migration preflight`.
 
+## Write a migration by hand
+
+`migration plan` refuses some changes, such as a new key for an existing store. To write that migration yourself:
+
+1. Change the schema and run `npx prisma-idb contract emit`.
+2. Create an empty migration. It starts at your newest migration and ends at the emitted contract:
+
+   ```bash
+   npx prisma-idb migration new --name rekey-todos
+   ```
+
+3. Add the operations to the new `migration.ts`. They must cover every schema change since the last migration.
+4. Run the file, then bundle and check the migrations:
+
+   ```bash
+   npx tsx migrations/app/<migration-folder>/migration.ts
+   npx prisma-idb migration contract-space
+   npx prisma-idb migration preflight
+   ```
+
+Don't bundle the migration before you add its operations. A database that applies the empty version records the new contract, and never runs operations you add later.
+
 ## What's in a migration package
 
 ```txt
@@ -118,7 +140,7 @@ An extension, such as [sync](/docs/prisma-8/sync), ships its own object stores a
 
 Each chain's progress is recorded separately in the `_prisma_next_marker` store, under its own id (`"app"` for yours, `"idb-sync"` for sync). An app schema change and an extension update don't affect each other.
 
-If you're writing an extension, pass `--space <id>` to `migration plan` to write its packages under `migrations/<id>/` instead of `migrations/app/`.
+If you're writing an extension, pass `--space <id>` to `migration plan` or `migration new` to write its packages under `migrations/<id>/` instead of `migrations/app/`.
 
 ### Upgrade HTTP sync
 
@@ -126,7 +148,7 @@ After you upgrade, the HTTP sync worker fails a queued outbox event permanently 
 
 ## Command reference
 
-All three commands read `prisma.config.ts`, so the flags below are only needed to override it.
+All of these commands read `prisma.config.ts`, so the flags below are only needed to override it.
 
 | Command                                      | Flag                                                  | Default                            | Meaning                                                                                                                                                           |
 | -------------------------------------------- | ----------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -137,6 +159,8 @@ All three commands read `prisma.config.ts`, so the flags below are only needed t
 |                                              | `--backfill <Model.field>`, `--convert <Model.field>` | none                               | Leave a placeholder you fill for the field. Repeatable.                                                                                                           |
 |                                              | `--contract <path>`                                   | The config's contract output       | The emitted `contract.json`.                                                                                                                                      |
 |                                              | `--migrations-dir <path>`                             | The config's `migrations.dir`      | The migrations folder.                                                                                                                                            |
+| `migration new`                              | `--name <slug>`                                       | none                               | The package's folder name. Required.                                                                                                                              |
+|                                              | `--space`, `--contract`, `--migrations-dir`           | As above                           |                                                                                                                                                                   |
 | `migration plan`, `migration contract-space` | `--out <path>`                                        | Next to `contract.json`            | Where to write the generated module.                                                                                                                              |
 |                                              | `--contract`, `--migrations-dir`                      | As above                           |                                                                                                                                                                   |
 | `migration preflight`                        | `--migrations-dir <path>`                             | The config's `migrations.dir`      |                                                                                                                                                                   |

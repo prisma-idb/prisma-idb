@@ -3,7 +3,7 @@
  *
  * The CLI is a `@prisma/cli-engine` shell (`idbCommandFamily`, mounted via
  * `createCli`) — all migration-package commands live under a `migration`
- * group (`migration plan`, `migration contract-space`, `migration
+ * group (`migration plan`, `migration new`, `migration contract-space`, `migration
  * preflight`). Per the CLI Style Guide, explicit `--help` is DATA (stdout,
  * exit 0); help/usage printed as error decoration (unknown command) and
  * every structured failure land on stderr — confirmed empirically against
@@ -33,11 +33,12 @@ describe("prisma-idb (CLI surface)", () => {
     expect(stdout).toContain("migration");
   });
 
-  it("`migration --help` lists plan, contract-space, and preflight", async () => {
+  it("`migration --help` lists plan, new, contract-space, and preflight", async () => {
     const cwd = await setupTmpProject("cli-migration-help");
     const { stdout, exitCode } = await cli(["migration", "--help"], { cwd });
     expect(exitCode).toBe(0);
     expect(stdout).toContain("plan");
+    expect(stdout).toContain("Create an empty IDB migration package");
     expect(stdout).toContain("contract-space");
     expect(stdout).toContain("preflight");
   });

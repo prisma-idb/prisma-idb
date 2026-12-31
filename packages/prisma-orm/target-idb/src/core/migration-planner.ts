@@ -95,15 +95,18 @@ export function renderMigrationTs(input: {
   readonly fromHash: string | null;
   readonly toHash: string;
   readonly ops: readonly IdbDdlOp[];
+  /** The comment that stands in for the operations when `ops` is empty. */
+  readonly emptyComment?: string;
 }): string {
   const { fromHash, toHash, ops } = input;
+  const emptyComment = input.emptyComment ?? "No record or schema operations are needed for this migration.";
 
   const factoryImports = collectFactoryImports(ops);
   const importList = ["Migration", "MigrationCLI", ...factoryImports].join(", ");
 
   const operationsBlock =
     ops.length === 0
-      ? ["    return [", "      // No record or schema operations are needed for this migration.", "    ];"].join("\n")
+      ? ["    return [", `      // ${emptyComment}`, "    ];"].join("\n")
       : ["    return [", ops.map((op) => `      ${renderOpCall(op)},`).join("\n"), "    ];"].join("\n");
 
   return [
@@ -589,7 +592,12 @@ export class IdbMigrationPlanner implements MigrationPlanner<"idb", "idb"> {
       destination: { storageHash: toHash },
       operations: [],
       renderTypeScript() {
-        return renderMigrationTs({ fromHash, toHash, ops: [] });
+        return renderMigrationTs({
+          fromHash,
+          toHash,
+          ops: [],
+          emptyComment: "Add this migration's operations here, then run this file to write ops.json.",
+        });
       },
     };
   }
