@@ -60,7 +60,7 @@ This is the weakest of the reasons for a separate CLI. It would go away if the f
 
 This command creates a package with no operations, for a change the planner refuses. It differs from `prisma migration new` in the same way `plan` does: it starts from the newest migration on disk, while `prisma migration new` stops and asks for `--from`.
 
-It doesn't regenerate the contract-space module, as `migration plan` does. The browser would apply the empty migration, record the new contract hash and never run the operations the author adds later.
+It doesn't regenerate the contract-space module, as `migration plan` does. The browser would apply the empty migration, record the new contract hash and never run the operations the author adds later. For the same reason, `migration plan` and `migration contract-space` refuse to run while a migration has no operations and still has the comment that asks for them. Deleting the comment marks the migration as empty on purpose.
 
 ### `migration contract-space`
 

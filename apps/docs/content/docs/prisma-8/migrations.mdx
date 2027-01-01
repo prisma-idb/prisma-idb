@@ -98,7 +98,9 @@ Run it again after every edit. Like `migration plan`, it warns if the migration 
    npx prisma-idb migration preflight
    ```
 
-Don't bundle the migration before you add its operations. A database that applies the empty version records the new contract, and never runs operations you add later.
+Until you add the operations and run the file, `migration plan` and `migration contract-space` stop with an error. A database that applied the empty version would record the new contract, and never run operations you add later.
+
+If the migration needs no operations, delete the comment in `migration.ts` that asks for them. Both commands then accept it.
 
 ## What's in a migration package
 

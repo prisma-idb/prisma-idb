@@ -20,6 +20,7 @@ import { chainOrderByMetadata } from "./chain-order";
 import { addMissingFormatVersions } from "./migration-metadata";
 import { formatMigrationDirName } from "./migration-dir-name";
 import { resolveStatements, type StatementText } from "./resolve-statements";
+import { unwrittenMigrationProblem } from "./unwritten-migration";
 
 /** Input paths, naming, and output hooks for planning an on-disk migration. */
 export interface MigrationPlanOptions {
@@ -375,6 +376,15 @@ async function planIncremental(ctx: SharedCtx, existingDirs: readonly string[]):
   const chain = await readMigrationChain(ctx, existingDirs);
   if (chain === undefined) return 1;
   const { ordered, head, headContract: fromContractJson } = chain;
+  const problem = await unwrittenMigrationProblem(
+    ctx.targetDir,
+    ctx.dirLabel,
+    ordered.map((pkg) => pkg.dirName)
+  );
+  if (problem !== undefined) {
+    ctx.err(`migration plan: ${problem}`);
+    return 1;
+  }
 
   const emitted = await readEmittedContract(ctx);
   if (emitted === undefined) return 1;

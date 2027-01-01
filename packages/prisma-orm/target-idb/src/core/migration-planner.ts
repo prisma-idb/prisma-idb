@@ -80,6 +80,12 @@ function extractStorageHash(contract: unknown): string {
 // ── TypeScript scaffold renderer ──────────────────────────────────────────────
 
 /**
+ * The comment an empty migration has until its author replaces it with operations. The `prisma-idb`
+ * commands look for it to tell an unwritten migration from one that is empty on purpose.
+ */
+export const EMPTY_MIGRATION_COMMENT = "Add this migration's operations here, then run this file to write ops.json.";
+
+/**
  * Render a class-based `migration.ts` scaffold from a planner-derived ops
  * list plus the `describe()` identity bookends. The output is the
  * canonical authoring surface — identical in shape to vendor's Postgres
@@ -596,7 +602,7 @@ export class IdbMigrationPlanner implements MigrationPlanner<"idb", "idb"> {
           fromHash,
           toHash,
           ops: [],
-          emptyComment: "Add this migration's operations here, then run this file to write ops.json.",
+          emptyComment: EMPTY_MIGRATION_COMMENT,
         });
       },
     };

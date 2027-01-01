@@ -72,7 +72,12 @@ export { diffIdbSchema } from "../core/schema-diff";
 // ── Planner & runner ──────────────────────────────────────────────────────────
 
 export { IdbMigrationRunner } from "../core/migration-runner";
-export { IdbMigrationPlanner, contractToIdbSchema, renderMigrationTs } from "../core/migration-planner";
+export {
+  EMPTY_MIGRATION_COMMENT,
+  IdbMigrationPlanner,
+  contractToIdbSchema,
+  renderMigrationTs,
+} from "../core/migration-planner";
 export type { IdbMigrationPlanWithAuthoring } from "../core/migration-planner";
 
 // ── DDL apply helpers (shared by client-idb auto-migrate + family-idb preflight) ──

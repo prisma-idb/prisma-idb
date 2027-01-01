@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import idbTarget from "@prisma-idb/target-idb/pack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineContract } from "../src/core/contract-builder";
+import { generateContractSpace } from "../src/core/contract-space-codegen";
 import { migrationNew } from "../src/core/migration-new";
 import { migrationPlan } from "../src/core/migration-plan";
 import { runPreflight } from "../src/core/preflight";
@@ -111,6 +112,42 @@ describe("migrationNew", () => {
     await promisify(execFile)(process.execPath, ["--import", import.meta.resolve("tsx"), join(dir, "migration.ts")]);
     expect(await readJson(dir, "ops.json")).toHaveLength(2);
     expect(await preflight()).toBe(0);
+  });
+
+  const bundle = () => generateContractSpace({ ...options(), outPath: join(cwd, "contract-space.generated.ts") });
+
+  it.each([
+    { name: "plan with the same contract", emitted: bySlug, run: () => migrationPlan({ ...options(), name: "next" }) },
+    { name: "plan with a newer contract", emitted: withNote, run: () => migrationPlan({ ...options(), name: "next" }) },
+    { name: "contract-space", emitted: bySlug, run: bundle },
+    {
+      name: "plan for an extension",
+      emitted: withNote,
+      spaceId: "idb-sync",
+      run: () => migrationPlan({ ...options("idb-sync"), name: "next" }),
+    },
+  ])("$name writes nothing while the new migration has no operations", async ({ emitted, spaceId, run }) => {
+    await emit(byId);
+    expect(await migrationPlan(options(spaceId))).toBe(0);
+    await emit(bySlug);
+    expect(await migrationNew({ ...options(spaceId), name: "rekey" })).toBe(0);
+    await emit(emitted);
+    const before = await files();
+    output = "";
+    expect(await run()).toBe(1);
+    expect(output).toMatch(/_rekey has no operations yet/);
+    expect(await files()).toEqual(before);
+  });
+
+  it("bundles a migration that is empty on purpose, once its placeholder comment is gone", async () => {
+    await emit(byId);
+    expect(await migrationPlan(options())).toBe(0);
+    await emit(bySlug);
+    expect(await migrationNew({ ...options(), name: "rekey" })).toBe(0);
+    const file = join(await findPackage(join(migrationsDir, "app"), "rekey"), "migration.ts");
+    await writeFile(file, (await readFile(file, "utf-8")).replace(/\/\/ Add this migration's.*/, ""), "utf-8");
+    expect(await bundle()).toBe(0);
+    expect(await readFile(join(cwd, "contract-space.generated.ts"), "utf-8")).toContain("_rekey/ops.json");
   });
 
   it("creates an extension's migration next to its others and pins the new head", async () => {
