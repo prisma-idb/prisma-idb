@@ -92,7 +92,9 @@ describe("record shape migration planning", () => {
         expect.objectContaining({
           kind: "MIGRATION.CHANGE_CANNOT_BE_PLANNED",
           summary: expect.stringContaining('store "users"'),
-          why: expect.stringMatching(new RegExp(`key field "${field}".*transformRecordsOp.*rebuildObjectStoreOp`)),
+          why: expect.stringMatching(
+            new RegExp(`key field "${field}".*migration new.*transformRecordsOp.*rebuildObjectStoreOp`)
+          ),
         }),
       ],
     });

@@ -1,4 +1,4 @@
-# ADR 018: A separate `prisma-idb` CLI for three migration commands
+# ADR 018: A separate `prisma-idb` CLI for migration commands
 
 - **Status:** Accepted, meant to be temporary
 - **Date:** 2026-09-26
@@ -88,7 +88,7 @@ Package hashes prove that a migration has not changed since it was emitted. They
 
 ## Alternatives considered
 
-### Put all three jobs inside `prisma`, delegating to the family
+### Put these jobs inside `prisma`, delegating to the family
 
 This is the framework's model: one consistent set of commands, whose behaviour each database family supplies. Users don't have to learn different commands for different databases. We prefer this model. It would need three framework extension points that don't exist today:
 
@@ -108,7 +108,7 @@ Rejected for the reasons listed under `migration preflight` above.
 
 ## Consequences
 
-- An IndexedDB project uses two CLIs: `prisma` for `contract emit` and the read-only `migration` commands, and `prisma-idb` for the three commands above.
+- An IndexedDB project uses two CLIs: `prisma` for `contract emit` and the read-only `migration` commands, and `prisma-idb` for the commands above.
 - The framework still requires a `driver` in `prisma.config.ts`, even though no command can use one. IndexedDB projects pass the stub `@prisma-idb/driver-idb/control`. The target does not export a migration control driver because its CLI runner always refuses execution. Browser apply uses `openAndUpgrade` through the client factories.
 - The framework's control interface has no way to say "this can't run here". So for IndexedDB, `introspect`, `readSignature` and `readAllSignatures` return empty results, and `verify` and `sign` return a failure with the explanation in its summary. A proper "unsupported" result in the framework would be cleaner, and would avoid bugs like the `db sign` crash above. We have raised this upstream.
 - `fake-indexeddb` is a dependency of `family-idb` only because of preflight. The browser runtime never uses it.

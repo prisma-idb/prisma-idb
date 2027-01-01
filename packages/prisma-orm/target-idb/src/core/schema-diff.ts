@@ -71,7 +71,7 @@ export function diffIdbSchema(from: IdbSchemaDiffInput | null, to: IdbSchemaDiff
       throw new Error(
         `IDB does not support altering an existing store's keyPath. ` +
           `Store "${storeName}" keyPath changed from ${JSON.stringify(fromDef.keyPath)} to ${JSON.stringify(toDef.keyPath)}. ` +
-          `Write a migration by hand that changes it with rebuildObjectStoreOp, which keeps the rows.`
+          `Run "prisma-idb migration new --name <slug>" and change it there with rebuildObjectStoreOp, which keeps the rows.`
       );
     }
     if ((fromDef.autoIncrement ?? false) !== (toDef.autoIncrement ?? false)) {
@@ -79,7 +79,7 @@ export function diffIdbSchema(from: IdbSchemaDiffInput | null, to: IdbSchemaDiff
         `IDB does not support altering an existing store's autoIncrement flag. ` +
           `Store "${storeName}" autoIncrement changed from ${fromDef.autoIncrement ?? false} ` +
           `to ${toDef.autoIncrement ?? false}. ` +
-          `Write a migration by hand that changes it with rebuildObjectStoreOp, which keeps the rows.`
+          `Run "prisma-idb migration new --name <slug>" and change it there with rebuildObjectStoreOp, which keeps the rows.`
       );
     }
   }

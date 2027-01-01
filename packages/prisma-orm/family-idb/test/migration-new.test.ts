@@ -78,7 +78,7 @@ describe("migrationNew", () => {
     const bundle = await readFile(bundlePath, "utf-8");
 
     await emit(bySlug);
-    await expect(migrationPlan({ ...options(), name: "rekey" })).rejects.toThrow("keyPath");
+    await expect(migrationPlan({ ...options(), name: "rekey" })).rejects.toThrow("prisma-idb migration new");
     output = "";
     expect(await migrationNew({ ...options(), name: "rekey" })).toBe(0);
 
@@ -101,16 +101,13 @@ describe("migrationNew", () => {
 
     const source = await readFile(join(dir, "migration.ts"), "utf-8");
     const written = source
-      .replace("MigrationCLI }", "MigrationCLI, createObjectStoreOp, dropObjectStoreOp }")
-      .replace(
-        /\/\/ Add this migration's operations here.*/,
-        'dropObjectStoreOp("todos"), createObjectStoreOp("todos", { keyPath: "slug" }),'
-      );
+      .replace("MigrationCLI }", "MigrationCLI, rebuildObjectStoreOp }")
+      .replace(/\/\/ Add this migration's operations here.*/, 'rebuildObjectStoreOp("todos", { keyPath: "slug" }),');
     await writeFile(join(dir, "migration.ts"), written, "utf-8");
     await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), join(cwd, "node_modules"), "dir");
     await writeFile(join(cwd, "package.json"), JSON.stringify({ type: "module" }));
     await promisify(execFile)(process.execPath, ["--import", import.meta.resolve("tsx"), join(dir, "migration.ts")]);
-    expect(await readJson(dir, "ops.json")).toHaveLength(2);
+    expect(await readJson(dir, "ops.json")).toHaveLength(1);
     expect(await preflight()).toBe(0);
   });
 

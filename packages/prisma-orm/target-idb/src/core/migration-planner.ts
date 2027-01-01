@@ -435,8 +435,8 @@ function planStoreRecordTransform(
         summary: `Cannot migrate incompatible key field "${name}" in store "${storeName}".`,
         why:
           `transformRecords cannot change key field "${name}". ` +
-          "To keep the rows, write a migration by hand. Convert the field with transformRecordsOp while another field " +
-          "is the store's key, and change the key with rebuildObjectStoreOp.",
+          'To keep the rows, run "prisma-idb migration new --name <slug>" and write the migration there. Convert the ' +
+          "field with transformRecordsOp while another field is the store's key, and change the key with rebuildObjectStoreOp.",
       });
     } else {
       fields[name] = placeholder(`${newRecord.model}.${name}`);
