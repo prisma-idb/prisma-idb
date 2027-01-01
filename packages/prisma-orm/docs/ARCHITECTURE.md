@@ -143,6 +143,8 @@ developer edits schema.prisma
   │     writes migrations/app/<timestamp>_<slug>/{migration.ts, migration.json, ops.json}
   │     writes migrations/snapshots/<storageHash>/{contract.json, contract.d.ts}
   │     warns on stderr if the migration drops a store
+  │     (for a change it refuses, migration new writes the same files with no
+  │     operations, and the developer adds them to migration.ts)
   │
   ├── prisma-idb migration contract-space
   │     writes contract-space.generated.ts, which imports every package
@@ -291,7 +293,7 @@ The authoring frontends remain separate: `psl-interpreter.ts` reads PSL and `con
 
 `schema-ir.ts` describes the store layout used by introspection and verification. `schema-verify.ts` compares that layout. `chain-order.ts` orders migration packages by metadata for both contract-space generation and preflight. CLI commands in `src/cli/migration/` own paths, config loading and output; the implementation lives in `src/core/`.
 
-`family-idb` is never imported by browser code. The `prisma-idb` binary has three commands, `migration plan`, `migration contract-space` and `migration preflight`, described in [ADR 018](adrs/ADR%20018%20-%20Separate%20prisma-idb%20CLI.md).
+`family-idb` is never imported by browser code. The `prisma-idb` binary has four migration commands, `migration plan`, `migration new`, `migration contract-space` and `migration preflight`, described in [ADR 018](adrs/ADR%20018%20-%20Separate%20prisma-idb%20CLI.md).
 
 The `prisma` CLI's commands that need a live database can't work for IndexedDB. The family answers them without failing the type contract: `verify` and `sign` return a failure whose summary explains why, and `introspect` and the marker reads return empty results.
 

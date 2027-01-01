@@ -3,12 +3,14 @@ import { defineCommandFamily } from "@prisma/cli-engine";
 import { contractEmitCommand } from "./contract-emit";
 import { ormConfigSection } from "./config-section";
 import { migrationContractSpaceCommand } from "./migration/contract-space";
+import { migrationNewCommand } from "./migration/new";
 import { migrationPlanCommand } from "./migration/plan";
 import { migrationPreflightCommand } from "./migration/preflight";
 
 const commands: Readonly<Record<string, AnyCommand>> = {
   "contract emit": contractEmitCommand,
   "migration plan": migrationPlanCommand,
+  "migration new": migrationNewCommand,
   "migration contract-space": migrationContractSpaceCommand,
   "migration preflight": migrationPreflightCommand,
 };

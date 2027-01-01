@@ -3,6 +3,7 @@ import type { MigrationMetadata } from "@prisma/orm-framework/components/control
 import { dirname, join, relative } from "pathe";
 import { chainOrderByMetadata, type ChainablePackage } from "./chain-order";
 import { addMissingFormatVersions, readMigrationMetadata } from "./migration-metadata";
+import { unwrittenMigrationProblem } from "./unwritten-migration";
 
 /**
  * Options for {@link generateContractSpace}.
@@ -43,7 +44,8 @@ interface LoadedPackage extends ChainablePackage {
  * the head ref for the app space comes from the latest package's `to`.)
  *
  * Idempotent: re-running produces byte-identical output (modulo
- * migration package list changes). Exit code 0 on success.
+ * migration package list changes). Exit code 0 on success, or 1, with nothing
+ * written, when a migration still waits for its author to add operations.
  */
 export async function generateContractSpace(opts: GenerateContractSpaceOptions): Promise<number> {
   const out = opts.out ?? ((line: string) => process.stdout.write(line));
@@ -56,12 +58,15 @@ export async function generateContractSpace(opts: GenerateContractSpaceOptions):
   // Throws, before anything is written, on a broken chain or an unreadable package:
   // a package left out would leave the generated head on an earlier migration.
   const packages = await loadPackages(appDir);
+  const dirNames = packages.map((pkg) => pkg.dirName);
 
-  await addMissingFormatVersions(
-    appDir,
-    packages.map((pkg) => pkg.dirName),
-    out
-  );
+  const problem = await unwrittenMigrationProblem(appDir, `${relative(process.cwd(), appDir)}/`, dirNames);
+  if (problem !== undefined) {
+    err(`migration contract-space: ${problem}`);
+    return 1;
+  }
+
+  await addMissingFormatVersions(appDir, dirNames, out);
 
   // Warn when no packages exist — the output module will have an empty
   // migrations list, which breaks createAutoMigratingIdbClient

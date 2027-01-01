@@ -459,7 +459,7 @@ describe("IdbMigrationPlanner", () => {
     expect(plan.operations).toHaveLength(0);
     const src = plan.renderTypeScript("@prisma-idb/target-idb/migration");
     expect(src).toContain("export default class M extends Migration");
-    expect(src).toContain("No record or schema operations are needed");
+    expect(src).toContain("Add this migration's operations here");
     expect(src).toContain("MigrationCLI.run(import.meta.url, M)");
   });
 

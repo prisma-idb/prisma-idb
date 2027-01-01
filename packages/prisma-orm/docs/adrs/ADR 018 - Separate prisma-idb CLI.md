@@ -2,16 +2,17 @@
 
 - **Status:** Accepted, meant to be temporary
 - **Date:** 2026-09-26
-- **Updated:** 2026-10-04: preflight verifies the replayed schema by default. 2026-11-24: preflight replays through the browser's upgrade, so it also writes markers, and it fails when there are no migration packages.
+- **Updated:** 2026-10-04: preflight verifies the replayed schema by default. 2026-11-24: preflight replays through the browser's upgrade, so it also writes markers, and it fails when there are no migration packages. 2026-12-31: added `migration new`.
 - **Area:** Migrations, CLI
 
 ## Summary
 
-IndexedDB lives only in the browser, so the `prisma` CLI, which runs in Node, has no database to connect to. Most `prisma` commands still work for an IndexedDB project. Three jobs have no upstream equivalent, so a small companion CLI, `prisma-idb`, provides them:
+IndexedDB lives only in the browser, so the `prisma` CLI, which runs in Node, has no database to connect to. Most `prisma` commands still work for an IndexedDB project. Some jobs have no upstream equivalent, or need a different default, so a small companion CLI, `prisma-idb`, provides them:
 
 | Command                               | What it does                                                                    |
 | ------------------------------------- | ------------------------------------------------------------------------------- |
 | `prisma-idb migration plan`           | Plans the next migration, starting from the newest migration on disk.           |
+| `prisma-idb migration new`            | Creates an empty migration to write by hand.                                    |
 | `prisma-idb migration contract-space` | Bundles the migrations into a TypeScript module the browser can import.         |
 | `prisma-idb migration preflight`      | Replays migrations in memory and verifies the schema against the head snapshot. |
 
@@ -39,11 +40,11 @@ Checked against the `prisma` CLI 8.0.0-rc.7 on 2026-09-26, using `apps/prisma-or
 - `prisma db verify`, `db init` and `db update` fail with a message explaining that IndexedDB only exists in the browser. The error codes are the framework's generic ones (`CONTRACT.VERIFY_FAILED`, `MIGRATION.RUNNER_FAILED`).
 - `prisma db sign` currently fails with `CLI.INTERNAL_ERROR` instead of that message. This is a bug.
 
-Both CLIs read the same `prisma.config.ts`. The three `prisma-idb` commands only use the standard `orm` section (`contract.output` and `migrations.dir`). There is no IndexedDB-specific config.
+Both CLIs read the same `prisma.config.ts`. The `prisma-idb` migration commands only use the standard `orm` section (`contract.output` and `migrations.dir`). There is no IndexedDB-specific config.
 
 ## Decision
 
-Ship the three commands as a separate binary, `prisma-idb`, in `@prisma-idb/family-idb`. It is built on `@prisma/cli-engine`, the same engine as `prisma`, so help text, `--json` output and exit codes behave the same way.
+Ship these commands as a separate binary, `prisma-idb`, in `@prisma-idb/family-idb`. It is built on `@prisma/cli-engine`, the same engine as `prisma`, so help text, `--json` output and exit codes behave the same way.
 
 ### `migration plan`
 
@@ -53,7 +54,13 @@ This is safe for IndexedDB and would not be safe for a server database. A server
 
 The command also takes `--space <id>` to plan migrations for an extension's contract space, such as `sync-extension-idb`'s. See [ADR 011](ADR%20011%20-%20No%20Migration%20Materialization%20for%20IDB%20Extensions.md).
 
-This is the weakest of the three reasons for a separate CLI. It would go away if the framework let a family choose the default `--from` when there is no `db` ref.
+This is the weakest of the reasons for a separate CLI. It would go away if the framework let a family choose the default `--from` when there is no `db` ref.
+
+### `migration new`
+
+This command creates a package with no operations, for a change the planner refuses. It differs from `prisma migration new` in the same way `plan` does: it starts from the newest migration on disk, while `prisma migration new` stops and asks for `--from`.
+
+It doesn't regenerate the contract-space module, as `migration plan` does. The browser would apply the empty migration, record the new contract hash and never run the operations the author adds later. For the same reason, `migration plan` and `migration contract-space` refuse to run while a migration has no operations and still has the comment that asks for them. Deleting the comment marks the migration as empty on purpose.
 
 ### `migration contract-space`
 

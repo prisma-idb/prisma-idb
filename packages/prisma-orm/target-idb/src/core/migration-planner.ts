@@ -80,6 +80,12 @@ function extractStorageHash(contract: unknown): string {
 // ── TypeScript scaffold renderer ──────────────────────────────────────────────
 
 /**
+ * The comment an empty migration has until its author replaces it with operations. The `prisma-idb`
+ * commands look for it to tell an unwritten migration from one that is empty on purpose.
+ */
+export const EMPTY_MIGRATION_COMMENT = "Add this migration's operations here, then run this file to write ops.json.";
+
+/**
  * Render a class-based `migration.ts` scaffold from a planner-derived ops
  * list plus the `describe()` identity bookends. The output is the
  * canonical authoring surface — identical in shape to vendor's Postgres
@@ -95,15 +101,18 @@ export function renderMigrationTs(input: {
   readonly fromHash: string | null;
   readonly toHash: string;
   readonly ops: readonly IdbDdlOp[];
+  /** The comment that stands in for the operations when `ops` is empty. */
+  readonly emptyComment?: string;
 }): string {
   const { fromHash, toHash, ops } = input;
+  const emptyComment = input.emptyComment ?? "No record or schema operations are needed for this migration.";
 
   const factoryImports = collectFactoryImports(ops);
   const importList = ["Migration", "MigrationCLI", ...factoryImports].join(", ");
 
   const operationsBlock =
     ops.length === 0
-      ? ["    return [", "      // No record or schema operations are needed for this migration.", "    ];"].join("\n")
+      ? ["    return [", `      // ${emptyComment}`, "    ];"].join("\n")
       : ["    return [", ops.map((op) => `      ${renderOpCall(op)},`).join("\n"), "    ];"].join("\n");
 
   return [
@@ -589,7 +598,12 @@ export class IdbMigrationPlanner implements MigrationPlanner<"idb", "idb"> {
       destination: { storageHash: toHash },
       operations: [],
       renderTypeScript() {
-        return renderMigrationTs({ fromHash, toHash, ops: [] });
+        return renderMigrationTs({
+          fromHash,
+          toHash,
+          ops: [],
+          emptyComment: EMPTY_MIGRATION_COMMENT,
+        });
       },
     };
   }

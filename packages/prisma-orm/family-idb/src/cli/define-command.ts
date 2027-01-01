@@ -19,7 +19,7 @@ function normalizeError(error: unknown): CliStructuredError {
 }
 
 /**
- * These 3 commands are IDB-specific (fake-indexeddb, IdbMigrationPlanner) —
+ * These commands are IDB-specific (fake-indexeddb, IdbMigrationPlanner) —
  * pointing them at a non-IDB `prisma.config.ts` would fail confusingly deep
  * inside that logic rather than with a clear, actionable error. `orm`'s own
  * config section is family-agnostic by design (ADR 150), so this guard is

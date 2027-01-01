@@ -8,17 +8,18 @@ npm install --save-dev @prisma-idb/family-idb
 
 ## The `prisma-idb` CLI
 
-IndexedDB only exists in the browser, so three migration jobs need their own commands:
+IndexedDB only exists in the browser, so these migration jobs need their own commands:
 
 | Command                               | Does                                                                                                                           |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `prisma-idb migration plan`           | Plans the next migration from the newest one on disk. Warns if it deletes data.                                                |
+| `prisma-idb migration new`            | Creates an empty migration to write by hand, for a change `migration plan` refuses.                                            |
 | `prisma-idb migration contract-space` | Bundles the migrations into a module the browser imports.                                                                      |
 | `prisma-idb migration preflight`      | Replays migrations in memory, verifies the schema against the head snapshot, and checks that the emitted contract is the head. |
 
 `migration plan` accepts `--rename Model.old:Model.new` to keep a renamed field's values, and `--rename Old:New` for a model rename that keeps its store. `--backfill Model.field` and `--convert Model.field` leave a placeholder for you to fill in the migration file.
 
-All three commands read `prisma.config.ts`. See [Migrations](https://prisma-idb.dev/docs/prisma-8/migrations).
+All of these commands read `prisma.config.ts`. See [Migrations](https://prisma-idb.dev/docs/prisma-8/migrations).
 
 ## Entry points
 
