@@ -185,7 +185,7 @@ describe("applyPushEvent", () => {
       { id: "evt1", operation: "create", payload: { id: "u1", name: "Ann" } },
       "User",
       check,
-      "u1"
+      { scopeKey: "u1", deviceId: undefined }
     );
     expect(result).toEqual({ id: "evt1", success: true });
     expect(await ormRootFor(db, "User").first({ id: "u1" })).toEqual({ id: "u1", name: "Ann" });
@@ -219,7 +219,7 @@ describe("applyPushEvent", () => {
       { id: "evt2", operation: "delete", payload: { key: "b1" } },
       "Board",
       check,
-      "u1"
+      { scopeKey: "u1", deviceId: undefined }
     );
     expect(result).toEqual({ id: "evt2", success: false, error: "SCOPE_VIOLATION", retryable: false });
     expect(await ormRootFor(db, "Board").first({ id: "b1" })).not.toBeNull();
@@ -247,7 +247,7 @@ describe("applyPushEvent", () => {
       { id: "evt1", operation: "create", payload: { id: "t1", boardId: "b1", dueAt: "2026-01-02T03:04:05.000Z" } },
       "Todo",
       check,
-      "u1"
+      { scopeKey: "u1", deviceId: undefined }
     );
     expect(created).toEqual({ id: "evt1", success: true });
     expect((await ormRootFor(db, "Todo").first({ id: "t1" }))?.["dueAt"]).toEqual(new Date("2026-01-02T03:04:05.000Z"));
@@ -259,7 +259,7 @@ describe("applyPushEvent", () => {
       { id: "evt2", operation: "update", payload: { key: "t1", patch: { dueAt: "2026-02-03T04:05:06.000Z" } } },
       "Todo",
       check,
-      "u1"
+      { scopeKey: "u1", deviceId: undefined }
     );
     expect(updated).toEqual({ id: "evt2", success: true });
     expect((await ormRootFor(db, "Todo").first({ id: "t1" }))?.["dueAt"]).toEqual(new Date("2026-02-03T04:05:06.000Z"));
@@ -279,7 +279,7 @@ describe("applyPushEvent", () => {
       { id: "evt1", operation: "update", payload: { key: "u1", patch: { name: "Changed" } } },
       "User",
       check,
-      "u1"
+      { scopeKey: "u1", deviceId: undefined }
     );
     expect(result).toEqual({ id: "evt1", success: true });
     expect(await ormRootFor(db, "User").first({ id: "u1" })).toEqual({ id: "u1", name: "Ann" }); // untouched
@@ -294,7 +294,7 @@ describe("applyPushEvent", () => {
       { id: "evt3", operation: "create", payload: {} },
       "Ghost",
       { kind: "unknown-model" },
-      "u1"
+      { scopeKey: "u1", deviceId: undefined }
     );
     expect(result).toEqual({ id: "evt3", success: false, error: "Unknown model", retryable: false });
   });

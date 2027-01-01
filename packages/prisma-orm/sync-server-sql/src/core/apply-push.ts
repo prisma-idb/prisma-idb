@@ -1,7 +1,7 @@
-import type { GetKeyField, SyncServer, SyncPushEvent, SyncServerContract } from "@prisma-idb/sync-server";
+import type { GetKeyField, SyncServer, SyncServerContract } from "@prisma-idb/sync-server";
 import type { ContractMismatchOutcome } from "./contract-check-gate";
 import { applyPushEventDecoded, applyPushGroup, decodeFailureResult, decodeWireEvent } from "./push";
-import type { GroupedEvent, SqlPushResult } from "./push";
+import type { DecodedPushEvent, GroupedEvent, SqlPushResult } from "./push";
 import type { ModelWritePolicies } from "./write-policy";
 import { violatesWritePolicy } from "./write-policy";
 import { withCurrentRecord } from "./rejected-record";
@@ -25,6 +25,8 @@ export interface SqlPushWireEvent {
   readonly payload: unknown;
   /** Set by a client whose local transaction queued several events. They are applied or rejected as one. */
   readonly groupId?: string | null | undefined;
+  /** The row's version the client's edit was made on, or `null` if it never received the row. Absent: not checked. */
+  readonly baseVersion?: string | null | undefined;
 }
 
 /** A push batch with its authenticated scope, contract identity, and optional size limit. */
@@ -32,6 +34,8 @@ export interface ApplyPushInput {
   readonly events: readonly SqlPushWireEvent[];
   /** The authenticated caller's scope (e.g. the session's user id) — never taken from the request body. */
   readonly scopeKey: string;
+  /** The browser database that sent the events, from the request body. Without it, no event is checked for being stale. */
+  readonly deviceId?: string | undefined;
   /** @default DEFAULT_MAX_PUSH_BATCH_SIZE */
   readonly maxBatchSize?: number;
   /** The client's storage hash, as it sent it. Checked against the server's before anything is applied. */
@@ -83,7 +87,8 @@ export async function applyPush(
   input: ApplyPushInput,
   writePolicies: ModelWritePolicies = {}
 ): Promise<ApplyPushOutcome> {
-  const { events, scopeKey, maxBatchSize = DEFAULT_MAX_PUSH_BATCH_SIZE } = input;
+  const { events, scopeKey, deviceId, maxBatchSize = DEFAULT_MAX_PUSH_BATCH_SIZE } = input;
+  const origin = { scopeKey, deviceId };
 
   if (events.length > maxBatchSize) {
     return { ok: false, reason: "batch-too-large", maxBatchSize, received: events.length };
@@ -119,13 +124,13 @@ export async function applyPush(
     const [first] = unit;
     let unitResults: readonly SqlPushResult[];
     if (unit.length > 1) {
-      unitResults = await applyPushGroup(db, contract, getKeyField, first.groupId!, unit.map(prepared), scopeKey);
+      unitResults = await applyPushGroup(db, contract, getKeyField, first.groupId!, unit.map(prepared), origin);
     } else {
       const single = prepared(first);
       unitResults = [
         "failure" in single
           ? single.failure
-          : await applyPushEventDecoded(db, contract, getKeyField, single.event, single.check, scopeKey),
+          : await applyPushEventDecoded(db, contract, getKeyField, single.event, single.check, origin),
       ];
     }
     for (const [index, event] of unit.entries()) {
@@ -165,8 +170,8 @@ function decodeWireEvents(
   contract: SyncServerContract,
   getKeyField: GetKeyField,
   events: readonly SqlPushWireEvent[]
-): { pushEvents: SyncPushEvent[]; resolved: Map<string, SqlPushResult> } {
-  const pushEvents: SyncPushEvent[] = [];
+): { pushEvents: DecodedPushEvent[]; resolved: Map<string, SqlPushResult> } {
+  const pushEvents: DecodedPushEvent[] = [];
   const resolved = new Map<string, SqlPushResult>();
   for (const event of events) {
     try {

@@ -24,6 +24,7 @@ export const syncContract = defineContract({
         retryable: "Boolean",
         versionMetaId: "String?",
         groupId: "String?",
+        baseVersion: "String?",
       },
       indexes: {
         byCreatedAt: { keyPath: "createdAt", unique: false },
@@ -42,6 +43,7 @@ export const syncContract = defineContract({
         model: "String",
         key: "Json",
         lastAppliedChangeId: "String?",
+        rowVersion: "String?",
         localChangePending: "Boolean",
       },
     },

@@ -23,6 +23,7 @@ const handlers = createSqlSync({
 });
 // These tests push no events through the client transport, so it never reads the contract's fields.
 const context = {
+  deviceId: "device-1",
   storageHash: testSyncServer.clientStorageHash,
   contract: testClientContract as unknown as IdbContract,
 };
@@ -159,7 +160,7 @@ describe("sync HTTP handlers", () => {
 
     const pulled = await big.pull(new Request(`https://sync.test/pull?storageHash=${storageHash}`));
     expect(pulled.status).toBe(200);
-    const { logs } = (await pulled.json()) as { logs: { record: unknown }[] };
+    const { logs } = (await pulled.json()) as { logs: { changelogId: string; record: unknown }[] };
     expect(logs.map((log) => log.record)).toEqual([
       { id: "1", name: "Ann" },
       { id: "11", ownerId: "1", name: "first" },
@@ -176,6 +177,7 @@ describe("sync HTTP handlers", () => {
         error: "SCOPE_VIOLATION",
         retryable: false,
         record: { id: "11", ownerId: "1", name: "first" },
+        version: logs[1]!.changelogId,
       },
     ]);
   });

@@ -54,7 +54,8 @@ export interface SqlSyncAdapter {
     event: SqlPushEvent,
     model: string,
     check: PushCheck,
-    scopeKey: string
+    scopeKey: string,
+    deviceId?: string
   ): Promise<SqlPushResult>;
   /**
    * Reads the authorized row and its ownership in one snapshot. Requires `syncServer`
@@ -134,11 +135,11 @@ export function createSqlSyncAdapter<
   return {
     getKeyField: (model) => getKeyField(contract, model),
     toSyncPushPayload,
-    applyPushEvent: async (db, event, model, check, scopeKey) => {
+    applyPushEvent: async (db, event, model, check, scopeKey, deviceId) => {
       if (violatesWritePolicy(writePolicies, model, event)) {
         return { id: event.id, success: false, error: "WRITE_POLICY_VIOLATION", retryable: false };
       }
-      return applyPushEventImpl(db, contract, getKeyField, event, model, check, scopeKey);
+      return applyPushEventImpl(db, contract, getKeyField, event, model, check, { scopeKey, deviceId });
     },
     resolvePullRecord: async (db, model, check, keyPath, operation) => {
       const server = requireSyncServer("resolvePullRecord");

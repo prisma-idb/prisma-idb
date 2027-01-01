@@ -13,6 +13,7 @@ export type {
   IdbKeyGetPlan,
   IdbGetAllPlan,
   IdbPutPlan,
+  IdbCopyFrom,
   IdbUpdatePlan,
   IdbDeletePlan,
   IdbScanWritePlan,

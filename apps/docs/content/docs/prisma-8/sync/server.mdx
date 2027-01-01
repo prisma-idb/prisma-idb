@@ -129,14 +129,14 @@ Returned pull and rejected-push records contain only top-level fields from the c
 
 The package also exports `sqlGetKeyField`, `DEFAULT_MAX_PUSH_BATCH_SIZE` (1000) and `DEFAULT_PULL_LIMIT` (50), plus the adapter's option, input and result types.
 
-| Member                                                                   | Result                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `applyPush(db, { events, scopeKey, clientStorageHash?, maxBatchSize? })` | Validates and applies events in order. Returns `{ ok: true, results }` through the first retryable failure. Rejects oversized batches and duplicate event ids before any writes. The default maximum is 1000 events.    |
-| `pull(db, { scopeKey, clientStorageHash?, lastChangelogId?, limit? })`   | Reads the next page, checks current ownership and resolves each record. Returns `{ ok: true, logs, hasMore }`; `hasMore` is true if more changes follow the page. The default page size is 50. The cursor is exclusive. |
-| `getKeyField(model)`                                                     | The model's primary-key field.                                                                                                                                                                                          |
-| `toSyncPushPayload(operation, payload, keyField)`                        | Maps a decoded payload to the shape `validatePush` expects.                                                                                                                                                             |
-| `applyPushEvent(db, event, model, check, scopeKey)`                      | Checks ownership, writes the record and inserts its `Changelog` row in one transaction. Repeated event ids do not apply twice.                                                                                          |
-| `resolvePullRecord(db, model, check, keyPath, operation)`                | Returns the current record with only client-contract fields if the user still owns it, or `null`. Needs `syncServer`.                                                                                                   |
+| Member                                                                              | Result                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `applyPush(db, { events, scopeKey, deviceId?, clientStorageHash?, maxBatchSize? })` | Validates and applies events in order. Returns `{ ok: true, results }` through the first retryable failure. Rejects oversized batches and duplicate event ids before any writes. The default maximum is 1000 events.    |
+| `pull(db, { scopeKey, clientStorageHash?, lastChangelogId?, limit? })`              | Reads the next page, checks current ownership and resolves each record. Returns `{ ok: true, logs, hasMore }`; `hasMore` is true if more changes follow the page. The default page size is 50. The cursor is exclusive. |
+| `getKeyField(model)`                                                                | The model's primary-key field.                                                                                                                                                                                          |
+| `toSyncPushPayload(operation, payload, keyField)`                                   | Maps a decoded payload to the shape `validatePush` expects.                                                                                                                                                             |
+| `applyPushEvent(db, event, model, check, scopeKey, deviceId?)`                      | Checks ownership, writes the record and inserts its `Changelog` row in one transaction. Repeated event ids do not apply twice.                                                                                          |
+| `resolvePullRecord(db, model, check, keyPath, operation)`                           | Returns the current record with only client-contract fields if the user still owns it, or `null`. Needs `syncServer`.                                                                                                   |
 
 `db` is your Prisma 8 SQL client. It must have `.transaction(fn)` and `.orm.public.<Model>`. Resolve `scopeKey` from the authenticated session, never the request body or query string.
 
@@ -294,6 +294,18 @@ Events with the same `groupId` were queued by one local transaction. `applyPush`
 - **Rows the user can't reach.** An update or delete whose row is gone or belongs to another user is skipped with `SCOPE_VIOLATION`, and the rest of the group still applies.
 - **Custom push handlers.** Send each event's `groupId`. Without it, events are applied one by one, and a rejected delete can leave its cascaded children deleted.
 
+### Stale edits are rejected
+
+Each event carries `baseVersion`, the last changelog id its client received for the row, or `null` if it received none. Before a write, the server compares it with the last version that another `deviceId` wrote, from the [`SyncRowVersion` table](#the-syncrowversion-table):
+
+| Last version of another device | Result                                                              |
+| ------------------------------ | ------------------------------------------------------------------- |
+| None                           | Applied. No other device wrote the row since the table was created. |
+| Not newer than `baseVersion`   | Applied.                                                            |
+| Newer than `baseVersion`       | Rejected for good with `STALE_WRITE`.                               |
+
+An event without `baseVersion`, or a request without `deviceId`, is applied without the check. A custom route must pass both from the request body. They can't widen what a user may write: ownership is still checked against `scopeKey`.
+
 ### Rejected events carry the server's row
 
 `applyPush` adds a `record` field to a non-retryable failure when it can read the row's current state for `scopeKey`, as `pull` would return it. The server runs the same ownership check as `pull`, so `record` never exposes a row the caller could not already pull. The client replaces its rejected local write with `record`. Serialize it the same way you serialize pulled records.
@@ -301,7 +313,9 @@ Events with the same `groupId` were queued by one local transaction. `applyPush`
 - **The row.** `record` is the row the caller can see.
 - **`null`.** The row is deleted, belongs to another user, or has a finite key that PostgreSQL `float4` would round. For the last case, the client removes the rejected local key without affecting the rounded row.
 
-`record` is absent when the server cannot read the row: the key cannot be decoded or the model is unknown. The lower-level `applyPushEvent` never sets it.
+`version` is the version of that row, and is absent if the row has none. The client bases its next edit on it.
+
+`record` is absent when the server cannot read the row: the key cannot be decoded or the model is unknown. The lower-level `applyPushEvent` never sets either field.
 
 For required Postgres `Json` fields (`pg/json@1` and `pg/jsonb@1`), wire `null` is written as JSON null. Nullable JSON fields retain the ORM's SQL NULL behavior.
 
@@ -311,7 +325,7 @@ A pull reads the changelog page, records and ownership chains in one transaction
 
 Each page holds one connection while it resolves records and ownership hops in sequence. Lower `pullLimit` if pages are slow or the connection pool is small. Pass the top-level Prisma 8 SQL client to `pull` and `resolvePullRecord`. A custom `db` must open a top-level transaction and honor `{ isolationLevel: "RepeatableRead" }`. A Prisma transaction scope cannot open the required snapshot.
 
-Ordinary pull logs include `record`, with `null` signaling a delete or revoked ownership. When key decoding throws `KEYPATH_VALIDATION_FAILURE`, `pull` returns `validationError: "KEYPATH_VALIDATION_FAILURE"` and omits `record`. `applyPull` skips those entries, counts them as validation failures and advances the cursor without changing local records or version metadata. This marker does not cover every malformed key: a root-model ownership rejection can return `record: null` before decoding, so the client deletes its local copy.
+Ordinary pull logs include `record`, with `null` signaling a delete or revoked ownership. If the record is newer than the log entry, `version` says which entry it is current with. When key decoding throws `KEYPATH_VALIDATION_FAILURE`, `pull` returns `validationError: "KEYPATH_VALIDATION_FAILURE"` and omits `record`. `applyPull` skips those entries, counts them as validation failures and advances the cursor without changing local records or version metadata. This marker does not cover every malformed key: a root-model ownership rejection can return `record: null` before decoding, so the client deletes its local copy.
 
 ## The `Changelog` model
 
@@ -341,6 +355,27 @@ model Changelog {
 
 Keep the server's migrations in their own folder, such as `migrations-postgres/`, separate from the browser's `migrations/`. They're separate histories for separate databases.
 
+### The `SyncRowVersion` table
+
+The config also adds a table with the current version of each synced row:
+
+```prisma
+model SyncRowVersion {
+  scopeKey     String
+  model        String
+  keyPath      String
+  version      String
+  deviceId     String?
+  otherVersion String?
+
+  @@id([scopeKey, model, keyPath])
+}
+```
+
+`version` is the id of the row's last changelog entry, and `deviceId` is the browser database that wrote it. `otherVersion` is the last version that a different browser database wrote. A deleted row keeps its entry, so an old create can't bring it back. Don't delete entries when you clean up the changelog.
+
+Writes made outside sync update neither table.
+
 ### Custom server contract configuration
 
 `defineConfig` from `@prisma-idb/sync-server/postgres` wraps `sqlContractWithSync` from `@prisma-idb/sync-server/schema`. Use the schema helper when you need options the wrapper does not expose. Other SQL targets require your own sync adapter. The example passes the contract to Prisma's own PostgreSQL config. Install `@prisma/orm-postgres` and `@prisma/orm-target-postgres` to use it.
@@ -367,7 +402,7 @@ export default definePrismaConfig({
 });
 ```
 
-For your own schema pipeline, `prepareSqlSchemaWithSync` takes schema text and returns it with the `idb` attributes removed, each plain `Decimal` read as text, and the `Changelog` added. `injectChangelogModelSql` only adds the `Changelog`.
+For your own schema pipeline, `prepareSqlSchemaWithSync` takes schema text and returns it with the `idb` attributes removed, each plain `Decimal` read as text, and the `Changelog` and `SyncRowVersion` models added. `injectChangelogModelSql` only adds those models.
 
 ## Upgrade a database to Prisma 8.0.1
 

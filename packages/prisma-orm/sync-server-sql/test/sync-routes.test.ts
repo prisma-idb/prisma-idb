@@ -438,6 +438,7 @@ describe("pull", () => {
       orm: {
         public: {
           Changelog: ormRootFor(db, "Changelog"),
+          SyncRowVersion: ormRootFor(db, "SyncRowVersion"),
           User: ormRootFor(db, "User"),
           Todo: ormRootFor(db, "Todo"),
           Board: { first: vi.fn().mockRejectedValue(error) },

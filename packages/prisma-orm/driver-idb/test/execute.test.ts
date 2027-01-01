@@ -1063,3 +1063,62 @@ describe("scan-write (delete)", () => {
     expect(all).toHaveLength(0);
   });
 });
+
+// ── copyFrom ──────────────────────────────────────────────────────────────────
+
+describe("copyFrom", () => {
+  let db: IDBDatabase;
+
+  beforeEach(async () => {
+    db = await openTestDb(dbName(), [USERS_STORE, POSTS_STORE]);
+    await seedStore(db, "users", [ALICE]);
+  });
+  afterEach(() => db.close());
+
+  const copyFrom = (key: string) => ({ storeName: "users", key, fields: { authorName: "name", missing: "nope" } });
+
+  it.each(["add", "put"] as const)("%s takes the fields an earlier op of the batch wrote", async (kind) => {
+    const rows = await executeIdbPlan(db, {
+      meta: META,
+      kind: "batch",
+      storeNames: ["users", "posts"],
+      ops: [
+        { meta: META, kind: "update", storeName: "users", key: "u1", patch: { name: "Alicia" } },
+        {
+          meta: META,
+          kind,
+          storeName: "posts",
+          record: { id: "p1", authorName: null, missing: null },
+          copyFrom: copyFrom("u1"),
+        },
+      ],
+    });
+
+    const stored = await executeIdbPlan(db, { meta: META, kind: "key-get", storeName: "posts", key: "p1" });
+    expect(stored).toEqual([{ id: "p1", authorName: "Alicia" }]);
+    expect(rows[1]).toEqual(stored[0]);
+  });
+
+  it("copies in a plan of its own, outside a batch", async () => {
+    const rows = await executeIdbPlan(db, {
+      meta: META,
+      kind: "add",
+      storeName: "posts",
+      record: { id: "p1" },
+      copyFrom: copyFrom("u1"),
+    });
+    expect(rows).toEqual([{ id: "p1", authorName: "Alice" }]);
+  });
+
+  it("keeps the record's own values when the source record doesn't exist", async () => {
+    const batch = (key: string): IdbBatchPlan => ({
+      meta: META,
+      kind: "batch",
+      storeNames: ["users", "posts"],
+      ops: [
+        { meta: META, kind: "add", storeName: "posts", record: { id: key, authorName: null }, copyFrom: copyFrom(key) },
+      ],
+    });
+    expect(await executeIdbPlan(db, batch("gone"))).toEqual([{ id: "gone", authorName: null }]);
+  });
+});

@@ -75,9 +75,11 @@ async function readPendingEvents(scope: IdbTransactionScope): Promise<OutboxEven
   return (
     (await scanStore(scope, OUTBOX_STORE))
       // Older outbox rows may lack nullable fields. Normalize reads without a backfill.
-      .map(
-        (event) => absentAsNull(syncContract as unknown as IdbContract, "OutboxEvent")(event) as unknown as OutboxEvent
-      )
+      .map((stored) => {
+        const event = absentAsNull(syncContract as unknown as IdbContract, "OutboxEvent")(stored);
+        // A missing base version is unknown, while `null` says the client never received the row.
+        return { ...event, baseVersion: stored["baseVersion"] } as unknown as OutboxEvent;
+      })
       .filter(isPending)
       .sort((a, b) => at(a.createdAt) - at(b.createdAt))
   );
@@ -232,6 +234,15 @@ async function clearLocalChangePending(scope: IdbTransactionScope, versionMetaId
   const meta = await getRecord(scope, VERSION_META_STORE, versionMetaId);
   if (!meta) return;
   await putRecord(scope, VERSION_META_STORE, { ...meta, localChangePending: false });
+}
+
+/**
+ * Whether the event still waits for its result. Two tabs can send the same event. The first answer settles it,
+ * and a pull can then bring a newer row, which the second answer must not replace.
+ */
+export async function awaitsResult(scope: IdbTransactionScope, id: string): Promise<boolean> {
+  const event = await getRecord<OutboxEvent>(scope, OUTBOX_STORE, id);
+  return event !== undefined && isPending(event);
 }
 
 /** Mark an outbox event as successfully synced. */

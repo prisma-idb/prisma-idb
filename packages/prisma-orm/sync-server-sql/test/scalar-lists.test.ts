@@ -84,6 +84,13 @@ it("round-trips scalar-list codecs through Postgres HTTP push, pull and rejected
   ]);
   expect(rejected.status).toBe(200);
   expect(await rejected.json()).toEqual([
-    { id: "move", success: false, error: "SCOPE_VIOLATION", retryable: false, record: wire },
+    {
+      id: "move",
+      success: false,
+      error: "SCOPE_VIOLATION",
+      retryable: false,
+      record: wire,
+      version: expect.any(String),
+    },
   ]);
 });

@@ -321,24 +321,51 @@ function withGeneratedKey(
   return { ...record, [store.keyPath]: key };
 }
 
+/** Passes `write` the plan's record, with the fields of `copyFrom` read from their source record first. */
+function withCopiedFields(
+  store: IDBObjectStore,
+  plan: IdbAddPlan | IdbPutPlan,
+  onError: OnError,
+  write: (record: Row) => void
+): void {
+  const { copyFrom, record } = plan;
+  if (copyFrom === undefined) return write(record);
+  const code = plan.kind === "add" ? "ADD_FAILED" : "PUT_FAILED";
+  const req = store.transaction.objectStore(copyFrom.storeName).get(copyFrom.key);
+  req.onsuccess = guardCallback(plan, code, plan.kind, onError, () => {
+    const source = req.result as Row | undefined;
+    const copied: Row = { ...record };
+    for (const [field, sourceField] of source ? Object.entries(copyFrom.fields) : []) {
+      if (source![sourceField] === undefined) delete copied[field];
+      else copied[field] = source![sourceField];
+    }
+    write(copied);
+  });
+  req.onerror = () => onError(opError("KEY_GET_FAILED", plan, `${plan.kind} (copy phase)`, req.error));
+}
+
 /** Insert without overwriting, then echo any generated inline key. */
 function execAdd(store: IDBObjectStore, plan: IdbAddPlan, onComplete: OnComplete, onError: OnError): void {
   // Use the optional out-of-line key when provided; otherwise IDB derives the
   // key from the record via the store's keyPath.
-  const req = plan.key !== undefined ? store.add(plan.record, plan.key) : store.add(plan.record);
-  // Echo the record back — IDB has no RETURNING clause.
-  req.onsuccess = () => onComplete([withGeneratedKey(store, plan.record, req.result)]);
-  req.onerror = () => onError(opError("ADD_FAILED", plan, "add", req.error));
+  withCopiedFields(store, plan, onError, (record) => {
+    const req = plan.key !== undefined ? store.add(record, plan.key) : store.add(record);
+    // Echo the record back — IDB has no RETURNING clause.
+    req.onsuccess = () => onComplete([withGeneratedKey(store, record, req.result)]);
+    req.onerror = () => onError(opError("ADD_FAILED", plan, "add", req.error));
+  });
 }
 
 /** Replace or insert a record and echo any generated inline key. */
 function execPut(store: IDBObjectStore, plan: IdbPutPlan, onComplete: OnComplete, onError: OnError): void {
   // Use the optional out-of-line key when provided; otherwise IDB derives the
   // key from the record via the store's keyPath.
-  const req = plan.key !== undefined ? store.put(plan.record, plan.key) : store.put(plan.record);
-  // Echo the record back — IDB has no RETURNING clause.
-  req.onsuccess = () => onComplete([withGeneratedKey(store, plan.record, req.result)]);
-  req.onerror = () => onError(opError("PUT_FAILED", plan, "put", req.error));
+  withCopiedFields(store, plan, onError, (record) => {
+    const req = plan.key !== undefined ? store.put(record, plan.key) : store.put(record);
+    // Echo the record back — IDB has no RETURNING clause.
+    req.onsuccess = () => onComplete([withGeneratedKey(store, record, req.result)]);
+    req.onerror = () => onError(opError("PUT_FAILED", plan, "put", req.error));
+  });
 }
 
 /** Read, merge, and write a patch in one transaction while preserving primary-key identity. */

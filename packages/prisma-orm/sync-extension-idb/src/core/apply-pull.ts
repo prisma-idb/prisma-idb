@@ -202,6 +202,9 @@ async function applyLog<TContract extends IdbContract>(
         model: log.model,
         key: identity.metaKey,
         lastAppliedChangeId: log.changelogId,
+        // The record can include later changes. Their logs are still applied in turn: one can be a delete that
+        // runs referential actions, and an action can remove this row again before its own next log.
+        rowVersion: log.version ?? log.changelogId,
         localChangePending: false,
       } satisfies VersionMetaRecord);
 

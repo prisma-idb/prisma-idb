@@ -19,13 +19,20 @@ export const pushEventSchema = z.object({
   payload: z.unknown(),
   /** Events that share a group id were written by one local transaction, and are applied or rejected as one. */
   groupId: z.string().nullish(),
+  /**
+   * The row's version when the client made this edit, or `null` if the client never received the row.
+   * Absent if the version is unknown, as for every event of an older client. The event is then applied without a check.
+   */
+  baseVersion: z.string().nullish(),
 });
 /** The validated wire shape of one pushed event. */
 export type PushEventBody = z.infer<typeof pushEventSchema>;
 
-/** A push endpoint's full request body, as sent by `SyncWorkerOptions.pushHandler` (`{ storageHash, events }`). */
+/** A push endpoint's full request body, as sent by `SyncWorkerOptions.pushHandler` (`{ storageHash, deviceId, events }`). */
 export const pushRequestBodySchema = z.object({
   storageHash: z.string(),
+  /** Identifies the browser database the events come from. Without it, no event is checked for being stale. */
+  deviceId: z.string().optional(),
   events: z.array(pushEventSchema),
 });
 /** The validated wire shape of a push batch. */
@@ -51,6 +58,8 @@ export const pushResultSchema = z.object({
    * rejected local write with it.
    */
   record: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** The version of the row in `record`. The client's next edit of the row is based on it. */
+  version: z.string().optional(),
 });
 /** The validated wire result for one pushed event. */
 export type PushResultBody = z.infer<typeof pushResultSchema>;
@@ -70,6 +79,8 @@ const pullLogIdentitySchema = z.object({
 export const logWithRecordSchema = z.union([
   pullLogIdentitySchema.extend({
     record: z.record(z.string(), z.unknown()).nullable(),
+    /** The version of `record`, if it is newer than this entry. A local edit of the row is based on it. */
+    version: z.string().optional(),
     validationError: z.never().optional(),
   }),
   pullLogIdentitySchema.extend({

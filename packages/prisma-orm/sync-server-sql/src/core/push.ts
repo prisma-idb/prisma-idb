@@ -11,6 +11,8 @@ import {
 import { lockRow, lockingRowReader } from "./row-lock";
 import { lockEvent } from "./scope-lock";
 import { appendChangelogRow, isEventApplied } from "./changelog";
+import { canonicalKey, isStale, writeRowVersion } from "./row-version";
+import type { PushOrigin } from "./row-version";
 import { isDeterministicWriteFailure, sqlState } from "./sqlstate";
 import { assertFloat4KeyFits, reviveWireValues, WireValidationError } from "./wire-values";
 
@@ -27,6 +29,13 @@ export interface SqlPushEvent {
   readonly id: string;
   readonly operation: "create" | "update" | "delete";
   readonly payload: unknown;
+  /** The row's version the client's edit was made on (see `isStale`). */
+  readonly baseVersion?: string | null | undefined;
+}
+
+/** A decoded event, with the base version its write is checked against. */
+export interface DecodedPushEvent extends SyncPushEvent {
+  readonly baseVersion: string | null | undefined;
 }
 
 /** The application result for one event, including retry and reconciliation information. */
@@ -42,6 +51,8 @@ export interface SqlPushResult {
    * read it (an undecodable key or an unknown model).
    */
   readonly record?: Record<string, unknown> | null;
+  /** The version of the row in `record`. Absent if no push of this scope wrote the row since versions exist. */
+  readonly version?: string;
 }
 
 // Prisma 8 rc.12 short-circuits bare null parameters to SQL NULL before
@@ -117,7 +128,7 @@ export function decodeWireEvent(
   getKeyField: GetKeyField,
   model: string,
   event: SqlPushEvent
-): SyncPushEvent {
+): DecodedPushEvent {
   let keyField: string | undefined;
   try {
     keyField = getKeyField(contract, model);
@@ -133,6 +144,7 @@ export function decodeWireEvent(
     operation: event.operation,
     payload: decodedPayload,
     wireKey: keyField === undefined ? undefined : wirePayload[keyField],
+    baseVersion: event.baseVersion,
   };
 }
 
@@ -171,21 +183,21 @@ export async function applyPushEvent(
   event: SqlPushEvent,
   model: string,
   check: PushCheck,
-  scopeKey: string
+  origin: PushOrigin
 ): Promise<SqlPushResult> {
   if (isRejected(check)) return rejectedResult(event.id, check);
-  let decoded: SyncPushEvent;
+  let decoded: DecodedPushEvent;
   try {
     decoded = decodeWireEvent(contract, getKeyField, model, event);
   } catch (err) {
     return decodeFailureResult(event.id, err);
   }
-  return applyPushEventDecoded(db, contract, getKeyField, decoded, check, scopeKey);
+  return applyPushEventDecoded(db, contract, getKeyField, decoded, check, origin);
 }
 
 /** A decoded event with the parents its write must check, prepared before any transaction opens. */
 interface PreparedEvent {
-  readonly event: SyncPushEvent;
+  readonly event: DecodedPushEvent;
   readonly check: Exclude<PushCheck, RejectedCheck>;
   readonly parents: ReturnType<typeof prepareParentReferenceChecks>;
 }
@@ -194,7 +206,7 @@ interface PreparedEvent {
 function prepareEvent(
   contract: SyncServerContract,
   getKeyField: GetKeyField,
-  event: SyncPushEvent,
+  event: DecodedPushEvent,
   check: PushCheck
 ): PreparedEvent | { readonly rejection: SqlPushResult } {
   if (isRejected(check)) return { rejection: rejectedResult(event.id, check) };
@@ -217,9 +229,15 @@ function prepareEvent(
 /**
  * `hidden` is an update or delete whose row doesn't exist or isn't the caller's. The two are one
  * outcome, so nothing built on it can tell a caller that someone else's row exists. `refused` is a
- * write that would put a row outside the caller's scope or under a parent they can't reach.
+ * write that would put a row outside the caller's scope or under a parent they can't reach. `stale`
+ * is a write to a row that another device changed after the version the write is based on.
+ * `missing` is an update or delete of the caller's own root row when it doesn't exist. It succeeds
+ * and changes nothing.
  */
-type WriteOutcome = "written" | "hidden" | "refused";
+type WriteOutcome = "written" | "missing" | "hidden" | "refused" | "stale";
+
+/** The outcomes that let the transaction continue, and are logged. */
+type LoggedOutcome = Exclude<WriteOutcome, "refused" | "stale">;
 
 /**
  * Authorizes, then writes, one event's model row inside `tx`.
@@ -234,6 +252,7 @@ async function writeEvent(
   tx: unknown,
   contract: SyncServerContract,
   getKeyField: GetKeyField,
+  origin: PushOrigin,
   { event, check, parents }: PreparedEvent
 ): Promise<WriteOutcome> {
   const { model } = event;
@@ -246,9 +265,15 @@ async function writeEvent(
     checkAuthorization(readRow, contract, model, check, row);
 
   // Lock the target before walking either its stored or candidate parents.
-  if (event.operation !== "create") await lockRow(db, tx, contract, model, nativeKey, "update");
-  const startRow = event.operation === "create" ? event.payload : await plainReadRow(model, nativeKey);
+  const locked = event.operation !== "create" && (await lockRow(db, tx, contract, model, nativeKey, "update"));
+  const storedRow = locked ? await plainReadRow(model, nativeKey) : null;
+  const startRow = event.operation === "create" ? event.payload : storedRow;
   if (!(await isAuthorized(startRow))) return event.operation === "create" ? "refused" : "hidden";
+  if (startRow === null) return "missing";
+  // Every write of an existing row holds the lock taken above, so its version can't change until this commits.
+  const versionedKey = canonicalKey(contract, getKeyField, model, check.key);
+  const stale = () => isStale(tx, origin, model, versionedKey, event.baseVersion);
+  if (await stale()) return "stale";
 
   if (event.operation !== "delete") {
     const candidate = event.operation === "create" ? event.payload : { ...startRow, ...patch };
@@ -264,6 +289,8 @@ async function writeEvent(
   const root = ormRootFor(tx, model);
   if (event.operation === "create") {
     await root.select(keyField).create(ormWriteValues(contract, model, event.payload));
+    // There was no row to lock. If another device was deleting it, the insert waited for that delete to commit.
+    if (await stale()) return "stale";
   } else if (event.operation === "update") {
     await root
       .select(keyField)
@@ -277,14 +304,29 @@ async function writeEvent(
   return "written";
 }
 
-/** Appends the changelog row of an event `writeEvent` wrote. Takes the scope lock, so it must be the transaction's last lock. */
-async function logEvent(db: unknown, tx: unknown, scopeKey: string, { event, check }: PreparedEvent): Promise<void> {
-  await appendChangelogRow(db, tx, scopeKey, {
+/**
+ * Appends the changelog row of an event, and makes it the row's version if the
+ * event wrote the row. Takes the scope lock, so it must be the transaction's
+ * last lock.
+ */
+async function logEvent(
+  db: unknown,
+  tx: unknown,
+  contract: SyncServerContract,
+  getKeyField: GetKeyField,
+  origin: PushOrigin,
+  { event, check }: PreparedEvent,
+  outcome: LoggedOutcome
+): Promise<void> {
+  const version = await appendChangelogRow(db, tx, origin.scopeKey, {
     model: event.model,
     keyPath: check.key,
     operation: event.operation,
     outboxEventId: event.id,
   });
+  if (outcome !== "written") return;
+  const key = canonicalKey(contract, getKeyField, event.model, check.key);
+  await writeRowVersion(tx, origin, { model: event.model, key, version });
 }
 
 const scopeViolation = (id: string): SqlPushResult => ({
@@ -293,6 +335,25 @@ const scopeViolation = (id: string): SqlPushResult => ({
   error: "SCOPE_VIOLATION",
   retryable: false,
 });
+
+/** The error of an event whose row another device wrote after the version the event is based on. */
+export const STALE_WRITE = "STALE_WRITE";
+
+/** The result of an event that was not written. The client then takes the server's row. */
+function rejectedWrite(id: string, outcome: "hidden" | "refused" | "stale"): SqlPushResult {
+  return outcome === "stale" ? { id, success: false, error: STALE_WRITE, retryable: false } : scopeViolation(id);
+}
+
+/** Aborts a push transaction with the result of the event that failed. */
+class PushFailure extends Error {
+  constructor(
+    readonly result: SqlPushResult,
+    options?: ErrorOptions
+  ) {
+    super(`Push event ${result.id} failed`, options);
+    this.name = "PushFailure";
+  }
+}
 
 /** The transaction surface of the app's Prisma client. Its scope works like the client itself, so both stay opaque. */
 interface TransactionalDb {
@@ -315,9 +376,9 @@ export async function applyPushEventDecoded(
   db: unknown,
   contract: SyncServerContract,
   getKeyField: GetKeyField,
-  event: SyncPushEvent,
+  event: DecodedPushEvent,
   check: PushCheck,
-  scopeKey: string
+  origin: PushOrigin
 ): Promise<SqlPushResult> {
   const prepared = prepareEvent(contract, getKeyField, event, check);
   if ("rejection" in prepared) return prepared.rejection;
@@ -327,11 +388,14 @@ export async function applyPushEventDecoded(
       // Wait for any other request for this event, so the check below sees its commit.
       await lockEvent(db, tx, event.id);
       if (await isEventApplied(tx, event.id)) return { id: event.id, success: true };
-      if ((await writeEvent(db, tx, contract, getKeyField, prepared)) !== "written") return scopeViolation(event.id);
-      await logEvent(db, tx, scopeKey, prepared);
+      const outcome = await writeEvent(db, tx, contract, getKeyField, origin, prepared);
+      // Thrown, because a stale create has already inserted its row.
+      if (outcome !== "written" && outcome !== "missing") throw new PushFailure(rejectedWrite(event.id, outcome));
+      await logEvent(db, tx, contract, getKeyField, origin, prepared, outcome);
       return { id: event.id, success: true };
     });
   } catch (err) {
+    if (err instanceof PushFailure) return err.result;
     // Log the real error server-side only — it can carry DB-internal detail
     // (constraint names, SQL fragments) that shouldn't reach the client.
     console.error(`push apply failed for event ${event.id}`, err);
@@ -360,18 +424,7 @@ export const GROUP_REJECTED = "GROUP_REJECTED";
 
 /** One event of a group: decoded with its check, or already failed because it could not be decoded. */
 export type GroupedEvent =
-  { readonly event: SyncPushEvent; readonly check: PushCheck } | { readonly failure: SqlPushResult };
-
-/** Aborts a group's transaction with the result of the event that failed. */
-class GroupFailure extends Error {
-  constructor(
-    readonly result: SqlPushResult,
-    options?: ErrorOptions
-  ) {
-    super(`Push event ${result.id} failed`, options);
-    this.name = "GroupFailure";
-  }
-}
+  { readonly event: DecodedPushEvent; readonly check: PushCheck } | { readonly failure: SqlPushResult };
 
 /**
  * Applies the events one local transaction queued, in one database
@@ -390,6 +443,9 @@ class GroupFailure extends Error {
  * could then remove a row that a later event of the group created. The logged
  * entry makes the next pull remove the client's copy.
  *
+ * A stale event does fail the group: another device changed a row that this
+ * transaction read as it was before.
+ *
  * Every event's lock is taken first, in id order, so requests that share events
  * can't deadlock on them. Changelog rows are written after every model row, so
  * the scope lock stays the last lock taken, as in `applyPushEventDecoded`.
@@ -400,7 +456,7 @@ export async function applyPushGroup(
   getKeyField: GetKeyField,
   groupId: string,
   group: readonly GroupedEvent[],
-  scopeKey: string
+  origin: PushOrigin
 ): Promise<SqlPushResult[]> {
   const ids = group.map((member) => ("failure" in member ? member.failure.id : member.event.id));
   const rejectAll = (failed: SqlPushResult): SqlPushResult[] =>
@@ -427,9 +483,9 @@ export async function applyPushGroup(
         lastApplied = index;
       }
       const results: SqlPushResult[] = [];
-      const settled: PreparedEvent[] = [];
+      const settled: { readonly event: PreparedEvent; readonly outcome: LoggedOutcome }[] = [];
       const failWith = (id: string, cause: unknown) =>
-        new GroupFailure(applyFailure(id, !isDeterministicWriteFailure(cause)), { cause });
+        new PushFailure(applyFailure(id, !isDeterministicWriteFailure(cause)), { cause });
       for (const [index, next] of prepared.entries()) {
         const { id } = next.event;
         if (applied.has(id)) {
@@ -444,27 +500,27 @@ export async function applyPushGroup(
         }
         let outcome: WriteOutcome;
         try {
-          outcome = await writeEvent(db, tx, contract, getKeyField, next);
+          outcome = await writeEvent(db, tx, contract, getKeyField, origin, next);
         } catch (cause) {
           throw failWith(id, cause);
         }
-        if (outcome === "refused") throw new GroupFailure(scopeViolation(id));
-        settled.push(next);
+        if (outcome === "refused" || outcome === "stale") throw new PushFailure(rejectedWrite(id, outcome));
+        settled.push({ event: next, outcome });
         results.push(outcome === "hidden" ? scopeViolation(id) : { id, success: true });
       }
-      for (const next of settled) {
+      for (const { event, outcome } of settled) {
         try {
-          await logEvent(db, tx, scopeKey, next);
+          await logEvent(db, tx, contract, getKeyField, origin, event, outcome);
         } catch (cause) {
-          throw failWith(next.event.id, cause);
+          throw failWith(event.event.id, cause);
         }
       }
       return results;
     });
   } catch (err) {
-    if (err instanceof GroupFailure && err.cause === undefined) return rejectAll(err.result);
+    if (err instanceof PushFailure && err.cause === undefined) return rejectAll(err.result);
     console.error(`push apply failed for event group ${groupId}`, err);
-    if (!(err instanceof GroupFailure)) return rejectAll(applyFailure(ids[0]!, !isDeterministicWriteFailure(err)));
+    if (!(err instanceof PushFailure)) return rejectAll(applyFailure(ids[0]!, !isDeterministicWriteFailure(err)));
     // As for a single event: a server without these locks may have applied the event meanwhile. Retry, so the
     // changelog check finds it.
     const maybeApplied = sqlState(err.cause) === "23505" && (await wasApplied(db, err.result.id)) !== false;

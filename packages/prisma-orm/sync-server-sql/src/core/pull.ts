@@ -5,6 +5,7 @@ import { parseChangelogCursor, readChangelogPage } from "./changelog";
 import { resolvePullRecord } from "./resolve-pull-record";
 import { decodeStoredNumericKey, WireValidationError } from "./wire-values";
 import { inReadSnapshot } from "./read-snapshot";
+import { canonicalKey, readRowVersion } from "./row-version";
 
 export const DEFAULT_PULL_LIMIT = 50;
 
@@ -110,7 +111,20 @@ async function readPage(
         if (keyPath !== storedKey) resolvedCheck = { ...check, key: keyPath };
       }
       const record = await resolvePullRecord(tx, syncServer, contract, getKeyField, model, resolvedCheck, keyPath, op);
-      logs.push({ changelogId, model, operation: op, keyPath, record });
+      // The record can be newer than this entry. Its version lets the client base an edit on what it received.
+      // A delete carries no record, so it says nothing about a row that was created again later.
+      const current =
+        op === "delete" || check.kind === "unknown-model"
+          ? null
+          : await readRowVersion(tx, scopeKey, model, canonicalKey(contract, getKeyField, model, keyPath));
+      logs.push({
+        changelogId,
+        model,
+        operation: op,
+        keyPath,
+        record,
+        ...(current && current.version > changelogId ? { version: current.version } : {}),
+      });
     } catch (error) {
       if (!(error instanceof WireValidationError) || error.code !== "KEYPATH_VALIDATION_FAILURE") throw error;
       // Preserve identity/cursor, but never signal a revoked-ownership delete.

@@ -12,13 +12,14 @@ import { all, type IdbContract, type IdbQueryExecutor } from "@prisma-idb/client
 import { defineContract } from "@prisma-idb/family-idb/contract-ts";
 import idbFamilyPack from "@prisma-idb/family-idb/pack";
 import idbTargetPack from "@prisma-idb/target-idb/pack";
-import { createSyncIdbClient, getNextBatch } from "../src/exports/client";
+import { applyPull, createSyncIdbClient, getNextBatch } from "../src/exports/client";
 import { SyncInterceptorExecutor } from "../src/core/sync-executor";
 import {
   OUTBOX_STORE,
   SYNC_META_STORE,
   VERSION_META_STORE,
   asAccessors,
+  changelogId,
   createTestSyncClient,
   keyGet,
   openTestDb,
@@ -714,5 +715,67 @@ describe("SyncInterceptorExecutor — event groups", () => {
     expect(single!.groupId).toBeNull();
     expect(first!.groupId).toEqual(expect.any(String));
     expect(second!.groupId).toBe(first!.groupId);
+  });
+});
+
+describe("the base version of a queued event", () => {
+  /** User has a relation, so its writes use a transaction. Note has none, so its create and delete are single plans. */
+  async function clientWith(model: "User" | "Note") {
+    if (model === "User") return { client: (await createTestSyncClient()).client, store: "users" };
+    const dbName = testDbName();
+    const stores = [{ name: "notes", keyPath: "id" }, OUTBOX_STORE, VERSION_META_STORE, SYNC_META_STORE];
+    (await openTestDb(dbName, stores)).close();
+    const contract = defineContract({
+      family: idbFamilyPack,
+      target: idbTargetPack,
+      models: { Note: { store: "notes", key: "id", fields: { id: "String", name: "String" } } },
+    }) as unknown as IdbContract;
+    return { client: createSyncIdbClient({ contract, dbName }), store: "notes" };
+  }
+
+  it.each(["User", "Note"] as const)(
+    "is the version last received from the server, for every edit (%s)",
+    async (model) => {
+      const { client, store } = await clientWith(model);
+      const rows = asAccessors(client.orm)[store]!;
+      const log = { model, keyPath: "r1", operation: "create" as const, record: { id: "r1", name: "Server" } };
+      await applyPull(client, [{ ...log, changelogId: changelogId(7) }]);
+
+      await rows.where({ id: "r1" }).updateFirst({ name: "Edit" });
+      await rows.delete("r1");
+      await rows.create({ id: "r1", name: "Again" });
+      await rows.createAll([{ id: "r2", name: "New" }]).toArray();
+
+      const events = await getNextBatch(client.rawClient);
+      expect(events.map(({ operation, baseVersion }) => [operation, baseVersion])).toEqual([
+        ["update", changelogId(7)],
+        ["delete", changelogId(7)],
+        ["create", changelogId(7)],
+        ["create", null],
+      ]);
+    }
+  );
+
+  it("is unknown for every edit of a row that was written without tracking", async () => {
+    const { client } = await createTestSyncClient();
+    await client.withoutTracking((orm) => asAccessors(orm)["users"]!.create({ id: "u1", name: "Copied" }));
+    await asAccessors(client.orm)["users"]!.where({ id: "u1" }).updateFirst({ name: "Edit" });
+    await asAccessors(client.orm)["users"]!.where({ id: "u1" }).updateFirst({ name: "Second edit" });
+
+    const events = await getNextBatch(client.rawClient);
+    expect(events.map((event) => "baseVersion" in JSON.parse(JSON.stringify(event)))).toEqual([false, false]);
+  });
+
+  it("is unknown for an event queued before versions existed", async () => {
+    const { client } = await createTestSyncClient();
+    await asAccessors(client.orm)["users"]!.create({ id: "u1", name: "Alice" });
+    const [queued] = await scanAll(client, "_idb_sync_outbox");
+    const { baseVersion: _dropped, ...legacy } = queued!;
+    await client.withTransaction(["_idb_sync_outbox"], (scope) =>
+      scope.execute({ kind: "put", storeName: "_idb_sync_outbox", record: legacy } as never)
+    );
+
+    const [event] = await getNextBatch(client.rawClient);
+    expect(JSON.parse(JSON.stringify(event))).not.toHaveProperty("baseVersion");
   });
 });

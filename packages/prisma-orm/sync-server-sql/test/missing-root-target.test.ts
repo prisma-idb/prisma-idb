@@ -28,7 +28,7 @@ describe("pushes to missing root rows", () => {
         },
         "User",
         check,
-        "u1"
+        { scopeKey: "u1", deviceId: undefined }
       );
 
       expect(result).toEqual({ id: "missing-root-event", success: true });

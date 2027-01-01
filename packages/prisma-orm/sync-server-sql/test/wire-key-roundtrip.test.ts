@@ -539,6 +539,7 @@ it("keeps float4 parent keys and child references equal on pull and rejected pus
           error: "SCOPE_VIOLATION",
           retryable: false,
           record: child,
+          version: expect.any(String),
         },
       ]);
   } finally {
