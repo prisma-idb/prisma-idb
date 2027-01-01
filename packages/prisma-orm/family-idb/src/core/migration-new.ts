@@ -92,9 +92,10 @@ export async function migrationNew(opts: MigrationNewOptions): Promise<number> {
   if (!ctx.isAppSpace) await addMissingFormatVersions(ctx.targetDir, existingDirs, ctx.out);
 
   const file = `${ctx.dirLabel}${dirName}/migration.ts`;
+  const shellFile = /^[\w./-]+$/.test(file) ? file : `'${file.replace(/'/g, "'\\''")}'`;
   const steps = [
     `Add the operations to ${file}`,
-    `Write ops.json: npx tsx ${file}`,
+    `Write ops.json: npx tsx ${shellFile}`,
     ...(ctx.isAppSpace
       ? [
           "Bundle the migrations: npx prisma-idb migration contract-space",

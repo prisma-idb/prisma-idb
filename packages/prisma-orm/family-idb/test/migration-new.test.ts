@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import idbTarget from "@prisma-idb/target-idb/pack";
@@ -121,6 +121,24 @@ describe("migrationNew", () => {
     const dir = await findPackage(migrationsDir, "rekey");
     expect(await readJson(dir, "migration.json")).toMatchObject({ from: byId.storage.storageHash });
     expect(await readJson(migrationsDir, "refs", "head.json")).toMatchObject({ hash: bySlug.storage.storageHash });
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    { dirName: "custom migrations", spaceId: undefined },
+    { dirName: "author's $HOME migrations", spaceId: "idb-sync" },
+  ])("prints a shell command with one migration path argument for $dirName", async ({ dirName, spaceId }) => {
+    migrationsDir = join(cwd, dirName);
+    await emit(byId);
+    expect(await migrationPlan(options(spaceId))).toBe(0);
+    await emit(bySlug);
+    output = "";
+    expect(await migrationNew({ ...options(spaceId), name: "rekey" })).toBe(0);
+
+    const dir = await findPackage(spaceId === undefined ? join(migrationsDir, "app") : migrationsDir, "rekey");
+    const argument = output.match(/^ {2}2\. Write ops\.json: npx tsx (.*)$/m)?.[1];
+    expect(argument).toBeDefined();
+    const { stdout } = await promisify(execFile)("/bin/sh", ["-c", `printf '%s\\0' ${argument!}`]);
+    expect(stdout.split("\0")).toEqual([relative(process.cwd(), join(dir, "migration.ts")), ""]);
   });
 
   it.each([
