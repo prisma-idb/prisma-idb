@@ -2,7 +2,6 @@ import { getDb } from "$lib/prisma/db";
 import { pushHandler, pullHandler } from "$lib/prisma/sync";
 import type { Contract } from "$lib/prisma/contract";
 import type { DefaultModelRow, IncludedRow } from "@prisma-idb/client-idb/orm";
-import { getNextBatch } from "@prisma-idb/sync-extension-idb/client";
 import type { SyncWorker, SyncWorkerStatus } from "@prisma-idb/sync-extension-idb/client";
 import { SvelteDate } from "svelte/reactivity";
 
@@ -80,8 +79,7 @@ export class KanbanStore {
   /** Count the entire outbox so the pending badge stays accurate beyond the worker's batch size. */
   async refreshPendingCount(db?: Awaited<ReturnType<typeof getDb>>) {
     const client = db ?? (await getDb());
-    const pending = await getNextBatch(client.rawClient, { limit: Number.POSITIVE_INFINITY });
-    this.pendingSyncCount = pending.length;
+    this.pendingSyncCount = await client.outbox.pendingCount();
   }
 
   /** Manually trigger a push/pull cycle now, ignoring the worker's idle backoff. */

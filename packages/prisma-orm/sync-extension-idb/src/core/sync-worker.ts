@@ -6,6 +6,7 @@ import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import type { SyncIdbClient } from "./sync-client";
 import type { OutboxEvent } from "./outbox-store";
 import {
+  DEFAULT_MAX_BATCH_SIZE,
   getNextBatch,
   getOldestPendingEvent,
   readForPush,
@@ -15,8 +16,8 @@ import {
   OUTBOX_STORE,
 } from "./outbox-store";
 import { applyPull } from "./apply-pull";
-import { applyReconciliation, planReconciliation } from "./reconcile-rejected";
-import type { Reconciliation } from "./reconcile-rejected";
+import { planReconciliation, planRestore, restoreRows } from "./reconcile-rejected";
+import type { Reconciliation, RowRestore } from "./reconcile-rejected";
 import { ContractMismatchError } from "./contract-mismatch-error";
 import { createEmitter } from "./emitter";
 import { createPullCursor } from "./pull-cursor";
@@ -69,8 +70,14 @@ export interface SyncWorkerOptions<TContract extends IdbContract> {
   ) => Promise<PullPage>;
   /** Sync on browser online and visible-page events while started. Default false. */
   readonly syncOnReconnect?: boolean;
-  /** Max events per push batch. Default 20. */
+  /** Max events per push batch. Default 20. A batch holds more when one transaction queued more, up to `maxBatchSize`. */
   readonly batchSize?: number;
+  /**
+   * Max events in one request, whatever `batchSize` says. Default 1000, the SQL adapter's default. If you lower
+   * `maxBatchSize` on the server, set the same number here. A transaction that queued more events than this is
+   * applied event by event.
+   */
+  readonly maxBatchSize?: number;
   /** Milliseconds between sync cycles when idle. A cycle that finds more pages waiting pulls them all first. Default 5000. */
   readonly intervalMs?: number;
   /**
@@ -136,8 +143,9 @@ export interface PushCompletedEvent {
   failed: number;
   /**
    * Events the server rejected for good whose local write could not be
-   * replaced by the server's row, because the push result carried no usable
-   * `record`. The local write stays until a pull overwrites it.
+   * replaced by the server's row. The push result carried no usable `record`,
+   * or another local row with an unsent edit holds a unique value the row needs.
+   * The local write stays until a pull overwrites it.
    */
   unreconciled: number;
   /**
@@ -212,6 +220,7 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
     pushHandler,
     pullHandler,
     batchSize = 20,
+    maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
     intervalMs = 5_000,
     backoffBaseMs = 1_000,
     backoffMaxMs = 30_000,
@@ -271,6 +280,7 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
       while (!stopped) {
         const events = await getNextBatch(syncClient.rawClient, {
           limit: batchSize,
+          maxBatchSize,
           ...(!overrideBackoff && { backoff }),
         });
         if (stopped || events.length === 0) break;
@@ -370,7 +380,9 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
     const modelStores = [...new Set([...reconciliations.values()].map(({ storeName }) => storeName))];
     let synced = 0;
     let failed = 0;
+    let blockedRestores = 0;
     await syncClient.withTransaction([OUTBOX_STORE, VERSION_META_STORE, ...modelStores], async (scope) => {
+      const restores: RowRestore[] = [];
       for (const result of matched) {
         if (result.success) {
           await markSynced(scope, result.id);
@@ -378,14 +390,16 @@ export function createSyncWorker<TContract extends IdbContract>(options: SyncWor
         } else {
           await markFailed(scope, result.id, result.error ?? "unknown error", result.retryable);
           const reconciliation = reconciliations.get(result.id);
-          if (reconciliation) await applyReconciliation(scope, reconciliation);
+          const restore = reconciliation && (await planRestore(scope, reconciliation));
+          if (restore) restores.push(restore);
           failed++;
         }
       }
+      blockedRestores = await restoreRows(scope, restores);
       await pruneSyncedEvents(scope);
     });
     const retryableFailure = matched.some((result) => !result.success && result.retryable !== false);
-    return { synced, failed, unreconciled, matched: matched.length, retryableFailure };
+    return { synced, failed, unreconciled: unreconciled + blockedRestores, matched: matched.length, retryableFailure };
   }
 
   /** Requests one pull page, reporting a refused contract before rethrowing. */

@@ -102,9 +102,14 @@ The list follows page order and can contain the same key more than once. It cont
 
 When the server rejects an event for good (`retryable: false`), the worker replaces the local row with the server's row from the push result's `record`. A rejected create is removed, a rejected update is replaced by the server's row, and a rejected delete is restored. The change adds no outbox event.
 
+When one local transaction changes several rows, such as a delete that cascades, `createAll()` or `db.transaction()`, the server applies all of its events or none. If it rejects one, the others fail with `GROUP_REJECTED` and the worker restores every row.
+
 The rejected event stays in the outbox with `retryable: false` and its full payload, so the user's write is not lost. Do not delete it.
 
-If the result has no usable `record` (an older server, or a record that fails the client contract), the local write stays until a pull overwrites it. The `pushcompleted` event counts these in `unreconciled`.
+The local write stays until a pull overwrites it in these cases, which the `pushcompleted` event counts in `unreconciled`:
+
+- The result has no usable `record`, because the server is older or the record fails the client contract.
+- Another local row with an unsent edit holds a unique value that the server's row needs.
 
 Avoid user-chosen natural-key unique constraints on models that clients create offline. Two devices can create the same value, and the server keeps only the first one. Use a surrogate `id` as the primary key. See [ADR 022](https://github.com/prisma-idb/prisma-idb/blob/main/packages/prisma-orm/docs/adrs/ADR%20022%20-%20Rejected%20Pushes%20Reconcile%20to%20the%20Server%20Row.md).
 
@@ -143,21 +148,23 @@ The worker automatically keeps the newest 100 successfully acknowledged outbox e
 
 A failed push, including a request that throws or times out, stays retryable however many times it fails, unless the server says it can never succeed. Events are pushed in order, so an event that is waiting out its backoff holds back the events behind it. After 10 failed tries, `pushcompleted` carries `stalled: { eventId, tries, lastError }` for the oldest event. Show it to the user: the outbox is stuck behind that event, and pulls pause until it clears.
 
-| Option             | Default  | Description                                                                                                                                        |
-| ------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pushHandler`      | Required | `(events, signal, context) => Promise<PushResult[]>`. Sends events to your push endpoint.                                                          |
-| `pullHandler`      | Required | `(fromChangelogId, signal, context) => Promise<PullPage>`. Fetches `{ logs, hasMore }` after `fromChangelogId`, which is `null` on the first pull. |
-| `syncOnReconnect`  | `false`  | Sync on `online` and when the page becomes visible while the worker is started.                                                                    |
-| `batchSize`        | `20`     | Outbox events pushed per request.                                                                                                                  |
-| `intervalMs`       | `5000`   | Time between cycles while idle.                                                                                                                    |
-| `backoffBaseMs`    | `1000`   | Wait after the first failure. Doubles with each failure in a row. Applies to failed cycles and to each outbox event.                               |
-| `backoffMaxMs`     | `30000`  | The longest wait, for both.                                                                                                                        |
-| `requestTimeoutMs` | `30000`  | Aborts a handler call through its `signal` after this long.                                                                                        |
+| Option             | Default  | Description                                                                                                                                                                        |
+| ------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pushHandler`      | Required | `(events, signal, context) => Promise<PushResult[]>`. Sends events to your push endpoint.                                                                                          |
+| `pullHandler`      | Required | `(fromChangelogId, signal, context) => Promise<PullPage>`. Fetches `{ logs, hasMore }` after `fromChangelogId`, which is `null` on the first pull.                                 |
+| `syncOnReconnect`  | `false`  | Sync on `online` and when the page becomes visible while the worker is started.                                                                                                    |
+| `maxBatchSize`     | `1000`   | Outbox events per request at most, whatever `batchSize` says. A larger transaction is applied event by event. If you lower `maxBatchSize` on the server, set the same number here. |
+| `batchSize`        | `20`     | Outbox events pushed per request. A larger transaction is still sent in one request.                                                                                               |
+| `intervalMs`       | `5000`   | Time between cycles while idle.                                                                                                                                                    |
+| `backoffBaseMs`    | `1000`   | Wait after the first failure. Doubles with each failure in a row. Applies to failed cycles and to each outbox event.                                                               |
+| `backoffMaxMs`     | `30000`  | The longest wait, for both.                                                                                                                                                        |
+| `requestTimeoutMs` | `30000`  | Aborts a handler call through its `signal` after this long.                                                                                                                        |
 
 Before you serialize each event, call `toWireEvent(context.contract, event)` from `@prisma-idb/sync-extension-idb/client`. It encodes `BigInt` as decimal text, `Bytes` as base64 and `DateTime` as an ISO string. Binary delete keys and range bounds use the same base64 text.
 
 - **Errors.** A missing contract throws `TypeError`. An event the encoder can't convert throws `WireEncodeError`.
-- **Failures per event.** Handle errors from both encoding and JSON serialization for each event. Return a result with that event's ID, `success: false`, `retryable: false` and an error message, then send the remaining events. `createSyncFetchHandlers` does this for you.
+- **Failures per event.** Handle errors from both encoding and JSON serialization for each event. Return a result with that event's ID, `success: false`, `retryable: false` and an error message, then send the remaining events.
+- **Failures in a group.** If the failed event has a `groupId`, return the failure for every event with that `groupId` and send none of them. Otherwise the server applies only part of a local transaction. `createSyncFetchHandlers` handles both cases for you, and it accepts a custom `fetch`.
 - **Hand-built contexts.** `SyncRequestContext` requires `contract`, and the worker supplies it. If you call a custom `pushHandler` yourself, for example in a test, pass the client contract too, or its TypeScript types fail.
 
 Custom handlers receive `context.storageHash`, the emitted client contract's `storage.storageHash`. Send it with the request, in the push body or pull query, and forward it to the server's `pull` and `applyPush`. If the server answers 409, throw `ContractMismatchError` (exported from `@prisma-idb/sync-extension-idb/client`) from the handler. The worker keeps the pull cursor, the queued edits and their payloads. It emits `contractmismatch` with `{ during: "push" | "pull" }`, sets status to `"error"`, retries with backoff, and does not emit `error` for that mismatch. Use the event to ask the user to reload. See [Contract check](/docs/prisma-8/sync/server#contract-check).

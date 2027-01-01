@@ -43,6 +43,12 @@ export interface OutboxEvent {
    * back to clear `localChangePending` on the matching version-meta row.
    */
   versionMetaId: string | null;
+  /**
+   * Shared by every event one local transaction queued. The server applies
+   * them together or rejects them together. `null` for an event queued on its
+   * own, or before groups existed.
+   */
+  groupId: string | null;
 }
 
 /** Version-meta record stored in `_idb_sync_version_meta`. */

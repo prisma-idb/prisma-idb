@@ -38,6 +38,7 @@ function outboxEvent(overrides: Partial<OutboxEvent> & Pick<OutboxEvent, "id">):
     migrationError: null,
     retryable: true,
     versionMetaId: null,
+    groupId: null,
     ...overrides,
   };
 }
@@ -103,6 +104,87 @@ describe("getNextBatch", () => {
     const batch = await getNextBatch(client.rawClient, { limit: 2 });
 
     expect(batch).toHaveLength(2);
+  });
+});
+
+describe("getNextBatch with event groups", () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
+  const events = [
+    outboxEvent({ id: "a", createdAt: at(1) }),
+    outboxEvent({ id: "g1", createdAt: at(2), groupId: "g" }),
+    outboxEvent({ id: "b", createdAt: at(3) }),
+    outboxEvent({ id: "g2", createdAt: at(4), groupId: "g" }),
+    outboxEvent({ id: "g3", createdAt: at(5), groupId: "g" }),
+  ];
+
+  it.each([
+    ["stops before a group that would go over the limit", { limit: 3 }, [["a", null]]],
+    [
+      "keeps a group's events together, in the place of its first",
+      { limit: 4 },
+      [
+        ["a", null],
+        ["g1", "g"],
+        ["g2", "g"],
+        ["g3", "g"],
+      ],
+    ],
+  ])("%s", async (_name, options, expected) => {
+    const { client } = await createTestSyncClient();
+    await addOutboxEvents(client, events);
+    const batch = await getNextBatch(client.rawClient, options);
+    expect(batch.map((event) => [event.id, event.groupId])).toEqual(expected);
+  });
+
+  it("sends a group larger than the limit whole when it is next", async () => {
+    const { client } = await createTestSyncClient();
+    await addOutboxEvents(client, events.slice(1));
+    const batch = await getNextBatch(client.rawClient, { limit: 2 });
+    expect(batch.map((event) => event.id)).toEqual(["g1", "g2", "g3"]);
+  });
+});
+
+describe("getNextBatch with a group too large for one request", () => {
+  it("sends its events one by one, and never groups the ones left after the first request", async () => {
+    const { client } = await createTestSyncClient();
+    const ids = ["g1", "g2", "g3", "g4"];
+    await addOutboxEvents(
+      client,
+      ids.map((id, index) => outboxEvent({ id, createdAt: new Date(Date.UTC(2026, 0, 1 + index)), groupId: "g" }))
+    );
+    const next = async () =>
+      (await getNextBatch(client.rawClient, { limit: 20, maxBatchSize: 3 })).map(({ id, groupId }) => [id, groupId]);
+
+    expect(await next()).toEqual([
+      ["g1", null],
+      ["g2", null],
+      ["g3", null],
+    ]);
+    await client.withTransaction(["_idb_sync_outbox", "_idb_sync_version_meta"], async (scope) => {
+      await markSynced(scope, "g1");
+      await markSynced(scope, "g2");
+    });
+    expect(await next()).toEqual([
+      ["g3", null],
+      ["g4", null],
+    ]);
+  });
+});
+
+describe("reading the outbox status", () => {
+  it("leaves a group larger than the default request size whole, for a worker that allows it", async () => {
+    const { client } = await createTestSyncClient();
+    const count = 1001;
+    await addOutboxEvents(
+      client,
+      Array.from({ length: count }, (_, index) => outboxEvent({ id: `g${index}`, groupId: "g" }))
+    );
+
+    expect(await client.outbox.hasPending()).toBe(true);
+    expect(await getNextBatch(client.rawClient, { limit: 1 })).toHaveLength(count);
+
+    const batch = await getNextBatch(client.rawClient, { limit: 1, maxBatchSize: 2000 });
+    expect(batch.filter((event) => event.groupId === "g")).toHaveLength(count);
   });
 });
 
