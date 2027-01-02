@@ -1214,10 +1214,35 @@ export async function applyOnUpdateActions(
 }
 
 /**
+ * Runs the `onUpdate` actions for a row another database has already updated,
+ * such as a change pulled from a sync server. That database accepted the
+ * update, so this only writes the children it changed: `restrict` and
+ * `noAction` never reject the update, and the children's foreign keys aren't
+ * checked, since their new parent may not exist here. `scope` must span
+ * {@link collectOnUpdateClosureStoreNames}.
+ */
+export async function applyAcceptedOnUpdateActions(
+  scope: IdbTransactionScope,
+  contract: IdbContract,
+  modelName: string,
+  update: UpdatedRow
+): Promise<void> {
+  const queue: UpdatedEvent[] = [{ kind: "updated", modelName, ...update }];
+  const writes = new ActionWrites();
+  const enqueue = (event: UpdatedEvent | RowCheck): void => {
+    if (event.kind === "updated") queue.push(event);
+  };
+  for (let i = 0; i < queue.length; i++) {
+    await runUpdatedEvent(scope, contract, queue[i]!, enqueue, writes, undefined, { accepted: true });
+  }
+}
+
+/**
  * Runs the `onUpdate` actions of one updated row, as
  * {@link applyOnUpdateActions} describes. Inside a delete statement,
  * `deleted` holds the rows it removes: they neither restrict the update nor
- * receive its writes, since Postgres has already deleted them.
+ * receive its writes, since Postgres has already deleted them. With
+ * `accepted`, the update can't be rejected any more, so nothing restricts it.
  */
 async function runUpdatedEvent(
   scope: IdbTransactionScope,
@@ -1225,7 +1250,8 @@ async function runUpdatedEvent(
   event: UpdatedEvent,
   enqueue: (event: UpdatedEvent | RowCheck) => void,
   writes: ActionWrites,
-  deleted?: DeletedRows
+  deleted?: DeletedRows,
+  { accepted = false }: { readonly accepted?: boolean } = {}
 ): Promise<void> {
   const { modelName: model, oldRow } = event;
   const keyPath = getKeyPath(contract, model);
@@ -1258,7 +1284,7 @@ async function runUpdatedEvent(
     switch (edge.onUpdate) {
       case "noAction":
       case "restrict": {
-        if (!(await childRemains())) break;
+        if (accepted || !(await childRemains())) break;
         if (
           edge.onUpdate === "noAction" &&
           (await referencedValuesHeld(scope, contract, model, edge, oldRow, deleted))
@@ -1297,7 +1323,11 @@ async function runUpdatedEvent(
         queueChildWrites(enqueue, edge.relatedModelName, rows, childPatch, checks);
         // A default equal to the row's old values leaves the children referencing them.
         // Postgres runs its NO ACTION check right after the action.
-        if ((await childRemains()) && !(await referencedValuesHeld(scope, contract, model, edge, oldRow, deleted))) {
+        if (
+          !accepted &&
+          (await childRemains()) &&
+          !(await referencedValuesHeld(scope, contract, model, edge, oldRow, deleted))
+        ) {
           throw restricted();
         }
         break;

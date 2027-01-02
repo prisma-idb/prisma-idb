@@ -31,6 +31,15 @@
  * transaction of their own), so cascade/setNull/restrict enforcement folds
  * into the same scope instead of needing a separate transaction.
  *
+ * A pulled change to a row that exists locally runs its `onUpdate` actions
+ * too. The server's database cascaded the change to rows the changelog does
+ * not list, so without this the local children would keep a foreign key that
+ * no longer points at a row. The server has accepted the change, so the
+ * actions never block it: if one can't be applied to the local data, the row
+ * is written without any of them. That happens because `log.record` is the
+ * row's current state, which can be ahead of rows whose own changes come later
+ * in the changelog. A storage failure, such as a full disk, still halts the pull.
+ *
  * `log.record` arrives as wire JSON (an HTTP pull payload sourced from a SQL
  * remote), so it's run through `decodeJsonRecord` (ISO string → `Date`,
  * digit string → `bigint`, base64 → `Uint8Array`, ...) before being written —
@@ -53,7 +62,12 @@
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
 import { getStoreName, getKeyPath, extractKeyFromRow } from "@prisma-idb/client-idb/orm";
-import { collectDeleteStoreNames, deleteRowWithReferentialActions } from "@prisma-idb/client-idb/internal";
+import {
+  applyAcceptedOnUpdateActions,
+  collectDeleteStoreNames,
+  collectOnUpdateClosureStoreNames,
+  deleteRowWithReferentialActions,
+} from "@prisma-idb/client-idb/internal";
 import { decodeJsonRecord, snapshotJsonFields, validateRecord, validateKeyPath } from "@prisma-idb/target-idb/runtime";
 import type { SyncIdbClient } from "./sync-client";
 import { putRecord } from "./raw-store";
@@ -159,25 +173,28 @@ export function decodePullLog<TContract extends IdbContract>(
 /**
  * Meta check + record write + meta update in a single multi-store
  * `withTransaction` call. A `delete` op or a null-record `create`/`update`
- * (revoked ownership, see file header) additionally spans every store
- * touched by an enforceable child relation (see `collectDeleteStoreNames`);
- * for models with no such relations that list is just `[storeName]`, so
- * this is the same single-store shape as a normal `create`/`update` with no
- * special-casing.
+ * (revoked ownership, see file header) additionally spans every store its
+ * `onDelete` actions can touch, and any other write spans every store its
+ * `onUpdate` actions can touch. For models that no relation references, both
+ * lists are just the model's own store.
  */
 async function applyLog<TContract extends IdbContract>(
   syncClient: SyncIdbClient<TContract>,
   contract: TContract,
-  log: LogWithRecord
+  log: LogWithRecord,
+  runUpdateActions = true
 ): Promise<LogOutcome> {
   if (log.validationError === "KEYPATH_VALIDATION_FAILURE") return "invalid";
 
   const storeName = getStoreName(contract, log.model);
   const isDelete = log.operation === "delete" || log.record === null;
-  const storeNames = isDelete ? collectDeleteStoreNames(contract, log.model) : [storeName];
+  let storeNames = [storeName];
+  if (isDelete) storeNames = collectDeleteStoreNames(contract, log.model);
+  else if (runUpdateActions) storeNames = collectOnUpdateClosureStoreNames(contract, log.model);
   const decoded = decodePullLog(contract, log, isDelete);
   if (!decoded) return "invalid";
   const { key, record } = decoded;
+  let ranUpdateActions = false;
 
   try {
     return await syncClient.withTransaction([VERSION_META_STORE, ...storeNames], async (scope): Promise<LogOutcome> => {
@@ -194,7 +211,12 @@ async function applyLog<TContract extends IdbContract>(
           await deleteRowWithReferentialActions(scope, contract, log.model, identity.row);
         }
       } else {
-        await putRecord(scope, storeName, identity.record!);
+        const newRow = identity.record!;
+        await putRecord(scope, storeName, newRow);
+        if (runUpdateActions && identity.row) {
+          ranUpdateActions = true;
+          await applyAcceptedOnUpdateActions(scope, contract, log.model, { oldRow: identity.row, patch: newRow });
+        }
       }
 
       await putRecord(scope, VERSION_META_STORE, {
@@ -211,8 +233,21 @@ async function applyLog<TContract extends IdbContract>(
     // e.g. a `restrict` referential action or a write failure mid-transaction:
     // halt the page, so the next pull retries this row before any later one.
     if (error instanceof IdbDecimalIdentityConflictError) throw error;
+    if (ranUpdateActions && !isStorageFailure(error)) return applyLog(syncClient, contract, log, false);
     return "halt";
   }
+}
+
+/**
+ * Whether IndexedDB failed for a reason that has nothing to do with the data, such as a full disk
+ * or a closed connection. Such a log must be retried whole. Writing its row without the actions
+ * would move the cursor past it, and the children would never be updated.
+ */
+function isStorageFailure(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error || cause instanceof DOMException; cause = cause.cause) {
+    if (cause instanceof DOMException) return cause.name !== "ConstraintError";
+  }
+  return false;
 }
 
 /** Keep application and metadata aliases on their existing spelling after the pending-change guard. */
