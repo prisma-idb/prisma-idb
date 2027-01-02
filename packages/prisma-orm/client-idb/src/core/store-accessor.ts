@@ -64,6 +64,7 @@ import { assertUniqueLookup, snapshotLookup } from "./unique-lookup";
 import { applyUpdateDefaults, completeCreateRecord, createMutationDefaultsCache } from "./mutation-defaults";
 import { loadRelation, storeNamesForRead } from "./relation-loader";
 import { OpenTransaction } from "./open-transaction";
+import { HeldTransactionExecutor } from "./returned-rows";
 import {
   assertBulkWriteIgnoresNothing,
   assertRelationUpdateIgnoresNothing,
@@ -74,6 +75,7 @@ import {
   collectOnUpdateEnforcementStoreNames,
   collectScalarFkStoreNames,
   executeBulkUpdateWithFkValidation,
+  type BeforeDelete,
   executeDeleteAllWithReferentialActions,
   executeDeleteWithReferentialActions,
   executeNestedCreateMutation,
@@ -300,13 +302,15 @@ export interface IdbStoreAccessor<
    * When any relation callback is present, all writes are wrapped in a single
    * multi-store IDB transaction (requires IdbRuntime, not a plain executor).
    */
-  create(data: MutationCreateInput<TContract, ModelName>): Promise<DefaultModelRow<TContract, ModelName>>;
+  create(
+    data: MutationCreateInput<TContract, ModelName>
+  ): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>>;
 
   /** Look up a single row by primary key. Returns `null` if not found. */
   findUnique(key: KeyType<TContract, ModelName>): Promise<DefaultModelRow<TContract, ModelName> | null>;
 
   /** Delete by primary key and return the deleted row. Throws `P2025` if no row matches. */
-  delete(key: KeyType<TContract, ModelName>): Promise<DefaultModelRow<TContract, ModelName>>;
+  delete(key: KeyType<TContract, ModelName>): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>>;
 
   /**
    * Update the first row of the chain: `orderBy()` and `offset()` pick the
@@ -325,7 +329,7 @@ export interface IdbStoreAccessor<
   updateFirst(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>,
     patch: MutationUpdateInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
-  ): Promise<DefaultModelRow<TContract, ModelName> | null>;
+  ): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected> | null>;
 
   /**
    * Update all rows matching the accumulated `.where()` filter and return
@@ -338,7 +342,7 @@ export interface IdbStoreAccessor<
   updateAll(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>,
     patch: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
-  ): AsyncIterableResult<DefaultModelRow<TContract, ModelName>>;
+  ): AsyncIterableResult<SelectedRow<TContract, ModelName, TIncludes, TSelected>>;
 
   /**
    * Update all rows matching the accumulated `.where()` filter.
@@ -368,13 +372,15 @@ export interface IdbStoreAccessor<
     create: CreateInput<TContract, ModelName>;
     update: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>;
     where: WhereFilter<TContract, ModelName>;
-  }): Promise<DefaultModelRow<TContract, ModelName>>;
+  }): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>>;
 
   /**
    * Insert multiple records in a single atomic transaction.
    * Returns all inserted rows as an `AsyncIterableResult`.
    */
-  createAll(data: CreateInput<TContract, ModelName>[]): AsyncIterableResult<DefaultModelRow<TContract, ModelName>>;
+  createAll(
+    data: CreateInput<TContract, ModelName>[]
+  ): AsyncIterableResult<SelectedRow<TContract, ModelName, TIncludes, TSelected>>;
 
   /**
    * Insert multiple records in a single atomic transaction.
@@ -392,7 +398,7 @@ export interface IdbStoreAccessor<
    */
   deleteAll(
     this: IdbStoreAccessor<TContract, ModelName, TIncludes, TSelected, true>
-  ): AsyncIterableResult<DefaultModelRow<TContract, ModelName>>;
+  ): AsyncIterableResult<SelectedRow<TContract, ModelName, TIncludes, TSelected>>;
 
   /**
    * Delete all rows matching the accumulated `.where()` filter.
@@ -552,13 +558,12 @@ export class IdbStoreAccessorImpl<
       K,
       IdbIncludeRefinementAccessor<TContract, RelatedModelOf<TContract, ModelName, K>> | IdbIncludeScalar
     >
-  ): IdbStoreAccessor<TContract, ModelName, IncludeSpec<TContract, ModelName>, TSelected, TFiltered> {
+  ): unknown {
     const entry = this.#resolveIncludeEntry(relation, refineFn);
     const newState = mergeAccessorState(this.#state, {
       includes: { ...this.#state.includes, [relation]: entry },
     });
-    // The new instance is identical at runtime; the narrowed TIncludes type is
-    // only a compile-time distinction — so an `as unknown as` cast is safe.
+    // The overloads above give the caller the included relations' types; they change nothing at runtime.
     return new IdbStoreAccessorImpl(
       this.#contract,
       this.#modelName,
@@ -566,7 +571,7 @@ export class IdbStoreAccessorImpl<
       newState,
       this.#newGroupingKey,
       this.#includeRefinementMode
-    ) as unknown as IdbStoreAccessor<TContract, ModelName, IncludeSpec<TContract, ModelName>, TSelected, TFiltered>;
+    );
   }
 
   /** Narrow scalar output fields while retaining included relations. */
@@ -662,18 +667,29 @@ export class IdbStoreAccessorImpl<
     });
   }
 
+  /** Insert one record and return it in the shape this accessor selects. */
+  async create(
+    data: MutationCreateInput<TContract, ModelName>
+  ): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
+    const [row] = await this.#returnRows(async (executor) => [await this.#createRow(executor, data)]);
+    return row!;
+  }
+
   /** Complete and validate one record, using a transaction when relations need checks. */
-  async create(data: MutationCreateInput<TContract, ModelName>): Promise<DefaultModelRow<TContract, ModelName>> {
+  async #createRow(
+    executor: IdbQueryExecutor,
+    data: MutationCreateInput<TContract, ModelName>
+  ): Promise<Record<string, unknown>> {
     const record = snapshotJsonFields(this.#contract, this.#modelName, data as Record<string, unknown>);
 
     if (hasNestedMutationCallbacks(this.#contract, this.#modelName, record)) {
       const row = await executeNestedCreateMutation({
-        executor: requireTransactionExecutor(this.#executor),
+        executor: requireTransactionExecutor(executor),
         contract: this.#contract,
         modelName: this.#modelName,
         data: record,
       });
-      return row as DefaultModelRow<TContract, ModelName>;
+      return row;
     }
 
     // Apply defaults before deciding whether foreign keys need checking: a
@@ -683,12 +699,12 @@ export class IdbStoreAccessorImpl<
     assertValidRecord(this.#contract, this.#modelName, "create", withDefaults);
     if (hasScalarFkFields(this.#contract, this.#modelName, withDefaults)) {
       const row = await executeScalarCreateWithFkValidation({
-        executor: requireTransactionExecutor(this.#executor),
+        executor: requireTransactionExecutor(executor),
         contract: this.#contract,
         modelName: this.#modelName,
         data: withDefaults,
       });
-      return row as DefaultModelRow<TContract, ModelName>;
+      return row;
     }
 
     const groupingKey = this.#newGroupingKey();
@@ -702,8 +718,8 @@ export class IdbStoreAccessorImpl<
     // The IDB driver echoes the stored record back as the single result row.
     // Read the result to its end so `activityEnded` reports `succeeded`.
     // Returning early would still call the hook, but with outcome `stopped`.
-    const [row] = await this.#executor.query(plan).toArray();
-    return (row ?? withDefaults) as DefaultModelRow<TContract, ModelName>;
+    const [row] = await executor.query(plan).toArray();
+    return row ?? withDefaults;
   }
 
   /** Resolve a primary key numerically for Decimal fields while retaining its stored spelling. */
@@ -726,15 +742,27 @@ export class IdbStoreAccessorImpl<
   }
 
   /** Return a deleted row after applying child actions, or throw `P2025` if it is missing. */
-  async delete(key: KeyType<TContract, ModelName>): Promise<DefaultModelRow<TContract, ModelName>> {
-    if (hasEnforceableChildRelations(this.#contract, this.#modelName)) {
+  async delete(key: KeyType<TContract, ModelName>): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
+    const [row] = await this.#returnRows(async (executor, beforeDelete) => [
+      await this.#deleteRow(executor, key, beforeDelete),
+    ]);
+    return row!;
+  }
+
+  async #deleteRow(
+    executor: IdbQueryExecutor,
+    key: KeyType<TContract, ModelName>,
+    beforeDelete: BeforeDelete | undefined
+  ): Promise<Record<string, unknown>> {
+    if (beforeDelete !== undefined || hasEnforceableChildRelations(this.#contract, this.#modelName)) {
       const row = await executeDeleteWithReferentialActions({
-        executor: requireTransactionExecutor(this.#executor),
+        executor: requireTransactionExecutor(executor),
         contract: this.#contract,
         modelName: this.#modelName,
         key: key as IDBValidKey,
+        ...(beforeDelete === undefined ? {} : { beforeDelete }),
       });
-      return row as DefaultModelRow<TContract, ModelName>;
+      return row;
     }
     const groupingKey = this.#newGroupingKey();
     const meta = this.#planMeta(groupingKey);
@@ -744,30 +772,33 @@ export class IdbStoreAccessorImpl<
       ast,
       idbPlan: { meta, kind: "delete", storeName: this.#storeName, key: key as IDBValidKey },
     };
-    const rows = await this.#executor.query(plan).toArray();
+    const rows = await executor.query(plan).toArray();
     const row = rows[0];
     if (row === undefined) throw deleteRecordNotFound(this.#modelName);
-    return absentAsNull(this.#contract, this.#modelName)(row) as DefaultModelRow<TContract, ModelName>;
+    return absentAsNull(this.#contract, this.#modelName)(row);
   }
 
   /** Update the first matching row with scalar or nested relation validation. */
   async updateFirst(
     patch: MutationUpdateInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
-  ): Promise<DefaultModelRow<TContract, ModelName> | null> {
+  ): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected> | null> {
     assertWriteHasCondition(this.#state, this.#modelName, "updateFirst");
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, patch);
     const patchRecord = resolvedUpdates.patch;
 
     if (hasNestedMutationCallbacks(this.#contract, this.#modelName, patchRecord)) {
       assertRelationUpdateIgnoresNothing(this.#state, this.#modelName);
-      const row = await executeNestedUpdateMutation({
-        executor: requireTransactionExecutor(this.#executor),
-        contract: this.#contract,
-        modelName: this.#modelName,
-        filters: this.#state.filters,
-        data: patchRecord,
+      const [updated] = await this.#returnRows(async (executor) => {
+        const row = await executeNestedUpdateMutation({
+          executor: requireTransactionExecutor(executor),
+          contract: this.#contract,
+          modelName: this.#modelName,
+          filters: this.#state.filters,
+          data: patchRecord,
+        });
+        return row ? [row] : [];
       });
-      return row as DefaultModelRow<TContract, ModelName> | null;
+      return updated ?? null;
     }
 
     // A zero-limit update returns before asking the executor for a transaction scope.
@@ -792,20 +823,23 @@ export class IdbStoreAccessorImpl<
     // through the transaction scope unconditionally removes the whole
     // category: the row (and therefore its key) comes from what actually
     // matched, not from re-deriving it from the filter that found it.
-    const row = await executeScalarUpdateWithFkValidation({
-      executor: requireTransactionExecutor(this.#executor),
-      contract: this.#contract,
-      modelName: this.#modelName,
-      filters: this.#state.filters,
-      data: patchRecord,
-      operations: resolvedUpdates.operations,
-      window: {
-        ...(this.#state.orderBy === undefined ? {} : { orderBy: this.#state.orderBy }),
-        ...(this.#state.offset === undefined ? {} : { skip: this.#state.offset }),
-        ...(this.#state.limit === undefined ? {} : { take: this.#state.limit }),
-      },
+    const [updated] = await this.#returnRows(async (executor) => {
+      const row = await executeScalarUpdateWithFkValidation({
+        executor: requireTransactionExecutor(executor),
+        contract: this.#contract,
+        modelName: this.#modelName,
+        filters: this.#state.filters,
+        data: patchRecord,
+        operations: resolvedUpdates.operations,
+        window: {
+          ...(this.#state.orderBy === undefined ? {} : { orderBy: this.#state.orderBy }),
+          ...(this.#state.offset === undefined ? {} : { skip: this.#state.offset }),
+          ...(this.#state.limit === undefined ? {} : { take: this.#state.limit }),
+        },
+      });
+      return row ? [row] : [];
     });
-    return row as DefaultModelRow<TContract, ModelName> | null;
+    return updated ?? null;
   }
 
   /**
@@ -820,7 +854,7 @@ export class IdbStoreAccessorImpl<
    */
   updateAll(
     patch: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>
-  ): AsyncIterableResult<DefaultModelRow<TContract, ModelName>> {
+  ): AsyncIterableResult<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "updateAll");
     assertWriteHasCondition(this.#state, this.#modelName, "updateAll");
     const contract = this.#contract;
@@ -828,18 +862,20 @@ export class IdbStoreAccessorImpl<
     const filters = this.#state.filters;
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, patch);
     const patchRecord = resolvedUpdates.patch;
-    const executor = requireTransactionExecutor(this.#executor);
+    requireTransactionExecutor(this.#executor);
+    const returnRows = this.#returnRows.bind(this);
     return new AsyncIterableResult(
-      (async function* (): AsyncGenerator<DefaultModelRow<TContract, ModelName>, void, unknown> {
-        const rows = await executeBulkUpdateWithFkValidation({
-          executor,
-          contract,
-          modelName,
-          filters,
-          data: patchRecord,
-          operations: resolvedUpdates.operations,
-        });
-        for (const row of rows) yield row as DefaultModelRow<TContract, ModelName>;
+      (async function* (): AsyncGenerator<SelectedRow<TContract, ModelName, TIncludes, TSelected>, void, unknown> {
+        yield* await returnRows((executor) =>
+          executeBulkUpdateWithFkValidation({
+            executor: requireTransactionExecutor(executor),
+            contract,
+            modelName,
+            filters,
+            data: patchRecord,
+            operations: resolvedUpdates.operations,
+          })
+        );
       })()
     );
   }
@@ -849,7 +885,7 @@ export class IdbStoreAccessorImpl<
   ): Promise<number> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "updateAndCount");
     assertWriteHasCondition(this.#state, this.#modelName, "updateAndCount");
-    return (await this.updateAll(patch).toArray()).length;
+    return (await this.#withoutRowShape().updateAll(patch).toArray()).length;
   }
 
   /** Select and apply the create or update arm inside one transaction. */
@@ -857,7 +893,7 @@ export class IdbStoreAccessorImpl<
     create: CreateInput<TContract, ModelName>;
     update: PatchInput<TContract, ModelName> | IdbUpdateCallback<TContract, ModelName>;
     where: WhereFilter<TContract, ModelName>;
-  }): Promise<DefaultModelRow<TContract, ModelName>> {
+  }): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
     const where = snapshotLookup(args.where as Record<string, unknown>);
     const whereExpr = filterFromObject(this.#contract, this.#modelName, where);
     assertUniqueLookup(buildCatalog(this.#contract, this.#storeName, this.#modelName), where);
@@ -867,6 +903,7 @@ export class IdbStoreAccessorImpl<
     const resolvedUpdates = resolveFieldUpdates(this.#contract, this.#modelName, args.update);
     const patchRecord = resolvedUpdates.patch;
     const storeName = this.#storeName;
+    requireTransactionExecutor(this.#executor);
     const executionDefaults = this.#contract.execution?.mutations.defaults;
 
     // Runs the find-then-write in a single readwrite transaction so there is
@@ -874,7 +911,6 @@ export class IdbStoreAccessorImpl<
     // for `onUpdate` referential-action enforcement (a multi-store read +
     // write) on the update branch. Mirrors the vendor's single-statement
     // upsert.
-    const exec = requireTransactionExecutor(this.#executor);
     // Defaults are applied here, before store-name collection, rather than
     // inside the transaction: a default can add a field that isn't in the
     // caller's raw data, and if that field is a foreign key or a field that
@@ -914,32 +950,36 @@ export class IdbStoreAccessorImpl<
         ...collectScalarFkStoreNames(this.#contract, this.#modelName, effectivePatch),
       ]),
     ];
-    return withMutationScope(exec, storeNames, async (scope) => {
-      const found = await readMutationRows(scope, this.#contract, this.#modelName, whereExpr, 1);
-      const existing = found[0];
-      if (existing === undefined) {
-        await validateScalarFks(scope, this.#contract, this.#modelName, createWithDefaults);
-        const rows = await scope.execute({ meta, kind: "add", storeName, record: createWithDefaults });
-        return (rows[0] ?? createWithDefaults) as DefaultModelRow<TContract, ModelName>;
-      }
-      const rowPatch = applyFieldUpdates(
-        this.#contract,
-        this.#modelName,
-        { patch: effectivePatch, operations: resolvedUpdates.operations },
-        existing
-      );
-      assertEnumValues(this.#contract, this.#modelName, rowPatch);
-      assertValidRecord(this.#contract, this.#modelName, "update", rowPatch);
-      const key = extractKeyFromRow(existing, keyPath);
-      const rows = await scope.execute({ meta, kind: "update", storeName, key, patch: rowPatch });
-      await applyOnUpdateActions(scope, this.#contract, this.#modelName, [{ oldRow: existing, patch: rowPatch }]);
-      const updated = absentAsNull(this.#contract, this.#modelName)(rows[0] ?? existing);
-      return updated as DefaultModelRow<TContract, ModelName>;
-    });
+    const [row] = await this.#returnRows((executor) =>
+      withMutationScope(requireTransactionExecutor(executor), storeNames, async (scope) => {
+        const found = await readMutationRows(scope, this.#contract, this.#modelName, whereExpr, 1);
+        const existing = found[0];
+        if (existing === undefined) {
+          await validateScalarFks(scope, this.#contract, this.#modelName, createWithDefaults);
+          const rows = await scope.execute({ meta, kind: "add", storeName, record: createWithDefaults });
+          return [rows[0] ?? createWithDefaults];
+        }
+        const rowPatch = applyFieldUpdates(
+          this.#contract,
+          this.#modelName,
+          { patch: effectivePatch, operations: resolvedUpdates.operations },
+          existing
+        );
+        assertEnumValues(this.#contract, this.#modelName, rowPatch);
+        assertValidRecord(this.#contract, this.#modelName, "update", rowPatch);
+        const key = extractKeyFromRow(existing, keyPath);
+        const rows = await scope.execute({ meta, kind: "update", storeName, key, patch: rowPatch });
+        await applyOnUpdateActions(scope, this.#contract, this.#modelName, [{ oldRow: existing, patch: rowPatch }]);
+        return [absentAsNull(this.#contract, this.#modelName)(rows[0] ?? existing)];
+      })
+    );
+    return row!;
   }
 
   /** Complete a batch with shared query defaults and insert it atomically. */
-  createAll(data: CreateInput<TContract, ModelName>[]): AsyncIterableResult<DefaultModelRow<TContract, ModelName>> {
+  createAll(
+    data: CreateInput<TContract, ModelName>[]
+  ): AsyncIterableResult<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
     // One shared cache for the whole batch — every row in a single createAll()
     // call gets the same generated `now()` timestamp, matching
     // SQL's 'query'-stability semantics for the same generator. Defaults are
@@ -954,14 +994,21 @@ export class IdbStoreAccessorImpl<
         defaultsCache
       )
     );
+    const returnRows = this.#returnRows.bind(this);
     if (records.some((row) => hasScalarFkFields(this.#contract, this.#modelName, row))) {
-      const executor = requireTransactionExecutor(this.#executor);
+      requireTransactionExecutor(this.#executor);
       const contract = this.#contract;
       const modelName = this.#modelName;
       return new AsyncIterableResult(
-        (async function* (): AsyncGenerator<DefaultModelRow<TContract, ModelName>, void, unknown> {
-          const rows = await executeScalarCreateAllWithFkValidation({ executor, contract, modelName, data: records });
-          for (const row of rows) yield row as DefaultModelRow<TContract, ModelName>;
+        (async function* (): AsyncGenerator<SelectedRow<TContract, ModelName, TIncludes, TSelected>, void, unknown> {
+          yield* await returnRows((executor) =>
+            executeScalarCreateAllWithFkValidation({
+              executor: requireTransactionExecutor(executor),
+              contract,
+              modelName,
+              data: records,
+            })
+          );
         })()
       );
     }
@@ -978,25 +1025,30 @@ export class IdbStoreAccessorImpl<
         ops: records.map((record) => ({ meta, kind: "add" as const, storeName: this.#storeName, record })),
       },
     };
-    const executorQuery = this.#executor.query.bind(this.#executor);
     const contract = this.#contract;
     const modelName = this.#modelName;
+    type Returned = SelectedRow<TContract, ModelName, TIncludes, TSelected>;
+    const hasIncludes = Object.keys(this.#state.includes).length > 0;
+    const executorQuery = this.#executor.query.bind(this.#executor);
+    const projectRows = this.#projectRows.bind(this);
     return new AsyncIterableResult(
-      (async function* (): AsyncGenerator<DefaultModelRow<TContract, ModelName>, void, unknown> {
+      (async function* (): AsyncGenerator<Returned, void, unknown> {
         // The foreign-key path above checks enums per row in `insertSingleRow`.
         for (const record of records) {
           assertEnumValues(contract, modelName, record);
           assertValidRecord(contract, modelName, "create", record);
         }
-        for await (const row of executorQuery(plan)) {
-          yield row as DefaultModelRow<TContract, ModelName>;
+        if (hasIncludes) {
+          yield* await returnRows((executor) => executor.query(plan).toArray());
+          return;
         }
+        for await (const row of executorQuery(plan)) yield* projectRows([row]) as Returned[];
       })()
     );
   }
 
   async createAndCount(data: CreateInput<TContract, ModelName>[]): Promise<number> {
-    return (await this.createAll(data).toArray()).length;
+    return (await this.#withoutRowShape().createAll(data).toArray()).length;
   }
 
   /**
@@ -1009,22 +1061,25 @@ export class IdbStoreAccessorImpl<
    * the whole batch with no way to know which rows it covered. See
    * `updateAll()`'s doc comment for the same reasoning.
    */
-  deleteAll(): AsyncIterableResult<DefaultModelRow<TContract, ModelName>> {
+  deleteAll(): AsyncIterableResult<SelectedRow<TContract, ModelName, TIncludes, TSelected>> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "deleteAll");
     assertWriteHasCondition(this.#state, this.#modelName, "deleteAll");
     const combined = this.#combinedFilterExpr();
     const contract = this.#contract;
     const modelName = this.#modelName;
-    const executor = requireTransactionExecutor(this.#executor);
+    requireTransactionExecutor(this.#executor);
+    const returnRows = this.#returnRows.bind(this);
     return new AsyncIterableResult(
-      (async function* (): AsyncGenerator<DefaultModelRow<TContract, ModelName>, void, unknown> {
-        const rows = await executeDeleteAllWithReferentialActions({
-          executor,
-          contract,
-          modelName,
-          ...(combined === undefined ? {} : { where: combined }),
-        });
-        for (const row of rows) yield row as DefaultModelRow<TContract, ModelName>;
+      (async function* (): AsyncGenerator<SelectedRow<TContract, ModelName, TIncludes, TSelected>, void, unknown> {
+        yield* await returnRows((executor, beforeDelete) =>
+          executeDeleteAllWithReferentialActions({
+            executor: requireTransactionExecutor(executor),
+            contract,
+            modelName,
+            ...(combined === undefined ? {} : { where: combined }),
+            ...(beforeDelete === undefined ? {} : { beforeDelete }),
+          })
+        );
       })()
     );
   }
@@ -1032,7 +1087,7 @@ export class IdbStoreAccessorImpl<
   async deleteAndCount(): Promise<number> {
     assertBulkWriteIgnoresNothing(this.#state, this.#modelName, "deleteAndCount");
     assertWriteHasCondition(this.#state, this.#modelName, "deleteAndCount");
-    return (await this.deleteAll().toArray()).length;
+    return (await this.#withoutRowShape().deleteAll().toArray()).length;
   }
 
   /** Return an include-count descriptor during refinement, or execute a top-level count. */
@@ -1156,7 +1211,69 @@ export class IdbStoreAccessorImpl<
     return combineFilterExprs(this.#state.filters);
   }
 
-  /** Batch-load each requested relation using the unprojected parent rows. */
+  /**
+   * Runs a write and returns its rows in the shape `select()` and `include()` ask for, as a read does.
+   *
+   * With `include()`, the relations are loaded in the write's transaction. The rows of a create or update are
+   * read again first, because a referential action of the same write can change them. A delete passes the
+   * rows it is about to remove to `beforeDelete`, which loads their relations while they still exist.
+   */
+  async #returnRows(
+    write: (executor: IdbQueryExecutor, beforeDelete?: BeforeDelete) => Promise<Record<string, unknown>[]>
+  ): Promise<SelectedRow<TContract, ModelName, TIncludes, TSelected>[]> {
+    type Returned = SelectedRow<TContract, ModelName, TIncludes, TSelected>[];
+    const relNames = Object.keys(this.#state.includes);
+    if (relNames.length === 0) return this.#projectRows(await write(this.#executor)) as Returned;
+
+    if (this.#executor instanceof OpenTransaction) this.#executor.assertNotEnded();
+    const contract = this.#contract;
+    const modelName = this.#modelName;
+    const meta = makePlanMeta(contract);
+    const held = new HeldTransactionExecutor(
+      requireTransactionExecutor(this.#executor),
+      storeNamesForRead(contract, modelName, relNames),
+      meta
+    );
+    const load = async (scope: OpenTransaction, rows: Record<string, unknown>[]) =>
+      this.#applyIncludes(rows.map(absentAsNull(contract, modelName)), this.#newGroupingKey(), scope);
+    try {
+      let deleted: Record<string, unknown>[] | undefined;
+      let rows = await write(held, async (found) => {
+        deleted = await load(await held.transaction([this.#storeName]), found);
+      });
+      if (deleted !== undefined) {
+        rows = deleted;
+      } else if (rows.length > 0) {
+        const scope = await held.transaction([this.#storeName]);
+        const keyPath = getKeyPath(contract, modelName);
+        const current: Record<string, unknown>[] = [];
+        for (const row of rows) {
+          const key = extractKeyFromRow(row, keyPath);
+          const [stored] = await scope.execute({ meta, kind: "key-get", storeName: this.#storeName, key });
+          current.push(stored ?? row);
+        }
+        rows = await load(scope, current);
+      }
+      await held.commit();
+      return this.#projectRows(rows) as Returned;
+    } catch (error) {
+      held.rollback();
+      throw error;
+    }
+  }
+
+  /** This accessor without `select()` and `include()`, for writes that only return a count. */
+  #withoutRowShape(): IdbStoreAccessorImpl<TContract, ModelName> {
+    const { selectedFields: _selected, ...state } = this.#state;
+    return new IdbStoreAccessorImpl(
+      this.#contract,
+      this.#modelName,
+      this.#executor,
+      { ...state, includes: {} },
+      this.#newGroupingKey
+    );
+  }
+
   /**
    * Choose the executor for one read. A read with includes runs in one read-only transaction over the model's store
    * and every included store, so a write can't commit between reading the parent rows and reading their relations.
@@ -1179,6 +1296,7 @@ export class IdbStoreAccessorImpl<
     return { executor: reader, finish: () => scope.commit(), fail: () => scope.rollback() };
   }
 
+  /** Batch-load each requested relation using the unprojected parent rows. */
   async #applyIncludes(
     rows: Record<string, unknown>[],
     groupingKey: string,

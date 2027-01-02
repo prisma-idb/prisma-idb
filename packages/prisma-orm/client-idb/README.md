@@ -41,6 +41,18 @@ const valid = Role.has(input);
 
 `unbound` is the default PSL domain namespace. `members` maps names to application values, including mapped strings. Accessors also provide `names`, `hasName`, `nameOf`, and `ordinalOf`; `Value` is type-only. Existing field types and string literals remain compatible. Auto-migrating clients expose the same accessors. Managed handles expose `managedDb.enums` synchronously with the same type and values, without opening IndexedDB. This also works during server rendering. When wrapping a custom factory with `createManagedIdbClient`, pass `enums: createIdbEnums(contract)` in its options, using `createIdbEnums` from the `internal` subpath and the factory's contract.
 
+## What writes return
+
+`select()` and `include()` shape the rows a write returns, as they do for reads:
+
+```ts
+const { id } = await db.orm.todo
+  .select("id")
+  .create({ id: crypto.randomUUID(), title: "Write docs", done: false, userId });
+```
+
+Writes that return a count, such as `updateAndCount()`, ignore both.
+
 ## Delete by primary key
 
 `delete(key)` returns the deleted row. If no row matches, it throws `PrismaClientKnownRequestError` with code `P2025`. Referential actions apply in the same transaction before the deleted row is returned.

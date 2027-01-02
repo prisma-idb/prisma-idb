@@ -662,3 +662,25 @@ describe("a sync client with an injected key range and no global one", () => {
     }
   });
 });
+
+describe("tracked writes with include()", () => {
+  it("queue the same events as without it, and return the relations", async () => {
+    const { client } = await createTestSyncClient();
+    type Included = Record<"users" | "posts", { include(relation: string): ReturnType<typeof asAccessors>[string] }>;
+    const { users, posts } = client.orm as unknown as Included;
+    await asAccessors(client.orm)["users"]!.create({ id: "u1", name: "Alice" });
+
+    expect(await posts.include("author").create({ id: "p1", title: "Hi", authorId: "u1" })).toMatchObject({
+      author: { id: "u1", name: "Alice" },
+    });
+    expect(await users.include("posts").delete("u1")).toMatchObject({ posts: [{ id: "p1" }] });
+
+    const events = await scanAll(client, "_idb_sync_outbox");
+    expect(events.map((event) => `${event["operation"]} ${event["entityType"]}`).sort()).toEqual([
+      "create Post",
+      "create User",
+      "delete Post",
+      "delete User",
+    ]);
+  });
+});

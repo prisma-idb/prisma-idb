@@ -61,6 +61,13 @@ describe("db.transaction() types", () => {
     expectTypeOf<ReturnType<typeof remove>>().resolves.toEqualTypeOf<{ id: string; name: string }>();
   });
 
+  it("narrows a written row to the selected fields", () => {
+    const create = () => db.orm.users.select("id").create({ id: "u1", name: "Ann" });
+    void create;
+    expectTypeOf<ReturnType<typeof create>>().resolves.toHaveProperty("id");
+    expectTypeOf<ReturnType<typeof create>>().resolves.not.toHaveProperty("name");
+  });
+
   it("rejects a key that is not a root of the contract", () => {
     // @ts-expect-error "nope" is not a root of the contract.
     const unknown = () => db.transaction(["nope"], async () => undefined);
