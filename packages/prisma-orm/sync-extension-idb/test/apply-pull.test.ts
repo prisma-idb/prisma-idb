@@ -695,6 +695,31 @@ describe("applyPull with a foreign key whose parent declares no inverse relation
     expect(await scanAll(client, "users")).toHaveLength(1);
     expect(await scanAll(client, "posts")).toHaveLength(1);
   });
+
+  it("removes a row the server no longer returns before the log that deletes the child restricting it", async () => {
+    const client = await createOneSidedClient("restrict");
+
+    // On the server: rename u1, delete its post, delete u1. The rename has no record, because u1 is gone.
+    const result = await applyPull(client, [
+      log({ changelogId: "c3", operation: "update", record: null }),
+      log({ changelogId: "c4", model: "Post", keyPath: "p1", operation: "delete", record: null }),
+      log({ changelogId: "c5", operation: "delete", record: null }),
+    ]);
+
+    expect(result).toMatchObject({ applied: 3, halted: false, lastChangelogId: "c5" });
+    expect(await scanAll(client, "users")).toEqual([]);
+    expect(await scanAll(client, "posts")).toEqual([]);
+  });
+
+  it("keeps a restricting child when access to its parent is revoked", async () => {
+    const client = await createOneSidedClient("restrict");
+
+    const result = await applyPull(client, [log({ changelogId: "c3", operation: "update", record: null })]);
+
+    expect(result).toMatchObject({ applied: 1, halted: false });
+    expect(await scanAll(client, "users")).toEqual([]);
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", title: "Hi", authorId: "u1" }]);
+  });
 });
 
 describe("applyPull with a setNull whose child is referenced in turn", () => {
@@ -788,6 +813,40 @@ describe("applyPull with a setNull whose child is referenced in turn", () => {
     expect(result).toMatchObject({ applied: 0, halted: true });
     expect(await scanAll(client, "users")).toHaveLength(1);
     expect(await scanAll(client, "posts")).toEqual([{ id: "p1", authorId: "u1", slug: "hello" }]);
+  });
+
+  it("removes a row the server no longer returns even if its setNull can't be applied yet", async () => {
+    const client = await createChainClient("restrict");
+    const result = await applyPull(client, [
+      log({ changelogId: "c4", operation: "update", record: null }),
+      log({ changelogId: "c5", model: "Comment", keyPath: "k1", operation: "delete", record: null }),
+    ]);
+    expect(result).toMatchObject({ applied: 2, halted: false, lastChangelogId: "c5" });
+    expect(await scanAll(client, "users")).toEqual([]);
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", authorId: "u1", slug: "hello" }]);
+    expect(await scanAll(client, "comments")).toEqual([]);
+  });
+
+  it("applies the setNull of a row the server no longer returns", async () => {
+    const client = await createChainClient("cascade");
+    await applyPull(client, [log({ changelogId: "c4", operation: "update", record: null })]);
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", authorId: null, slug: "hello" }]);
+  });
+
+  it("halts when storage fails while it removes a row the server no longer returns", async () => {
+    const client = await createChainClient("cascade");
+    // Only the first write fails, so a retry without the setNull would succeed.
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    const update = log({ changelogId: "c4", operation: "update", record: null });
+    try {
+      expect(await applyPull(client, [update])).toMatchObject({ applied: 0, halted: true });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(await applyPull(client, [update])).toMatchObject({ applied: 1, halted: false });
+    expect(await scanAll(client, "posts")).toEqual([{ id: "p1", authorId: null, slug: "hello" }]);
   });
 });
 

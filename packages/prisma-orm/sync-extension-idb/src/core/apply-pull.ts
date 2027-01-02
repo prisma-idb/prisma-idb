@@ -48,6 +48,15 @@
  * ownership chain was reassigned to someone else since it was last synced.
  * That's applied as a local delete, same as an explicit `delete` op: an
  * unauthorized record has to stop existing locally, not just stop updating.
+ * The record is also `null` when the row was deleted after that change.
+ *
+ * Unlike a `delete` log, such a removal never waits for the row's children.
+ * Their own logs can come later in the changelog, or never, so waiting would
+ * halt every pull at this log. A `restrict` or `noAction` child stays as it
+ * is. If a `setNull` or `setDefault` can't be applied to the local data, the
+ * row and its cascaded children are removed without those actions. A storage
+ * failure still halts the pull, and stored rows whose Decimal keys are equal
+ * as numbers still throw a conflict.
  */
 
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
@@ -168,7 +177,8 @@ export function decodePullLog<TContract extends IdbContract>(
 async function applyLog<TContract extends IdbContract>(
   syncClient: SyncIdbClient<TContract>,
   contract: TContract,
-  log: LogWithRecord
+  log: LogWithRecord,
+  absentRowMode: "keepReferences" | "cascadeOnly" = "keepReferences"
 ): Promise<LogOutcome> {
   if (log.validationError === "KEYPATH_VALIDATION_FAILURE") return "invalid";
 
@@ -178,6 +188,7 @@ async function applyLog<TContract extends IdbContract>(
   const decoded = decodePullLog(contract, log, isDelete);
   if (!decoded) return "invalid";
   const { key, record } = decoded;
+  let removingAbsentRow = false;
 
   try {
     return await syncClient.withTransaction([VERSION_META_STORE, ...storeNames], async (scope): Promise<LogOutcome> => {
@@ -191,7 +202,9 @@ async function applyLog<TContract extends IdbContract>(
       const identity = await resolvePullIdentity(scope, contract, log, key, record, meta);
       if (isDelete) {
         if (identity.row) {
-          await deleteRowWithReferentialActions(scope, contract, log.model, identity.row);
+          removingAbsentRow = log.operation !== "delete";
+          const mode = removingAbsentRow ? absentRowMode : "enforce";
+          await deleteRowWithReferentialActions(scope, contract, log.model, identity.row, mode);
         }
       } else {
         await putRecord(scope, storeName, identity.record!);
@@ -211,8 +224,23 @@ async function applyLog<TContract extends IdbContract>(
     // e.g. a `restrict` referential action or a write failure mid-transaction:
     // halt the page, so the next pull retries this row before any later one.
     if (error instanceof IdbDecimalIdentityConflictError) throw error;
+    if (removingAbsentRow && absentRowMode === "keepReferences" && !isStorageFailure(error)) {
+      return applyLog(syncClient, contract, log, "cascadeOnly");
+    }
     return "halt";
   }
+}
+
+/**
+ * Whether IndexedDB failed for a reason that has nothing to do with the data, such as a full disk
+ * or a closed connection. Such a log must be retried whole, or the cursor would move past it with
+ * its `setNull` and `setDefault` children unchanged.
+ */
+function isStorageFailure(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error || cause instanceof DOMException; cause = cause.cause) {
+    if (cause instanceof DOMException) return cause.name !== "ConstraintError";
+  }
+  return false;
 }
 
 /** Keep application and metadata aliases on their existing spelling after the pending-change guard. */
