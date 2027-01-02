@@ -1,5 +1,14 @@
 # @prisma-idb/sync-server-sql
 
+## 0.12.1
+
+### Patch Changes
+
+- Updated dependencies [[`be0c935`](https://github.com/prisma-idb/prisma-idb/commit/be0c935c0102fc0a7ead00a7929a84f0ca617670), [`bddc7cf`](https://github.com/prisma-idb/prisma-idb/commit/bddc7cfa8e895e3e86fb1768336aba1e6cb15215), [`c79ca0c`](https://github.com/prisma-idb/prisma-idb/commit/c79ca0c3fc9b0d5ec74ed8f0f23864eac7a23426), [`27adfa2`](https://github.com/prisma-idb/prisma-idb/commit/27adfa29a53f395aa6ecad23111cbaf63a6b94fd)]:
+  - @prisma-idb/sync-extension-idb@0.14.1
+  - @prisma-idb/target-idb@0.18.1
+  - @prisma-idb/sync-server@0.10.1
+
 ## 0.12.0
 
 ### Minor Changes

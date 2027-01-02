@@ -1,5 +1,13 @@
 # @prisma-idb/sync-server
 
+## 0.10.1
+
+### Patch Changes
+
+- Updated dependencies [[`c79ca0c`](https://github.com/prisma-idb/prisma-idb/commit/c79ca0c3fc9b0d5ec74ed8f0f23864eac7a23426), [`27adfa2`](https://github.com/prisma-idb/prisma-idb/commit/27adfa29a53f395aa6ecad23111cbaf63a6b94fd)]:
+  - @prisma-idb/family-idb@0.18.1
+  - @prisma-idb/target-idb@0.18.1
+
 ## 0.10.0
 
 ### Minor Changes
