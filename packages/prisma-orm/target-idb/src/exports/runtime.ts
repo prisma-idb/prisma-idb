@@ -30,6 +30,7 @@ export type { RecordTransformMode } from "../core/transform-records";
 export type {
   IdbDdlOp,
   TransformRecordsOp,
+  RebuildObjectStoreOp,
   IdbJsonLiteral,
   IdbValueTransform,
   CreateObjectStoreOp,

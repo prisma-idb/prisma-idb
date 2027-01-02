@@ -1,5 +1,5 @@
 import { transformRecord } from "./transform-records";
-import type { IdbKeyPath } from "./idb-contract-types";
+import { rebuildObjectStore, toDomKeyPath } from "./rebuild-object-store";
 import {
   assertFiniteTransformLiterals,
   assertNoMigrationPlaceholders,
@@ -8,17 +8,6 @@ import {
   type IdbDdlOp,
   type TransformRecordsOp,
 } from "./migration-factories";
-
-/**
- * `lib.dom.d.ts` types `IDBObjectStoreParameters.keyPath` / `createIndex`'s
- * key-path parameter as `string | string[]` — a *mutable* array, whereas
- * {@link IdbKeyPath} is `string | readonly string[]`. A readonly array isn't
- * structurally assignable to a mutable one, so this materializes a fresh
- * mutable copy for the DOM call; the native engine only ever reads it.
- */
-function toDomKeyPath(keyPath: IdbKeyPath): string | string[] {
-  return typeof keyPath === "string" ? keyPath : [...keyPath];
-}
 
 /**
  * Execute a single DDL operation against an open `upgradeneeded` transaction.
@@ -32,8 +21,8 @@ function toDomKeyPath(keyPath: IdbKeyPath): string | string[] {
  * (client-idb), and the preflight CLI (family-idb) so all three apply paths
  * use a single, byte-identical implementation.
  *
- * Calls `onDone` after successful completion. Cursor failures abort the
- * transaction; `onError` lets callers retain the original exception.
+ * Calls `onDone` after successful completion. A failure while walking rows
+ * aborts the transaction; `onError` lets callers retain the original exception.
  *
  * **Idempotency.** Each structural op checks whether its store or index
  * already exists (or is already gone) and does nothing if so. IndexedDB
@@ -123,6 +112,10 @@ export function applyOneDdlOp(
           else throw error;
         }
       };
+      return;
+    }
+    case "rebuildObjectStore": {
+      rebuildObjectStore(db, tx, op, onDone, (error) => onError?.(error));
       return;
     }
   }

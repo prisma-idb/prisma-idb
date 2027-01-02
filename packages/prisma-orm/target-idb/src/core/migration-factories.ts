@@ -1,6 +1,6 @@
 import type { MigrationOperationClass, MigrationPlanOperation } from "@prisma/orm-framework/components/control";
 import { errorUnfilledPlaceholder } from "@prisma/orm-framework/errors/migration";
-import type { IdbIndexDefinition, IdbStoreDefinition } from "./idb-contract-types";
+import type { IdbIndexDefinition, IdbKeyPath, IdbStoreDefinition } from "./idb-contract-types";
 
 // ── Marker store ─────────────────────────────────────────────────────────────
 
@@ -68,8 +68,21 @@ export type TransformRecordsOp = MigrationPlanOperation & {
   readonly renameModel?: { readonly from: string; readonly to: string };
 };
 
+/** Changes a store's key and keeps its rows and indexes. Always `data`. */
+export type RebuildObjectStoreOp = MigrationPlanOperation & {
+  readonly kind: "rebuildObjectStore";
+  readonly storeName: string;
+  /** Key path of the rebuilt store. */
+  readonly keyPath: IdbKeyPath;
+  /** Whether the rebuilt store numbers rows that have no key yet. */
+  readonly autoIncrement?: boolean;
+  /** Field or fields whose ascending order the rows are copied in. Defaults to the old key's order. */
+  readonly orderBy?: IdbKeyPath;
+};
+
 /** Union of all IDB migration plan operations. */
-export type IdbDdlOp = CreateObjectStoreOp | DropObjectStoreOp | CreateIndexOp | DropIndexOp | TransformRecordsOp;
+export type IdbDdlOp =
+  CreateObjectStoreOp | DropObjectStoreOp | CreateIndexOp | DropIndexOp | TransformRecordsOp | RebuildObjectStoreOp;
 
 // ── Type guard ────────────────────────────────────────────────────────────────
 
@@ -81,7 +94,8 @@ export function isIdbDdlOp(op: MigrationPlanOperation): op is IdbDdlOp {
       op.kind === "dropObjectStore" ||
       op.kind === "createIndex" ||
       op.kind === "dropIndex" ||
-      op.kind === "transformRecords")
+      op.kind === "transformRecords" ||
+      op.kind === "rebuildObjectStore")
   );
 }
 
@@ -132,6 +146,33 @@ export function dropIndexOp(storeName: string, indexName: string): DropIndexOp {
     operationClass: "widening" as MigrationOperationClass,
     storeName,
     indexName,
+  };
+}
+
+/**
+ * Changes a store's `keyPath` or `autoIncrement` and keeps its rows. The planner never emits this
+ * operation, so write it by hand in `migration.ts`.
+ *
+ * - The rebuilt store has the same indexes. Use `createIndexOp` and `dropIndexOp` to change them.
+ * - With `autoIncrement`, rows without a key are numbered from 1 in the order they are copied.
+ *   Pass `orderBy` to choose that order. It sorts `Decimal` fields as text, so `"10"` comes before `"9"`.
+ * - The upgrade aborts if a row has no valid key, two rows share a key, or a row has no `orderBy` value.
+ *
+ * Don't rebuild the store of a synced model. Queued edits and version metadata keep the old key.
+ */
+export function rebuildObjectStoreOp(
+  storeName: string,
+  options: Pick<RebuildObjectStoreOp, "keyPath" | "autoIncrement" | "orderBy">
+): RebuildObjectStoreOp {
+  return {
+    kind: "rebuildObjectStore",
+    id: `object-store.${storeName}.rebuild`,
+    label: `Rebuild object store "${storeName}" with key ${JSON.stringify(options.keyPath)}`,
+    operationClass: "data",
+    storeName,
+    keyPath: options.keyPath,
+    ...(options.autoIncrement !== undefined && { autoIncrement: options.autoIncrement }),
+    ...(options.orderBy !== undefined && { orderBy: options.orderBy }),
   };
 }
 

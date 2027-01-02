@@ -162,6 +162,9 @@ function collectFactoryImports(ops: readonly IdbDdlOp[]): string[] {
       case "dropIndex":
         names.add("dropIndexOp");
         break;
+      case "rebuildObjectStore":
+        names.add("rebuildObjectStoreOp");
+        break;
     }
   }
   return [...names].sort();
@@ -236,6 +239,10 @@ function renderOpCall(op: IdbDdlOp): string {
         optsParts.push(`indexes: { ${entries} }`);
       }
       return `createObjectStoreOp(${JSON.stringify(op.storeName)}, { ${optsParts.join(", ")} })`;
+    }
+    case "rebuildObjectStore": {
+      const { keyPath, autoIncrement, orderBy } = op;
+      return `rebuildObjectStoreOp(${JSON.stringify(op.storeName)}, ${JSON.stringify({ keyPath, autoIncrement, orderBy })})`;
     }
     case "dropObjectStore":
       return `dropObjectStoreOp(${JSON.stringify(op.storeName)})`;
@@ -428,7 +435,8 @@ function planStoreRecordTransform(
         summary: `Cannot migrate incompatible key field "${name}" in store "${storeName}".`,
         why:
           `transformRecords cannot change key field "${name}". ` +
-          "Author a manual migration that drops and re-creates the store with the desired data flow.",
+          'To keep the rows, run "prisma-idb migration new --name <slug>" and write the migration there. Convert the ' +
+          "field with transformRecordsOp while another field is the store's key, and change the key with rebuildObjectStoreOp.",
       });
     } else {
       fields[name] = placeholder(`${newRecord.model}.${name}`);
