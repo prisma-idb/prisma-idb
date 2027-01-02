@@ -1,3 +1,4 @@
+import { INT32_RANGE, isIntegerIn } from "@prisma/orm-framework/components/codec";
 import type { IdbKeyPath } from "./idb-contract-types";
 import type { RebuildObjectStoreOp } from "./migration-factories";
 
@@ -80,9 +81,14 @@ export function rebuildObjectStore(
           );
         };
         added.onsuccess = () => {
-          // The store accepts any valid key, but an auto-increment field holds whole numbers.
-          if (op.autoIncrement && !Number.isInteger(added.result)) {
-            fail(rebuildError(op, `${row} already has a value for ${keyPathLabel} that is not a whole number.`));
+          // The store accepts any valid key, but an auto-increment field holds only Int values.
+          if (op.autoIncrement && !isIntegerIn(added.result, INT32_RANGE)) {
+            fail(
+              rebuildError(
+                op,
+                `${row} would have a value for ${keyPathLabel} that is not a whole number from ${INT32_RANGE.min} to ${INT32_RANGE.max}.`
+              )
+            );
           }
         };
         cursor.continue();

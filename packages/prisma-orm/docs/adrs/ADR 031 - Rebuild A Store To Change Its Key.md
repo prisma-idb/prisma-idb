@@ -27,7 +27,7 @@ Any failure aborts the upgrade, which restores the old store, its rows and the m
 ## Consequences
 
 - **Indexes stay with the store.** `createIndex` and `dropIndex` remain the only operations that change them.
-- **A row that already has the new key keeps it.** With auto-increment, the operation requires that value to be a whole number, because an `Int` field can't hold other keys that IndexedDB would accept.
+- **Existing values in the new key field are kept.** Auto-increment only numbers rows that have no value. If a row's value isn't a valid `Int`, such as `"seven"` or `7.5`, the upgrade fails and rolls back.
 - **Numbering restarts after the highest remaining key.** IndexedDB doesn't expose a store's next number. If the last rows of an auto-increment store were deleted before the rebuild, their numbers are used again.
 - **Foreign keys keep the old value.** The operation changes one store. Relations must keep referencing the old key field, which then needs a unique index.
 - **`Decimal` fields sort as text in `orderBy`.** IndexedDB stores them as strings, and the operation doesn't know field types.

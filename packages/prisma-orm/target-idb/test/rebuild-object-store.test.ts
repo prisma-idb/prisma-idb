@@ -241,7 +241,22 @@ describe("rebuildObjectStore upgrades", () => {
       name: "an auto-increment key already holds text",
       rows: [{ id: "a" }],
       options: { keyPath: "id", autoIncrement: true },
-      message: 'the row with key "a" already has a value for "id" that is not a whole number',
+      message:
+        'the row with key "a" would have a value for "id" that is not a whole number from -2147483648 to 2147483647',
+    },
+    {
+      name: "an auto-increment key already holds a number too large for an Int",
+      rows: [{ id: 2147483648 }],
+      options: { keyPath: "id", autoIncrement: true },
+      message:
+        'the row with key 2147483648 would have a value for "id" that is not a whole number from -2147483648 to 2147483647',
+    },
+    {
+      name: "numbering continues past the largest Int",
+      rows: [{ id: "a", seq: 2147483647 }, { id: "b" }],
+      options: { keyPath: "seq", autoIncrement: true },
+      message:
+        'the row with key "b" would have a value for "seq" that is not a whole number from -2147483648 to 2147483647',
     },
   ])("rolls the whole upgrade back when $name", async ({ rows, options, message }) => {
     const factory = await seed(rows);
