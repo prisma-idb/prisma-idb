@@ -16,9 +16,10 @@
 
 import type { IdbTransactionScope } from "@prisma-idb/driver-idb/runtime";
 import type { IdbContract } from "@prisma-idb/client-idb/orm";
-import { getKeyPath, getStoreName, extractKeyFromRow } from "@prisma-idb/client-idb/orm";
+import { getKeyPath, getStoreName, extractKeyFromRow, keyToken } from "@prisma-idb/client-idb/orm";
 import { decodePullLog } from "./apply-pull";
-import { deleteRecord, getRecord, putRecord } from "./raw-store";
+import { isValidIdbKey } from "@prisma-idb/target-idb/runtime";
+import { deleteRecord, getIndexedKey, getRecord, putRecord } from "./raw-store";
 import { VERSION_META_STORE, versionMetaMatches, nativeVersionMetaKey, resolveVersionMeta } from "./version-meta";
 import { preserveDecimalKeySpelling } from "@prisma-idb/client-idb/internal";
 import type { OutboxEvent, PushResult, VersionMetaRecord } from "../types";
@@ -31,7 +32,7 @@ export interface Reconciliation {
   /** The server's row, or `null` if the local row must be deleted. */
   readonly record: Record<string, unknown> | null;
   /** Contract and model used to retain the local Decimal key spelling on restoration. */
-  readonly identity?: { contract: IdbContract; model: string };
+  readonly identity: { contract: IdbContract; model: string };
 }
 
 /**
@@ -81,42 +82,109 @@ function wireKeyOf(keyPath: string | readonly string[], record: Record<string, u
   return typeof keyPath === "string" ? record[keyPath] : keyPath.map((field) => record[field]);
 }
 
+/** The server's state for one local row: the record to write, or `null` to delete it. */
+export interface RowRestore {
+  readonly storeName: string;
+  readonly key: IDBValidKey;
+  readonly record: Record<string, unknown> | null;
+  /** Contract whose unique indexes `restoreRows` checks. */
+  readonly contract: IdbContract;
+}
+
 /**
- * Writes the server's row over the local one. `scope` must span the
- * version-meta store and the `reconciliation`'s store. A deletion takes its
- * native key from the version-meta record, and does nothing if that record is gone.
+ * Works out how to restore the local row of a rejected event. `scope` must
+ * span the version-meta store. A deletion takes its native key from the
+ * version-meta record, and there is nothing to restore if that record is gone.
  *
- * Does nothing while the row still has a queued local change. The server read
- * its row before that change, so writing it would undo the newer local write
- * until the next pull. The queued change's own result, or that pull, settles
- * the row. Call this after `markFailed` for the rejected event, which clears
- * the flag unless another change is queued.
+ * There is also nothing to restore while the row still has a queued local
+ * change. The server read its row before that change, so writing it would undo
+ * the newer local write until the next pull. The queued change's own result,
+ * or that pull, settles the row. Call this right after `markFailed` for the
+ * rejected event, which clears the flag unless another change is queued.
  */
-export async function applyReconciliation(scope: IdbTransactionScope, reconciliation: Reconciliation): Promise<void> {
+export async function planRestore(
+  scope: IdbTransactionScope,
+  reconciliation: Reconciliation
+): Promise<RowRestore | undefined> {
   const { storeName, versionMetaId, record } = reconciliation;
   const own = await getRecord<VersionMetaRecord>(scope, VERSION_META_STORE, versionMetaId);
   let meta = own;
-  const identity = reconciliation.identity;
-  if (identity) {
-    const key = meta
-      ? nativeVersionMetaKey(identity.contract, identity.model, meta.key)
-      : record && extractKeyFromRow(record, getKeyPath(identity.contract, identity.model));
-    if (key !== undefined && key !== null)
-      // An event queued before `Bytes` keys were written as base64 has its metadata only under its own id.
-      meta = (await resolveVersionMeta(scope, identity.contract, identity.model, key as IDBValidKey)) ?? meta;
+  const { contract, model } = reconciliation.identity;
+  const keyPath = getKeyPath(contract, model);
+  const recordKey = record && extractKeyFromRow(record, keyPath);
+  const key = meta ? nativeVersionMetaKey(contract, model, meta.key) : recordKey;
+  if (key !== undefined && key !== null) {
+    // An event queued before `Bytes` keys were written as base64 has its metadata only under its own id.
+    meta = (await resolveVersionMeta(scope, contract, model, key as IDBValidKey)) ?? meta;
   }
   // The two ids of a `Bytes` row have separate flags, and a queued edit sets only the flag of the id it carries.
-  if (own?.localChangePending || meta?.localChangePending) return;
+  if (own?.localChangePending || meta?.localChangePending) return undefined;
   if (record !== null) {
-    await putRecord(
-      scope,
-      storeName,
-      identity && meta ? preserveDecimalKeySpelling(identity.contract, identity.model, record, meta.key) : record
-    );
-    return;
+    const restored = meta ? preserveDecimalKeySpelling(contract, model, record, meta.key) : record;
+    return { storeName, key: extractKeyFromRow(restored, keyPath) as IDBValidKey, record: restored, contract };
   }
-  if (meta) {
-    const key = identity ? nativeVersionMetaKey(identity.contract, identity.model, meta.key) : meta.key;
-    await deleteRecord(scope, storeName, key as IDBValidKey);
+  if (!meta) return undefined;
+  return { storeName, key: nativeVersionMetaKey(contract, model, meta.key) as IDBValidKey, record: null, contract };
+}
+
+/**
+ * Writes the server's state over the local rows, in one transaction with the
+ * rejections. `scope` must span every restored row's store.
+ *
+ * Every row is removed before any is written back. A rejected transaction can
+ * have deleted one row and given its unique value to another, so restoring the
+ * first row while the second is still there would break the unique index.
+ *
+ * A row outside `restores` can hold such a value too, when it has a newer
+ * queued change. The row that needs the value then stays as it is, because a
+ * failed write would undo the recorded push results and send the same events
+ * again. Returns how many rows were left that way.
+ */
+export async function restoreRows(scope: IdbTransactionScope, restores: readonly RowRestore[]): Promise<number> {
+  const active = await withoutConflicts(scope, restores);
+  for (const { storeName, key } of active) await deleteRecord(scope, storeName, key);
+  for (const { storeName, key, record } of active) {
+    // Two events of one row can carry different states, and the later one is current.
+    if (record === null) await deleteRecord(scope, storeName, key);
+    else await putRecord(scope, storeName, record);
   }
+  return restores.length - active.length;
+}
+
+/** The restores whose unique values no other local row holds. Leaving one out can block another, so this repeats. */
+async function withoutConflicts(
+  scope: IdbTransactionScope,
+  restores: readonly RowRestore[]
+): Promise<readonly RowRestore[]> {
+  const token = ({ storeName, key }: { storeName: string; key: IDBValidKey }) => `${storeName}:${keyToken(key)}`;
+  const holders = new Map<RowRestore, string[]>();
+  for (const restore of restores) holders.set(restore, (await uniqueValueHolders(scope, restore)).map(token));
+  let active = restores;
+  for (;;) {
+    const freed = new Set(active.map(token));
+    const next = active.filter((restore) => holders.get(restore)!.every((holder) => freed.has(holder)));
+    if (next.length === active.length) return active;
+    active = next;
+  }
+}
+
+/** The local rows that hold a unique-index entry `restore` needs, which can include the restored row itself. */
+async function uniqueValueHolders(
+  scope: IdbTransactionScope,
+  { storeName, record, contract }: RowRestore
+): Promise<{ storeName: string; key: IDBValidKey }[]> {
+  const found: { storeName: string; key: IDBValidKey }[] = [];
+  if (record === null) return found;
+  for (const [indexName, index] of Object.entries(contract.storage.stores[storeName]?.indexes ?? {})) {
+    if (!index.unique) continue;
+    const { keyPath } = index;
+    const value: unknown = typeof keyPath === "string" ? record[keyPath] : keyPath.map((field) => record[field]);
+    for (const entry of index.multiEntry && Array.isArray(value) ? (value as unknown[]) : [value]) {
+      // IndexedDB leaves a value that isn't a key, such as null, out of the index.
+      if (!isValidIdbKey(entry)) continue;
+      const key = await getIndexedKey(scope, storeName, indexName, entry);
+      if (key !== undefined) found.push({ storeName, key });
+    }
+  }
+  return found;
 }

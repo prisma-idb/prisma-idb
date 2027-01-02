@@ -83,8 +83,43 @@ async function readPendingEvents(scope: IdbTransactionScope): Promise<OutboxEven
   );
 }
 
+/** The most events one request carries: the SQL adapter's default `maxBatchSize`. */
+export const DEFAULT_MAX_BATCH_SIZE = 1000;
+
+/** Pending events as the units a push sends whole: each group, in the place of its oldest event, or one event. */
+function pushUnits(pending: readonly OutboxEvent[]): OutboxEvent[][] {
+  const units = new Map<string, OutboxEvent[]>();
+  for (const event of pending) {
+    const id = event.groupId ?? event.id;
+    const unit = units.get(id);
+    if (unit) unit.push(event);
+    else units.set(id, [event]);
+  }
+  return [...units.values()];
+}
+
+/**
+ * Breaks up a group too large for one request, which the server would refuse forever. The stored events
+ * lose their `groupId`, so the events left after the first request don't become a group again.
+ */
+async function ungroup(scope: IdbTransactionScope, unit: readonly OutboxEvent[]): Promise<OutboxEvent[][]> {
+  const units: OutboxEvent[][] = [];
+  for (const event of unit) {
+    const single = { ...event, groupId: null };
+    await putRecord(scope, OUTBOX_STORE, single);
+    units.push([single]);
+  }
+  return units;
+}
+
 /**
  * Fetch the next batch of events to push: pending events, oldest first.
+ *
+ * Events of one group are never split across batches, because the server
+ * applies a group as one. A batch can therefore hold more than `limit` events
+ * when its first group does, but never more than `maxBatchSize`. A group larger
+ * than that is broken up in the outbox, and its events are sent one by one.
+ * Without `maxBatchSize` this only reads, and groups of any size stay whole.
  *
  * With `backoff`, the batch stops at the first event still waiting out its
  * retry delay. A later event never overtakes an earlier one, because it may
@@ -93,15 +128,19 @@ async function readPendingEvents(scope: IdbTransactionScope): Promise<OutboxEven
  */
 export async function getNextBatch<TContract extends IdbContract>(
   client: IdbClient<TContract>,
-  options?: { limit?: number; backoff?: RetryBackoff; now?: Date }
+  options?: { limit?: number; maxBatchSize?: number; backoff?: RetryBackoff; now?: Date }
 ): Promise<OutboxEvent[]> {
-  const { limit = 20, backoff, now = new Date() } = options ?? {};
+  const { limit = 20, maxBatchSize = Infinity, backoff, now = new Date() } = options ?? {};
   const batch: OutboxEvent[] = [];
 
   await client.withTransaction([OUTBOX_STORE], async (scope) => {
-    for (const event of await readPendingEvents(scope)) {
-      if (batch.length === limit || (backoff && isInBackoff(event, backoff, now))) break;
-      batch.push(event);
+    for (const group of pushUnits(await readPendingEvents(scope))) {
+      const units = group.length > maxBatchSize ? await ungroup(scope, group) : [group];
+      for (const unit of units) {
+        if (batch.length > 0 && batch.length + unit.length > Math.min(limit, maxBatchSize)) return;
+        if (backoff && unit.some((event) => isInBackoff(event, backoff, now))) return;
+        for (const event of unit) batch.push(event);
+      }
     }
   });
 

@@ -107,7 +107,8 @@ function buildOutboxRecord(
   modelName: string,
   operation: string,
   payload: unknown,
-  versionMetaId: string | null
+  versionMetaId: string | null,
+  groupId: string | null
 ): OutboxEvent {
   return {
     id: crypto.randomUUID(),
@@ -123,6 +124,7 @@ function buildOutboxRecord(
     migrationError: null,
     retryable: true,
     versionMetaId,
+    groupId,
   };
 }
 
@@ -132,13 +134,17 @@ function outboxAddOp(
   operation: string,
   payload: unknown,
   versionMetaId: string | null,
+  groupId: string | null,
   meta: IdbQueryPlan<unknown>["meta"]
 ): IdbAddPlan {
   return {
     meta,
     kind: "add",
     storeName: OUTBOX_STORE,
-    record: buildOutboxRecord(modelName, operation, payload, versionMetaId) as unknown as Record<string, unknown>,
+    record: buildOutboxRecord(modelName, operation, payload, versionMetaId, groupId) as unknown as Record<
+      string,
+      unknown
+    >,
   };
 }
 
@@ -165,11 +171,17 @@ function versionMetaPutOp(modelName: string, key: unknown, meta: IdbQueryPlan<un
  * The ops that record `entries` in the sync stores: one outbox add per entry,
  * plus a version-meta put when the entry's key is known. Both write paths
  * (the plan-level batch and the transaction scope) append exactly these.
+ * `groupId` ties together the events of one transaction, so the server applies
+ * or rejects them as one, as IndexedDB did.
  */
-function outboxOpsFor(entries: readonly OutboxWriteEntry[], meta: IdbQueryPlan<unknown>["meta"]): IdbAtomicPlan[] {
+function outboxOpsFor(
+  entries: readonly OutboxWriteEntry[],
+  groupId: string | null,
+  meta: IdbQueryPlan<unknown>["meta"]
+): IdbAtomicPlan[] {
   return entries.flatMap(({ modelName, operation, payload, key }) => {
     const versionMetaId = key !== undefined ? versionMetaKey(modelName, key) : null;
-    const add = outboxAddOp(modelName, operation, payload, versionMetaId, meta);
+    const add = outboxAddOp(modelName, operation, payload, versionMetaId, groupId, meta);
     return key !== undefined ? [add, versionMetaPutOp(modelName, key, meta)] : [add];
   });
 }
@@ -439,7 +451,7 @@ export class SyncInterceptorExecutor implements IdbQueryExecutorWithTransaction 
     const originalOps = flattenToOps(plan.idbPlan);
     const originalStores = storeNamesOf(plan.idbPlan);
 
-    const extraOps = outboxOpsFor(entries, meta);
+    const extraOps = outboxOpsFor(entries, entries.length > 1 ? crypto.randomUUID() : null, meta);
     const touchesVersionMeta = entries.some(({ key }) => key !== undefined);
 
     const allStores = [...originalStores, OUTBOX_STORE, ...(touchesVersionMeta ? [VERSION_META_STORE] : [])];
@@ -488,6 +500,7 @@ export class SyncInterceptorExecutor implements IdbQueryExecutorWithTransaction 
 class SyncInterceptingTransactionScope implements IdbTransactionScope {
   readonly #inner: IdbTransactionScope;
   readonly #config: SyncInterceptorConfig;
+  readonly #groupId = crypto.randomUUID();
   // Buffered, not fired immediately from #writeOutboxAndMeta: this scope can
   // see several execute() calls before the caller commits (e.g. a cascade
   // delete's per-row referential actions), and any of them can still fail
@@ -637,7 +650,7 @@ class SyncInterceptingTransactionScope implements IdbTransactionScope {
         entry.key !== undefined && hasDecimalPrimaryKey(contract, entry.modelName)
           ? await this.#resolveVersionMeta(entry.modelName, entry.key as IDBValidKey)
           : undefined;
-      for (const op of outboxOpsFor([entry], syncPlanMeta(contract))) {
+      for (const op of outboxOpsFor([entry], this.#groupId, syncPlanMeta(contract))) {
         if (op.kind === "put") {
           const record = previous
             ? { ...op.record, id: previous.id, key: previous.key, lastAppliedChangeId: previous.lastAppliedChangeId }

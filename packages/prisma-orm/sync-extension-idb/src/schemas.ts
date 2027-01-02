@@ -17,6 +17,8 @@ export const pushEventSchema = z.object({
   entityType: z.string(),
   operation: z.enum(["create", "update", "delete"]),
   payload: z.unknown(),
+  /** Events that share a group id were written by one local transaction, and are applied or rejected as one. */
+  groupId: z.string().nullish(),
 });
 /** The validated wire shape of one pushed event. */
 export type PushEventBody = z.infer<typeof pushEventSchema>;

@@ -18,7 +18,7 @@ import type { IdbOrmClient, IdbOrmTransaction, IdbContract } from "@prisma-idb/c
 import { createIdbEnums } from "@prisma-idb/client-idb/internal";
 import type { IdbClient } from "@prisma-idb/client-idb/client";
 import { createEmitter } from "./emitter";
-import { countPendingEvents, getNextBatch, hasOutboxChanges } from "./outbox-store";
+import { countPendingEvents, getOldestPendingEvent, hasOutboxChanges } from "./outbox-store";
 import { SyncInterceptorExecutor } from "./sync-executor";
 import type { SyncWorkerOptions } from "./sync-worker";
 import { createSyncWorker } from "./sync-worker";
@@ -253,7 +253,7 @@ export function createSyncIdbClient<TContract extends IdbContract>(
     orm: syncOrm,
     enums: rawClient.enums,
     outbox: {
-      hasPending: async () => (await getNextBatch(rawClient, { limit: 1 })).length > 0,
+      hasPending: async () => (await getOldestPendingEvent(rawClient)) !== null,
       pendingCount: () => countPendingEvents(rawClient),
     },
     transaction: async (rootKeys, fn) => {

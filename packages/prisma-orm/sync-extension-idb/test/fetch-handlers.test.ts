@@ -36,6 +36,7 @@ function outboxEvent(id: string, operation: string, payload: unknown): OutboxEve
     migrationError: null,
     retryable: true,
     versionMetaId: null,
+    groupId: null,
   };
 }
 
@@ -132,6 +133,108 @@ describe("fetch sync handlers", () => {
       { id: "d", success: true },
     ]);
   });
+
+  it("sends an event of a group with only its key when it can't be encoded, so the server rejects the group", async () => {
+    let body: unknown;
+    const client = createSyncFetchHandlers({
+      pushUrl: "https://sync.test/push",
+      pullUrl: "https://sync.test/pull",
+      fetch: async (input, init) => {
+        body = await new Request(input, init).json();
+        return Response.json([
+          { id: "c", success: false, error: "RECORD_VALIDATION_FAILURE", retryable: false },
+          { id: "u", success: false, error: "RECORD_VALIDATION_FAILURE", retryable: false, record: null },
+          { id: "d", success: false, error: "GROUP_REJECTED", retryable: false, record: null },
+        ]);
+      },
+    });
+    const invalid = { id: new Uint8Array([2]), size: 1n, sizes: [], checksum: null, at: new Date(NaN) };
+    const results = await client.pushHandler(
+      [
+        { ...outboxEvent("c", "create", invalid), groupId: "g", versionMetaId: "Asset::2" },
+        { ...outboxEvent("u", "update", { key: new Uint8Array([3]), patch: { at: new Date(NaN) } }), groupId: "g" },
+        { ...outboxEvent("d", "delete", { key: new Uint8Array([1]) }), groupId: "g" },
+      ],
+      new AbortController().signal,
+      context
+    );
+    // A create with only its key can be valid, so it goes out without a payload. An update without a patch never is.
+    const sent = (body as { events: OutboxEvent[] }).events.map(({ id, groupId, payload }) => ({
+      id,
+      groupId,
+      payload,
+    }));
+    expect(sent).toEqual([
+      { id: "c", groupId: "g", payload: null },
+      { id: "u", groupId: "g", payload: { key: "Aw==" } },
+      { id: "d", groupId: "g", payload: { key: "AQ==" } },
+    ]);
+    const failed = { success: false, retryable: false, record: null };
+    expect(results).toEqual([
+      { ...failed, id: "c", error: expect.stringContaining('create event for "Asset"') },
+      { ...failed, id: "u", error: expect.stringContaining('update event for "Asset"') },
+      { id: "d", success: false, retryable: false, error: "GROUP_REJECTED", record: null },
+    ]);
+  });
+
+  it("keeps the server's row for a create that can't be encoded and replaces a row deleted in the same transaction", async () => {
+    const row = { id: "AQ==", size: "1" };
+    const client = createSyncFetchHandlers({
+      pushUrl: "https://sync.test/push",
+      pullUrl: "https://sync.test/pull",
+      fetch: async () =>
+        Response.json([
+          { id: "d", success: false, error: "GROUP_REJECTED", retryable: false, record: row },
+          { id: "c", success: false, error: "RECORD_VALIDATION_FAILURE", retryable: false },
+        ]),
+    });
+    const id = new Uint8Array([1]);
+    const sameRow = { groupId: "g", versionMetaId: "Asset::1" };
+    const results = await client.pushHandler(
+      [
+        { ...outboxEvent("d", "delete", { key: id }), ...sameRow },
+        { ...outboxEvent("c", "create", { id, at: new Date(NaN) }), ...sameRow },
+      ],
+      new AbortController().signal,
+      context
+    );
+    expect(results).toMatchObject([{ record: row }, { record: row }]);
+  });
+
+  it.each<[string, "update" | "delete", object, object]>([
+    ["an applied delete", "delete", { success: true }, { record: null }],
+    ["a rejected delete", "delete", { success: false, retryable: false, record: { id: "B" } }, { record: { id: "B" } }],
+    ["an applied update", "update", { success: true }, {}],
+  ])(
+    "answers a create that can't be encoded with the row left by %s before it",
+    async (_name, operation, last, row) => {
+      const client = createSyncFetchHandlers({
+        pushUrl: "https://sync.test/push",
+        pullUrl: "https://sync.test/pull",
+        fetch: async () =>
+          Response.json([
+            { id: "first", success: false, error: "SCOPE_VIOLATION", retryable: false, record: { id: "A" } },
+            { id: "last", ...last },
+            { id: "c", success: false, error: "RECORD_VALIDATION_FAILURE", retryable: false },
+          ]),
+      });
+      const id = new Uint8Array([1]);
+      const versionMetaId = "Asset::1";
+      const results = await client.pushHandler(
+        [
+          { ...outboxEvent("first", "update", { key: id, patch: {} }), versionMetaId },
+          {
+            ...outboxEvent("last", operation, operation === "delete" ? { key: id } : { key: id, patch: {} }),
+            versionMetaId,
+          },
+          { ...outboxEvent("c", "create", { id, at: new Date(NaN) }), groupId: "g", versionMetaId },
+        ],
+        new AbortController().signal,
+        context
+      );
+      expect(results[2]).toEqual({ id: "c", success: false, retryable: false, error: expect.any(String), ...row });
+    }
+  );
 
   it("sends no request when every event in the batch is unencodable", async () => {
     let requests = 0;
