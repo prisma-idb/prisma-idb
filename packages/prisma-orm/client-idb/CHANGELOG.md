@@ -1,5 +1,32 @@
 # @prisma-idb/client-idb
 
+## 0.18.1
+
+### Patch Changes
+
+- [#555](https://github.com/prisma-idb/prisma-idb/pull/555) [`acf28a2`](https://github.com/prisma-idb/prisma-idb/commit/acf28a278f3a304372b3a76a8475b8b1a96c5739) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `SetDefault` now sets a nullable foreign key without a default to `null`, as Postgres does.
+
+  - Before, deleting or updating the parent failed with "no default is registered for that field".
+  - A required foreign key still needs a literal default.
+
+- [#559](https://github.com/prisma-idb/prisma-idb/pull/559) [`8c75c0d`](https://github.com/prisma-idb/prisma-idb/commit/8c75c0d4b3676ab90c977fd5aa045010a8761aba) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - An update now checks the foreign keys it sets when Postgres does: only for the rows it changes, and after the `onUpdate` actions queued before the check.
+
+  - An update that matches no row returns `null`, `[]` or `0`, even if the data names a missing parent. Before, it failed with "FK violation".
+  - An update in a cycle of foreign keys succeeds when a cascade gives the other row the value it needs.
+  - When a `Restrict` or `NoAction` and the row's own foreign key would both reject an update, the error is now the one about the children.
+
+- [#561](https://github.com/prisma-idb/prisma-idb/pull/561) [`e67ed2e`](https://github.com/prisma-idb/prisma-idb/commit/e67ed2e76259ba3c71960f4693c0f4bbd08443b4) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - `select()` and `include()` now shape the rows that writes return, as in Prisma 8.
+
+  - Before, `create`, `createAll`, `updateFirst`, `updateAll`, `upsert`, `delete` and `deleteAll` ignored both calls and returned whole rows without relations. The return types now match too.
+  - The relations are read in the write's own transaction, so a failed read also undoes the write.
+  - If you call `select()` before a write and use other fields of the returned row, add those fields to `select()` or remove the call.
+
+- Updated dependencies [[`c79ca0c`](https://github.com/prisma-idb/prisma-idb/commit/c79ca0c3fc9b0d5ec74ed8f0f23864eac7a23426), [`27adfa2`](https://github.com/prisma-idb/prisma-idb/commit/27adfa29a53f395aa6ecad23111cbaf63a6b94fd)]:
+  - @prisma-idb/target-idb@0.18.1
+  - @prisma-idb/adapter-idb@0.18.1
+  - @prisma-idb/runtime-idb@0.18.1
+  - @prisma-idb/driver-idb@0.18.1
+
 ## 0.18.0
 
 ### Minor Changes

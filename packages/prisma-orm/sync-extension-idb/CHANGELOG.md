@@ -1,5 +1,26 @@
 # @prisma-idb/sync-extension-idb
 
+## 0.14.1
+
+### Patch Changes
+
+- [#556](https://github.com/prisma-idb/prisma-idb/pull/556) [`be0c935`](https://github.com/prisma-idb/prisma-idb/commit/be0c935c0102fc0a7ead00a7929a84f0ca617670) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A pull no longer overwrites an unsent edit on a row whose primary key is or contains `Bytes`.
+
+  - Before, a local write and a pull recorded the row's sync state under two different ids, so the pull never saw that an edit was waiting.
+  - Edits of these rows that were already queued before you upgrade stay unprotected until they are pushed.
+
+- [#560](https://github.com/prisma-idb/prisma-idb/pull/560) [`bddc7cf`](https://github.com/prisma-idb/prisma-idb/commit/bddc7cfa8e895e3e86fb1768336aba1e6cb15215) Thanks [@WhyAsh5114](https://github.com/WhyAsh5114)! - A sync client created with its own `keyRange` can now track deletes when there is no global `IDBKeyRange`.
+
+  - Before, a tracked delete failed with `IDBKeyRange is not defined`, for example in Node with an injected IndexedDB.
+
+- Updated dependencies [[`c79ca0c`](https://github.com/prisma-idb/prisma-idb/commit/c79ca0c3fc9b0d5ec74ed8f0f23864eac7a23426), [`27adfa2`](https://github.com/prisma-idb/prisma-idb/commit/27adfa29a53f395aa6ecad23111cbaf63a6b94fd), [`acf28a2`](https://github.com/prisma-idb/prisma-idb/commit/acf28a278f3a304372b3a76a8475b8b1a96c5739), [`8c75c0d`](https://github.com/prisma-idb/prisma-idb/commit/8c75c0d4b3676ab90c977fd5aa045010a8761aba), [`e67ed2e`](https://github.com/prisma-idb/prisma-idb/commit/e67ed2e76259ba3c71960f4693c0f4bbd08443b4)]:
+  - @prisma-idb/family-idb@0.18.1
+  - @prisma-idb/target-idb@0.18.1
+  - @prisma-idb/client-idb@0.18.1
+  - @prisma-idb/adapter-idb@0.18.1
+  - @prisma-idb/runtime-idb@0.18.1
+  - @prisma-idb/driver-idb@0.18.1
+
 ## 0.14.0
 
 ### Minor Changes
